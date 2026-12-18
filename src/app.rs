@@ -842,7 +842,7 @@ impl TypeFever {
             self.friends_at = now;
             self.invite_sel = self.invite_sel.min(self.friends.len().saturating_sub(1));
         }
-        if !self.online.in_lobby() || !matches!(self.screen, Screen::Lobby) {
+        if !self.squad_open {
             self.invite_open = false;
         }
         let mut ids: Vec<u64> = self.online.members().iter().map(|m| m.id).collect();
@@ -1408,6 +1408,9 @@ impl eframe::App for TypeFever {
                 });
             });
 
+        if let Some(text) = self.copy_text.take() {
+            ctx.copy_text(text);
+        }
         if self.squad_open {
             if matches!(self.screen, Screen::Racing) {
                 self.squad_open = false;
@@ -2209,9 +2212,6 @@ impl TypeFever {
 
     fn lobby_screen(&mut self, ui: &mut egui::Ui, now: f64) {
         let pal = self.pal().clone();
-        if let Some(text) = self.copy_text.take() {
-            ui.ctx().copy_text(text);
-        }
         ui.add_space(12.0);
         let crumbs = [(icon::HOUSE, "Home"), (Group::Multiplayer.glyph(), "Multiplayer"), (icon::HANDSHAKE, "Lobby")];
         match breadcrumbs(ui, &pal, &crumbs, "home") {
@@ -2575,6 +2575,7 @@ impl TypeFever {
             Invite,
             InviteFriend(usize),
             CloseInvites,
+            CancelCode,
             SteamDialog,
             Copy,
             Code,
@@ -2693,7 +2694,8 @@ impl TypeFever {
             // ---- members
             for (i, m) in members.iter().enumerate() {
                 let selected = i == sel;
-                let height = if selected { 92.0 } else { 52.0 };
+                let has_actions = if m.id == me { self.online.in_lobby() } else { leader };
+                let height = if selected && has_actions { 92.0 } else { 52.0 };
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
                 let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
                 let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("squad_sel", m.id)), selected, 0.12);
@@ -2722,24 +2724,19 @@ impl TypeFever {
                 if let Some(level) = m.level {
                     painter.text(top.right_center() - Vec2::new(14.0, 0.0), Align2::RIGHT_CENTER, format!("Lvl {level}"), FontId::proportional(size::SMALL), dim);
                 }
-                if resp.clicked() && !selected {
-                    act = Some(SquadAct::Select(i));
+                if resp.clicked() {
+                    act = Some(if selected { SquadAct::Profile(m.id) } else { SquadAct::Select(i) });
                 }
-                if selected {
+                if selected && has_actions {
                     // Actions for the selected player.
                     let bar = Rect::from_min_max(Pos2::new(av.right() + 14.0, top.bottom() - 2.0), rect.max - Vec2::new(8.0, 6.0));
                     ui.scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                        // Enter (or a click on the row) opens the profile.
                         if m.id == me {
-                            if action_button(ui, &pal, icon::CHART_LINE_UP, "Your stats", "enter", false).clicked() {
-                                act = Some(SquadAct::Profile(m.id));
-                            }
-                            if self.online.in_lobby() && action_button(ui, &pal, icon::SIGN_OUT, "Leave", "x", false).clicked() {
+                            if self.online.in_lobby() && action_button(ui, &pal, icon::SIGN_OUT, "Leave squad", "x", false).clicked() {
                                 act = Some(SquadAct::Leave);
                             }
                         } else {
-                            if action_button(ui, &pal, icon::USER, "Profile", "enter", false).clicked() {
-                                act = Some(SquadAct::Profile(m.id));
-                            }
                             if leader {
                                 if action_button(ui, &pal, icon::CROWN, "Leader", "m", false).clicked() {
                                     act = Some(SquadAct::Leader(m.id));
@@ -2787,7 +2784,7 @@ impl TypeFever {
                 if edit.lost_focus() && enter {
                     act = Some(SquadAct::Code);
                 } else if esc || (edit.lost_focus() && !enter) {
-                    act = Some(SquadAct::CloseInvites);
+                    act = Some(SquadAct::CancelCode);
                 }
                 ui.add_space(6.0);
                 key_hints(ui, &pal, &[("enter", "join"), ("esc", "cancel")]);
@@ -2829,6 +2826,10 @@ impl TypeFever {
             Some(SquadAct::InviteFriend(i)) => self.invite_friend(i, now),
             Some(SquadAct::CloseInvites) => {
                 self.invite_open = false;
+                self.ui_sound(UiSound::Back, 1.0);
+            }
+            Some(SquadAct::CancelCode) => {
+                self.code_entry = None;
                 self.ui_sound(UiSound::Back, 1.0);
             }
             Some(SquadAct::SteamDialog) => self.online.invite_dialog(),
