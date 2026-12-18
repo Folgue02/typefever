@@ -26,8 +26,9 @@ change `APP_ID` and `steam_appid.txt`, and the rest stays the same.
    `libsteam_api.so`, `steam_appid.txt` and the license files.
 2. Send the zip. Each friend needs Steam running and logged in, then unzips the
    folder and runs `typefever`.
-3. Open Multiplayer › Friends to make a lobby, then either:
-   - **Invite friends** (`i`). This opens the in-game list of your Steam
+3. Click the squad card at the top (or press `f`, then Enter) to open the
+   squad dialog, then either:
+   - **Invite friends** (`i`, or the empty slot). This opens the in-game list of your Steam
      friends. Pressing Enter on a friend sends them a Steam invite, which
      arrives in their Steam chat. Accepting it joins your lobby, but only if
      their typefever is already open. If it isn't, Steam would try to launch
@@ -36,13 +37,17 @@ change `APP_ID` and `steam_appid.txt`, and the rest stays the same.
      the overlay to games it launches itself. Builds started from a terminal
      or a zip don't have it. The list offers that dialog (`s`) only when the
      overlay is there.
-   - Share the **lobby code** (`c` copies it). Friends press `p` on the lobby
-     screen and paste it. This works without the overlay. The lobby is
+   - Share the **squad code** (`c` copies it). Friends press `p` in their squad
+     dialog and paste it. This works without the overlay. The lobby is
      friends-only, so they must be on the host's (or a member's) Steam
      friends list.
    - Friends can also use **Join game** on you in their Steam friends list
      while their game is running.
-4. The host picks the mode (`1` to `3`, or `h`/`l`) and presses Enter. Everyone
+   In the dialog the leader can also make someone else leader (`m`) or kick
+   them (`x`, twice). Kicked players are put on a list in the lobby data and
+   can't rejoin. Enter on a member opens their profile, compared with yours.
+4. For now races still start from Multiplayer › Friends (the lobby screen):
+   the host picks the mode (`1` to `3`, or `h`/`l`) and presses Enter. Everyone
    gets the same text and a 3-second countdown.
 
 Windows friends need a Windows build. It ships `steam_api64.dll` instead of
@@ -80,3 +85,33 @@ joins.
 - `TYPEFEVER_DEV_SCREEN=lobby` and `=online` (debug builds) show a made-up
   lobby and race without going online.
 - `TYPEFEVER_NO_STEAM=1` turns online play off.
+
+## Planned: squads and custom matches
+
+Decided with the owner. Build them in this order:
+
+1. **Squad card and dialog** (done). The squad *is* the Steam lobby: a squad of
+   one has none, and the first invite or copied code makes one. The whole squad card in the top bar (squad
+   slots plus your profile) is one button. It opens the squad dialog over the
+   current screen: members (view profile, make leader, kick), an empty slot
+   at the bottom to invite, the lobby code, and leave. It has no mode picker
+   and no start button.
+2. **Squad-aware Play menu.** In a squad with others, the Play menu starts
+   races for the whole squad. Only the leader can start; the others see
+   "Waiting for the leader" and may play solo meanwhile. Starting a race
+   pulls in everyone who isn't in a race. Quick match stays solo-only for now.
+3. **Custom match** (like League of Legends' custom games): two team columns
+   plus an unassigned column. The leader sets the number of rounds (1, 3 or 5)
+   and the text type: passages, random words, or sprints. Every round, everyone
+   types the same text. The round goes to the team with the higher average
+   wpm, and the match to the team that wins more rounds, with the total
+   average breaking ties.
+   - An untimed round ends when everyone finishes, or **50 s after the first
+     finisher**.
+   - Players still typing count with their wpm when the round ends; players
+     who left are dropped from their team's average.
+   - A scoreboard shows between rounds, then the next round starts after
+     about 8 s.
+   - Custom matches give XP but don't count toward personal bests or
+     averages. Squad races count normally.
+   - Raise the lobby cap from 8 to 10 for 5v5.
