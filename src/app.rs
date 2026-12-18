@@ -284,7 +284,7 @@ impl TypeFever {
             Some("settings") => Screen::Settings,
             Some("lobby" | "invite") => Screen::Lobby,
             Some("squad" | "squad-home") => Screen::Home,
-            Some("squad-play") => Screen::Play,
+            Some("squad-play" | "squad-multiplayer" | "solo-squad-menu") => Screen::Play,
             Some("custom") => Screen::Custom,
             Some("custom-results") => Screen::Results(crate::race::RaceResult {
                 wpm: 104.0,
@@ -310,7 +310,7 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "custom" | "custom-race" | "custom-results") => {
+            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-race" | "custom-results") => {
                 Online::fake(&username)
             }
             Some(_) => Online::offline("Online play is off on test screens"),
@@ -340,7 +340,8 @@ impl TypeFever {
             home_focus: HomeFocus::Menu,
             play_path: match dev_screen.as_deref() {
                 Some("multiplayer") => vec![Group::Multiplayer],
-                Some("squad-play") => vec![Group::Squad],
+                Some("squad-play" | "solo-squad-menu") => vec![Group::Squad],
+                Some("squad-multiplayer") => vec![Group::Multiplayer],
                 Some("play" | "modes") => vec![Group::Singleplayer],
                 _ => Vec::new(),
             },
@@ -703,6 +704,16 @@ impl TypeFever {
                 self.ui_sound(UiSound::Back, 0.9);
                 self.toast(&format!("{}: {}.", entry.label(), entry.locked().unwrap_or("not ready")), now);
             }
+        }
+    }
+
+    /// Why `entry` can't be picked with your squad as it is, if it can't.
+    fn squad_block(&self, entry: Entry) -> Option<&'static str> {
+        let squad = self.in_squad();
+        match entry {
+            Entry::Squad(_) | Entry::Custom if !squad => Some("Needs a squad: invite friends first"),
+            Entry::Online(crate::modes::Queue::Casual, _) | Entry::Group(Group::Casual) if squad => Some("Solo only: leave your squad to quick match"),
+            _ => None,
         }
     }
 
@@ -1629,21 +1640,29 @@ impl TypeFever {
         let len = entries.len();
         let tiles = shows_tiles(group);
         let (next, prev) = if tiles { (Nav::Right, Nav::Left) } else { (Nav::Down, Nav::Up) };
+        let open = |i: usize| self.squad_block(entries[i]).is_none();
+        // Next pickable entry in a direction, skipping blocked ones.
+        let step = |from: usize, by: usize| (1..=len).map(|k| (from + k * by) % len).find(|&i| open(i)).unwrap_or(from);
         match n {
             _ if n == next || (tiles && n == Nav::Down) => {
-                self.play_selected = (self.play_selected + 1) % len;
+                self.play_selected = step(self.play_selected, 1);
                 self.ui_sound(UiSound::Move, 0.97);
             }
             _ if n == prev || (tiles && n == Nav::Up) => {
-                self.play_selected = (self.play_selected + len - 1) % len;
+                self.play_selected = step(self.play_selected, len - 1);
                 self.ui_sound(UiSound::Move, 1.03);
             }
             Nav::Activate | Nav::Right => self.play_activate(entries[self.play_selected.min(len - 1)], now),
             Nav::Back | Nav::Left => self.play_back_to(self.play_path.len() - 1, now),
             Nav::Shortcut(key, m) if !m.ctrl && !m.alt => {
                 if let Some(i) = number_index(key).filter(|&i| i < len) {
-                    self.play_selected = i;
-                    self.play_activate(entries[i], now);
+                    if let Some(why) = self.squad_block(entries[i]) {
+                        self.ui_sound(UiSound::Back, 0.9);
+                        self.toast(&format!("{why}."), now);
+                    } else {
+                        self.play_selected = i;
+                        self.play_activate(entries[i], now);
+                    }
                 }
             }
             _ => {}
@@ -2143,7 +2162,7 @@ impl TypeFever {
 
         let mut left = |ui: &mut egui::Ui| {
             for (i, &item) in items.iter().enumerate() {
-                let resp = list_row(ui, &pal, item.glyph(), item.label(), item.hint(), Some(item.key()), None, menu_focused && i == menu_selected);
+                let resp = list_row(ui, &pal, item.glyph(), item.label(), item.hint(), Some(item.key()), None, menu_focused && i == menu_selected, false);
                 if widgets::hover_started(ui.ctx(), &resp) {
                     hovered = Some(i);
                     hover_sound = true;
@@ -2267,6 +2286,13 @@ impl TypeFever {
         ui.multiply_opacity(page_t);
         let body = ui.available_rect_before_wrap().translate(Vec2::new(page_dir * (1.0 - page_t) * 28.0, 0.0));
         let entries = group.entries();
+        // Entries your squad status rules out can't be picked.
+        let blocked: Vec<bool> = entries.iter().map(|&e| self.squad_block(e).is_some()).collect();
+        if blocked.get(self.play_selected).copied().unwrap_or(false) {
+            if let Some(i) = (0..entries.len()).find(|&i| !blocked[i]) {
+                self.play_selected = i;
+            }
+        }
         let selected = self.play_selected.min(entries.len() - 1);
         let leader_name = self.online.members().iter().find(|m| m.id == self.online.host()).map_or_else(String::new, |m| m.name.clone());
         let racers = self.online.members().iter().filter(|m| !m.busy).count();
@@ -2275,7 +2301,7 @@ impl TypeFever {
         let mut activate = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             if shows_tiles(group) {
-                let (h, c) = group_tiles(ui, &pal, entries, selected);
+                let (h, c) = group_tiles(ui, &pal, entries, selected, &blocked);
                 hovered = h;
                 activate = c;
                 return;
@@ -2289,12 +2315,16 @@ impl TypeFever {
                         Entry::Group(_) => Some(icon::CARET_RIGHT),
                         _ => entry.locked().map(|_| icon::LOCK_SIMPLE),
                     };
-                    let resp = list_row(ui, &pal, entry.glyph(), entry.label(), entry.hint(), Some(NUMBER_KEYS[i]), trailing, i == selected);
-                    if widgets::hover_started(ui.ctx(), &resp) {
-                        hovered = Some(i);
-                    }
-                    if resp.clicked() {
-                        activate = Some(i);
+                    let resp = list_row(ui, &pal, entry.glyph(), entry.label(), entry.hint(), Some(NUMBER_KEYS[i]), trailing, i == selected, blocked[i]);
+                    if blocked[i] {
+                        resp.on_hover_text(self.squad_block(*entry).unwrap_or_default());
+                    } else {
+                        if widgets::hover_started(ui.ctx(), &resp) {
+                            hovered = Some(i);
+                        }
+                        if resp.clicked() {
+                            activate = Some(i);
+                        }
                     }
                     ui.add_space(6.0);
                 }
@@ -4023,17 +4053,22 @@ fn list_row(
     key: Option<&str>,
     lock: Option<&str>,
     selected: bool,
+    blocked: bool,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::ROW), Sense::click());
-    let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("list_row", label)), selected, 0.15);
-    let hover = ui.ctx().animate_bool_with_time(egui::Id::unique(("list_row_hover", label)), resp.hovered(), 0.1);
+    let sense = if blocked { Sense::hover() } else { Sense::click() };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::ROW), sense);
+    let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("list_row", label)), selected && !blocked, 0.15);
+    let hover = ui.ctx().animate_bool_with_time(egui::Id::unique(("list_row_hover", label)), resp.hovered() && !blocked, 0.1);
     let painter = ui.painter();
     widgets::highlight(painter, rect, size::RADIUS, hover, t, pal);
-    let dim = if lock.is_some() { 0.55 } else { 1.0 };
+    let dim = if blocked { 0.35 } else if lock.is_some() { 0.55 } else { 1.0 };
     let icon_box = Rect::from_center_size(Pos2::new(rect.left() + 30.0, rect.center().y), Vec2::splat(36.0));
     painter.rect_filled(icon_box, 10.0, pal.accent.alpha((0.10 + 0.12 * t) * dim));
     let icon_color = pal.accent.color().lerp_to_gamma(pal.text.color(), 0.2 * (1.0 - t)).gamma_multiply(dim);
     paint_icon(painter, icon_box, glyph, size::ICON, icon_color);
+    if blocked {
+        lock_corner(painter, icon_box.left_top(), pal);
+    }
 
     // Right side: key badge, then (if locked) a lock icon before it.
     let mut right = rect.right() - 12.0;
@@ -4053,7 +4088,14 @@ fn list_row(
     let hint_g = widgets::elided(painter, hint, FontId::proportional(size::SMALL), pal.text_dim.color(), text_w);
     painter.galley(Pos2::new(x, rect.top() + 19.0 - label_g.size().y / 2.0), label_g, pal.text.color());
     painter.galley(Pos2::new(x, rect.top() + 38.0 - hint_g.size().y / 2.0), hint_g, pal.text_dim.color());
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    if blocked { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) }
+}
+
+/// Small lock badge centred on `corner`: blocked by your squad status.
+fn lock_corner(painter: &egui::Painter, corner: Pos2, pal: &Palette) {
+    let r = Rect::from_center_size(corner + Vec2::splat(2.0), Vec2::splat(20.0));
+    painter.rect(r, 6.0, pal.card.color(), Stroke::new(1.0, pal.text_dim.alpha(0.6)), StrokeKind::Inside);
+    paint_icon(painter, r, icon::LOCK_SIMPLE, 12.0, pal.text.color());
 }
 
 /// Right-hand panel describing the highlighted Play entry: what it is, its
@@ -4617,7 +4659,7 @@ fn shows_tiles(group: Group) -> bool {
 }
 
 /// Sub-menus as big side-by-side tiles. Returns (newly hovered, clicked) indices.
-fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], selected: usize) -> (Option<usize>, Option<usize>) {
+fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], selected: usize, blocked: &[bool]) -> (Option<usize>, Option<usize>) {
     let mut hovered = None;
     let mut clicked = None;
     let n = entries.len();
@@ -4638,16 +4680,17 @@ fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], selected: us
             origin + Vec2::new(0.0, i as f32 * (h + gap * 0.6))
         };
         let rect = Rect::from_min_size(min, Vec2::new(w, h));
-        let resp = ui.interact(rect, egui::Id::unique(("play_tile", group.label())), Sense::click());
-        if widgets::hover_started(ui.ctx(), &resp) {
+        let off = blocked.get(i).copied().unwrap_or(false);
+        let resp = ui.interact(rect, egui::Id::unique(("play_tile", group.label())), if off { Sense::hover() } else { Sense::click() });
+        if !off && widgets::hover_started(ui.ctx(), &resp) {
             hovered = Some(i);
         }
-        if resp.clicked() {
+        if !off && resp.clicked() {
             clicked = Some(i);
         }
         let ctx = ui.ctx();
-        let t = ctx.animate_bool_with_time(egui::Id::unique(("play_tile_sel", group.label())), i == selected, 0.15);
-        let hover = ctx.animate_bool_with_time(egui::Id::unique(("play_tile_hover", group.label())), resp.hovered(), 0.1);
+        let t = ctx.animate_bool_with_time(egui::Id::unique(("play_tile_sel", group.label())), i == selected && !off, 0.15);
+        let hover = ctx.animate_bool_with_time(egui::Id::unique(("play_tile_hover", group.label())), resp.hovered() && !off, 0.1);
         let painter = ui.painter();
         painter.rect(rect, size::CARD_RADIUS as f32, pal.card.alpha(0.85), Stroke::new(1.0, pal.text.alpha(0.06)), StrokeKind::Inside);
         widgets::highlight(painter, rect, size::CARD_RADIUS as f32, hover, t, pal);
@@ -4677,7 +4720,13 @@ fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], selected: us
             format!("{} modes · {} ready", modes.len(), open)
         };
         painter.text(Pos2::new(tx, rect.bottom() - pad), Align2::LEFT_BOTTOM, footer, FontId::proportional(size::SMALL), pal.text_dim.color());
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if off {
+            // Dim it, and mark the corner.
+            painter.rect_filled(rect, size::CARD_RADIUS as f32, pal.background.alpha(0.55));
+            lock_corner(painter, icon_rect.left_top(), pal);
+        } else {
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
     }
     let total = if wide { Vec2::new(avail.x, h) } else { Vec2::new(avail.x, n as f32 * (h + gap * 0.6)) };
     ui.allocate_space(total);
