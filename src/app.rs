@@ -2613,6 +2613,8 @@ impl TypeFever {
             }
             let sel = self.invite_sel.min(self.friends.len().saturating_sub(1));
             egui::ScrollArea::vertical().id_salt("invite_list").max_height(360.0).show(ui, |ui| {
+                // Room for the selected row's outline, which the scroll area would clip.
+                egui::Frame::new().inner_margin(Margin::same(6)).show(ui, |ui| {
                 for (i, f) in self.friends.iter().enumerate() {
                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
                     let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
@@ -2650,6 +2652,7 @@ impl TypeFever {
                         act = Some(SquadAct::InviteFriend(i));
                     }
                 }
+                });
             });
             ui.add_space(8.0);
             ui.label(
