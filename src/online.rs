@@ -38,6 +38,12 @@ pub enum Msg {
     Start { race: u32, mode: String, text: String, time_limit: Option<f64> },
     /// From every racer, a few times a second, and once more on finishing.
     Progress { race: u32, typed: u32, wpm: f32, done: Option<Finish> },
+    /// From the leader: `who` has to leave the squad.
+    Kick { who: u64 },
+    /// Asks for the receiver's profile, to view or compare it.
+    ProfileRequest,
+    /// Answer to `ProfileRequest`.
+    Profile(Box<crate::profile::Profile>),
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -212,6 +218,11 @@ impl Online {
     /// Your Steam name.
     pub fn my_name(&self) -> Option<String> {
         self.steam.as_ref().map(|s| s.client.friends().name()).filter(|n| !n.is_empty())
+    }
+
+    /// A made-up lobby for test screens.
+    pub fn is_fake(&self) -> bool {
+        self.fake
     }
 
     pub fn in_lobby(&self) -> bool {
@@ -406,17 +417,68 @@ impl Online {
 
     /// Send to everyone else in the lobby.
     pub fn send(&self, msg: &Msg, reliable: bool) {
+        let me = self.me();
+        for m in &self.members {
+            if m.id != me {
+                self.send_to(m.id, msg, reliable);
+            }
+        }
+    }
+
+    /// Send to one member.
+    pub fn send_to(&self, to: u64, msg: &Msg, reliable: bool) {
         let (Some(s), true) = (&self.steam, self.in_lobby()) else { return };
         let Ok(bytes) = serde_json::to_vec(msg) else { return };
         let flags = if reliable { SendFlags::RELIABLE } else { SendFlags::UNRELIABLE_NO_DELAY }
             | SendFlags::AUTO_RESTART_BROKEN_SESSION;
-        let net = s.client.networking_messages();
-        for m in &self.members {
-            if m.id != s.me.raw() {
-                let to = NetworkingIdentity::new_steam_id(SteamId::from_raw(m.id));
-                if let Err(e) = net.send_message_to_user(to, flags, &bytes, CHANNEL) {
-                    eprintln!("typefever: could not send to {}: {e}", m.name);
-                }
+        let peer = NetworkingIdentity::new_steam_id(SteamId::from_raw(to));
+        if let Err(e) = s.client.networking_messages().send_message_to_user(peer, flags, &bytes, CHANNEL) {
+            eprintln!("typefever: could not send to {to}: {e}");
+        }
+    }
+
+    /// Make a friends lobby if you're in none, so there's something to
+    /// invite into. A squad of one is just you.
+    pub fn ensure_lobby(&mut self) {
+        if !self.in_lobby() && !self.busy && self.steam.is_some() {
+            self.create(Visibility::Friends, "classic");
+        }
+    }
+
+    /// Leader: remove `who` and keep them from joining again.
+    pub fn kick(&mut self, who: u64) {
+        if !self.is_host() || who == self.me() {
+            return;
+        }
+        if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
+            let mm = s.client.matchmaking();
+            let mut banned = mm.lobby_data(l, "banned").unwrap_or_default();
+            if !banned.is_empty() {
+                banned.push(',');
+            }
+            banned.push_str(&who.to_string());
+            mm.set_lobby_data(l, "banned", &banned);
+        }
+        self.send_to(who, &Msg::Kick { who }, true);
+        if self.fake {
+            self.members.retain(|m| m.id != who);
+        }
+    }
+
+    /// Leader: hand leadership to `who`.
+    pub fn make_leader(&mut self, who: u64) {
+        if !self.is_host() || who == self.me() {
+            return;
+        }
+        if self.fake {
+            self.owner = who;
+            return;
+        }
+        if let (Some(_), Some(l)) = (&self.steam, self.lobby) {
+            // Not wrapped by the steamworks crate; same call it makes elsewhere.
+            unsafe {
+                let mm = steamworks_sys::SteamAPI_SteamMatchmaking_v009();
+                steamworks_sys::SteamAPI_ISteamMatchmaking_SetLobbyOwner(mm, l.raw(), who);
             }
         }
     }
@@ -474,6 +536,13 @@ impl Online {
             Pending::Entered(Ok(l)) => {
                 let ours = mm.lobby_data(l, "game").as_deref() == Some(GAME_TAG);
                 let version = mm.lobby_data(l, "v").and_then(|v| v.parse::<u32>().ok());
+                let banned = mm.lobby_data(l, "banned").unwrap_or_default();
+                if banned.split(',').any(|id| id == s.me.raw().to_string()) {
+                    mm.leave_lobby(l);
+                    self.busy = false;
+                    events.push(Event::Failed("You were removed from that squad".into()));
+                    return;
+                }
                 if !ours || version != Some(PROTOCOL) {
                     mm.leave_lobby(l);
                     self.busy = false;

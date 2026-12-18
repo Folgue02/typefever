@@ -16,6 +16,7 @@ rand = "0.10.5"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 steamworks = "0.13.1"
+steamworks-sys = "0.13.0"
 
 # Optimize dependencies even in debug builds (egui, audio, font parsing).
 [profile.dev.package."*"]

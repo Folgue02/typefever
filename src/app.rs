@@ -121,12 +121,11 @@ enum HomeFocus {
     Squad,
 }
 
-/// Items of the top-right squad bar, left to right.
+/// Items of the top-right bar, left to right.
 #[derive(Clone, Copy, PartialEq)]
 enum SquadItem {
-    Slot(usize),
-    More,
-    Profile,
+    /// The whole squad card: squad slots and your profile.
+    Squad,
     Settings,
 }
 
@@ -198,7 +197,17 @@ pub struct TypeFever {
     auto_start_at: Option<f64>,
     /// Text to put on the clipboard this frame.
     copy_text: Option<String>,
-    /// The invite list on the lobby screen: open, selected row, friends
+    /// Squad dialog over the current screen: open, and the selected row
+    /// (members, then the invite slot).
+    squad_open: bool,
+    squad_sel: usize,
+    /// Profile asked for (player, when), to show on the stats page.
+    profile_wanted: Option<(u64, f64)>,
+    /// Profile the stats page compares with when it next opens.
+    next_compare: Option<Profile>,
+    /// First press of kick (player, when); a second press within 3 s kicks.
+    kick_armed: Option<(u64, f64)>,
+    /// The squad dialog's invite list: open, selected row, friends
     /// (refreshed every few seconds) and who was invited.
     invite_open: bool,
     invite_sel: usize,
@@ -245,6 +254,7 @@ impl TypeFever {
             Some("stats" | "compare") => Screen::Stats,
             Some("settings") => Screen::Settings,
             Some("lobby" | "invite") => Screen::Lobby,
+            Some("squad") => Screen::Home,
             // A made-up result, kept in memory only: nothing is saved.
             Some("results") => Screen::Results(crate::race::RaceResult {
                 wpm: 96.0,
@@ -260,7 +270,7 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite") => Online::fake(&username),
+            Some("lobby" | "online" | "invite" | "squad") => Online::fake(&username),
             Some(_) => Online::offline("Online play is off on test screens"),
             None if std::env::var_os("TYPEFEVER_NO_STEAM").is_some() => Online::offline("Online play is turned off (TYPEFEVER_NO_STEAM)"),
             None => Online::start(),
@@ -317,6 +327,11 @@ impl TypeFever {
             code_entry: None,
             auto_start_at: None,
             copy_text: None,
+            squad_open: false,
+            squad_sel: 0,
+            profile_wanted: None,
+            next_compare: None,
+            kick_armed: None,
             invite_open: false,
             invite_sel: 0,
             friends: Vec::new(),
@@ -374,8 +389,13 @@ impl TypeFever {
                 self.screen = Screen::Racing;
             }
             Some("invite") => {
+                self.squad_open = true;
                 self.open_invites(0.0);
                 self.invited.insert(11);
+            }
+            Some("squad") => {
+                self.squad_open = true;
+                self.squad_sel = 1;
             }
             Some("online") => {
                 self.begin_net_race(1, GameMode::Classic, text, None, -10.0);
@@ -414,6 +434,7 @@ impl TypeFever {
         if matches!(to, Screen::Stats) && !matches!(self.screen, Screen::Replay) {
             self.stats_screen.on_open();
             self.profile = Profile::from_history(&self.username, &self.history);
+            self.compare_with = self.next_compare.take();
         }
         // Races start instantly so the first keystrokes are never lost.
         if self.settings.reduce_motion || matches!(to, Screen::Racing) || self.screen.is(&to) {
@@ -783,9 +804,13 @@ impl TypeFever {
                     } else {
                         self.toast("You joined the lobby.", now);
                     }
-                    if !matches!(self.screen, Screen::Racing | Screen::Lobby) {
+                    let public = self.online.visibility() == Visibility::Public;
+                    if public && !matches!(self.screen, Screen::Racing | Screen::Lobby) {
                         self.lobby_focus = 0;
                         self.navigate(Screen::Lobby, Vec2::X, now);
+                    } else if !public && !self.online.is_host() && !matches!(self.screen, Screen::Racing) {
+                        // Joined a friend's squad: show who's in it.
+                        self.open_squad(now);
                     }
                 }
                 Event::Failed(why) => {
@@ -883,6 +908,31 @@ impl TypeFever {
                 self.begin_net_race(race, mode, text, time_limit, now);
             }
             Msg::Hello => {}
+            Msg::Kick { who } => {
+                if from == self.online.host() && who == self.online.me() {
+                    self.online.leave();
+                    self.net = None;
+                    self.squad_open = false;
+                    self.ui_sound(UiSound::Back, 0.9);
+                    self.toast("The leader removed you from the squad.", now);
+                    if matches!(self.screen, Screen::Lobby | Screen::Racing) {
+                        self.navigate(Screen::Home, -Vec2::X, now);
+                    }
+                }
+            }
+            Msg::ProfileRequest => {
+                let profile = Profile::from_history(&self.username, &self.history);
+                self.online.send_to(from, &Msg::Profile(Box::new(profile)), true);
+            }
+            Msg::Profile(profile) => {
+                if self.profile_wanted.is_some_and(|(id, _)| id == from) {
+                    self.profile_wanted = None;
+                    self.next_compare = Some(*profile);
+                    self.squad_open = false;
+                    self.ui_sound(UiSound::Select, 1.0);
+                    self.navigate(Screen::Stats, Vec2::X, now);
+                }
+            }
             Msg::Progress { race, typed, wpm, done } => {
                 let Some(net) = &mut self.net else { return };
                 if net.id != race {
@@ -950,11 +1000,7 @@ impl TypeFever {
 
     fn activate_squad(&mut self, item: SquadItem, now: f64) {
         match item {
-            SquadItem::Slot(_) | SquadItem::More => self.open_lobby(now),
-            SquadItem::Profile => {
-                self.ui_sound(UiSound::Select, 1.0);
-                self.navigate(Screen::Stats, Vec2::X, now);
-            }
+            SquadItem::Squad => self.open_squad(now),
             SquadItem::Settings => self.open_settings(now),
         }
     }
@@ -1004,6 +1050,12 @@ impl TypeFever {
         }
 
         let navs = nav::collect(ctx);
+        if self.squad_open {
+            for n in navs {
+                self.squad_nav(n, now);
+            }
+            return Vec::new();
+        }
         if matches!(self.screen, Screen::Settings | Screen::Stats) {
             // These screens handle their own navigation while drawing.
             return navs;
@@ -1356,6 +1408,13 @@ impl eframe::App for TypeFever {
                 });
             });
 
+        if self.squad_open {
+            if matches!(self.screen, Screen::Racing) {
+                self.squad_open = false;
+            } else {
+                self.squad_dialog(&ctx, now);
+            }
+        }
         self.paint_toast(&ctx, now);
 
         // Typing and transitions need every frame; the slow background alone
@@ -1406,16 +1465,10 @@ impl TypeFever {
         // Fewer squad slots as the window narrows.
         let slots = if width >= 1100.0 { 3 } else if width >= 860.0 { 2 } else if width >= 640.0 { 1 } else { 0 };
         let show_name = width >= 520.0;
-        let mut items: Vec<SquadItem> = (0..slots).map(SquadItem::Slot).collect();
-        if width >= 420.0 {
-            items.push(SquadItem::More);
-        }
-        items.push(SquadItem::Profile);
-        items.push(SquadItem::Settings);
-        self.squad_items = items.clone();
-        self.squad_selected = self.squad_selected.min(items.len() - 1);
-        let squad_focused = matches!(self.screen, Screen::Home) && self.home_focus == HomeFocus::Squad;
-        // Squad slots show the others in your lobby.
+        self.squad_items = vec![SquadItem::Squad, SquadItem::Settings];
+        self.squad_selected = self.squad_selected.min(1);
+        let squad_focused = matches!(self.screen, Screen::Home) && self.home_focus == HomeFocus::Squad && !self.squad_open;
+        // Squad slots show the others in your squad.
         let me = self.online.me();
         let squad: Vec<(String, Option<egui::TextureId>)> = self
             .online
@@ -1428,15 +1481,8 @@ impl TypeFever {
         let tile = 52.0;
         let gap = 8.0;
         let profile_w = if show_name { tile + 150.0 + tile } else { tile };
-        let squad_w: f32 = items
-            .iter()
-            .map(|i| match i {
-                SquadItem::Profile => profile_w + 16.0,
-                SquadItem::Settings => 0.0,
-                _ => tile + gap,
-            })
-            .sum::<f32>()
-            + 20.0;
+        let slots_w = slots as f32 * (tile + gap);
+        let squad_w = slots_w + if slots > 0 { 16.0 } else { 0.0 } + profile_w + 20.0;
 
         ui.horizontal(|ui| {
             // Logo (click to go home).
@@ -1450,9 +1496,9 @@ impl TypeFever {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 let mut clicked = None;
 
-                // Settings box, separate from the squad group.
+                // Settings box, separate from the squad card.
                 let (gear_rect, gear) = ui.allocate_exact_size(Vec2::splat(tile + 12.0), Sense::click());
-                let gear_sel = squad_focused && self.squad_selected == items.len() - 1;
+                let gear_sel = squad_focused && self.squad_selected == 1;
                 let hover = gear.hovered();
                 ui.painter().rect(
                     gear_rect,
@@ -1472,73 +1518,53 @@ impl TypeFever {
                 }
                 ui.add_space(10.0);
 
-                // Squad group card.
-                let (group, _) = ui.allocate_exact_size(Vec2::new(squad_w, tile + 12.0), Sense::hover());
-                ui.painter().rect(group, 16.0, pal.card.alpha(0.8), Stroke::new(1.0, pal.text.alpha(0.06)), StrokeKind::Inside);
-                let mut x = group.left() + 10.0;
-                let y = group.top() + 6.0;
-                for (i, item) in items.iter().enumerate() {
-                    let selected = squad_focused && i == self.squad_selected;
-                    let r = match item {
-                        SquadItem::Settings => continue,
-                        SquadItem::Profile => Rect::from_min_size(Pos2::new(x + 8.0, y), Vec2::new(profile_w, tile)),
-                        _ => Rect::from_min_size(Pos2::new(x, y), Vec2::splat(tile)),
-                    };
-                    let resp = ui.interact(r, egui::Id::unique(("squad", i)), Sense::click());
-                    match item {
-                        SquadItem::Slot(n) => {
-                            match squad.get(*n) {
-                                Some((_, Some(tex))) => widgets::avatar_image(ui.painter(), r, *tex),
-                                Some((name, None)) => {
-                                    let initials: String = name.chars().take(2).collect::<String>().to_uppercase();
-                                    widgets::avatar(ui.painter(), r, &initials, &pal, n + 1);
-                                }
-                                None => widgets::empty_slot(ui.painter(), r, &pal),
-                            }
-                            x += tile + gap;
+                // Squad card: the others in your squad, then you. All one button.
+                let (card, card_resp) = ui.allocate_exact_size(Vec2::new(squad_w, tile + 12.0), Sense::click());
+                let card_sel = squad_focused && self.squad_selected == 0;
+                let hover = ui.ctx().animate_bool_with_time(card_resp.id, card_resp.hovered(), 0.1);
+                ui.painter().rect(card, 16.0, pal.card.alpha(0.8), Stroke::new(1.0, pal.text.alpha(0.06)), StrokeKind::Inside);
+                widgets::highlight(ui.painter(), card, 16.0, hover, 0.0, &pal);
+                let mut x = card.left() + 10.0;
+                let y = card.top() + 6.0;
+                for n in 0..slots {
+                    let r = Rect::from_min_size(Pos2::new(x, y), Vec2::splat(tile));
+                    match squad.get(n) {
+                        Some((_, Some(tex))) => widgets::avatar_image(ui.painter(), r, *tex),
+                        Some((name, None)) => {
+                            let initials: String = name.chars().take(2).collect::<String>().to_uppercase();
+                            widgets::avatar(ui.painter(), r, &initials, &pal, n + 1);
                         }
-                        SquadItem::More => {
-                            ui.painter().rect(r, 10.0, pal.background.alpha(0.4), Stroke::new(1.0, pal.text_dim.alpha(0.35)), StrokeKind::Inside);
-                            ui.painter().text(r.center() - Vec2::new(0.0, 8.0), Align2::CENTER_CENTER, icon::USERS_THREE, FontId::proportional(20.0), pal.text_dim.color());
-                            ui.painter().text(r.center() + Vec2::new(0.0, 13.0), Align2::CENTER_CENTER, "squad", FontId::proportional(10.0), pal.text_dim.color());
-                            x += tile + gap;
-                            // Divider before the profile.
-                            ui.painter().line_segment(
-                                [Pos2::new(x + 3.0, group.top() + 12.0), Pos2::new(x + 3.0, group.bottom() - 12.0)],
-                                Stroke::new(1.0, pal.text_dim.alpha(0.3)),
-                            );
-                        }
-                        SquadItem::Profile => {
-                            self.paint_profile(ui, r, &pal, show_name);
-                            x += profile_w + 16.0;
-                        }
-                        SquadItem::Settings => {}
+                        None => widgets::empty_slot(ui.painter(), r, &pal),
                     }
-                    widgets::focus_ring(ui.painter(), r, 10.0, if selected { 1.0 } else { 0.0 }, &pal);
-                    let tip = match item {
-                        SquadItem::Slot(n) => match squad.get(*n) {
-                            Some((name, _)) => format!("{name}, in your lobby"),
-                            None => "Invite friends to your lobby".into(),
-                        },
-                        SquadItem::More if self.online.in_lobby() => format!("Your lobby: {} racers", squad.len() + 1),
-                        SquadItem::More => "Make a lobby and invite friends".into(),
-                        SquadItem::Profile => "Your profile and stats".into(),
-                        SquadItem::Settings => String::new(),
-                    };
-                    if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        clicked = Some(*item);
-                    }
+                    x += tile + gap;
+                }
+                if slots > 0 {
+                    // Divider before you.
+                    ui.painter().line_segment(
+                        [Pos2::new(x + 3.0, card.top() + 12.0), Pos2::new(x + 3.0, card.bottom() - 12.0)],
+                        Stroke::new(1.0, pal.text_dim.alpha(0.3)),
+                    );
+                    x += 16.0;
+                }
+                let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(profile_w, tile));
+                self.paint_profile(ui, r, &pal, show_name);
+                widgets::focus_ring(ui.painter(), card, 16.0, if card_sel { 1.0 } else { 0.0 }, &pal);
+                let tip = match squad.len() {
+                    0 => "Your squad: invite friends".to_string(),
+                    n => format!("Your squad: you and {n} more"),
+                };
+                if card_resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    clicked = Some(SquadItem::Squad);
                 }
                 if let Some(item) = clicked {
                     self.activate_squad(item, now);
                 }
 
-                // Keyboard hint under the squad bar.
+                // Keyboard hint under the squad card.
                 if matches!(self.screen, Screen::Home) && width >= 520.0 {
-                    let hint = if squad_focused { "h l  move   enter  open   esc  back" } else { "focus squad" };
-                    let hint_key = "f";
-                    let pos = Pos2::new(group.left() + 10.0, group.bottom() + 12.0);
-                    let badge = key_badge(ui.painter(), pos, Align2::LEFT_CENTER, hint_key, &pal);
+                    let hint = if squad_focused { "h l  move   enter  open   esc  back" } else { "squad" };
+                    let pos = Pos2::new(card.left() + 10.0, card.bottom() + 12.0);
+                    let badge = key_badge(ui.painter(), pos, Align2::LEFT_CENTER, "f", &pal);
                     ui.painter().text(
                         Pos2::new(badge.right() + 8.0, pos.y),
                         Align2::LEFT_CENTER,
@@ -2103,27 +2129,6 @@ impl TypeFever {
         if self.code_entry.is_some() {
             return;
         }
-        if self.invite_open {
-            let len = self.friends.len();
-            match n {
-                Nav::Down if len > 0 => {
-                    self.invite_sel = (self.invite_sel + 1) % len;
-                    self.ui_sound(UiSound::Move, 0.97);
-                }
-                Nav::Up if len > 0 => {
-                    self.invite_sel = (self.invite_sel + len - 1) % len;
-                    self.ui_sound(UiSound::Move, 1.03);
-                }
-                Nav::Activate if len > 0 => self.invite_friend(self.invite_sel.min(len - 1), now),
-                Nav::Back | Nav::Shortcut(egui::Key::I, _) => {
-                    self.invite_open = false;
-                    self.ui_sound(UiSound::Back, 1.0);
-                }
-                Nav::Shortcut(egui::Key::S, _) if self.online.overlay() => self.online.invite_dialog(),
-                _ => {}
-            }
-            return;
-        }
         let in_lobby = self.online.in_lobby();
         match n {
             Nav::Back => self.go_home(now),
@@ -2135,10 +2140,12 @@ impl TypeFever {
                 self.set_lobby_mode(ONLINE_MODES[(i + step) % ONLINE_MODES.len()], now);
             }
             Nav::Shortcut(key, m) if !m.ctrl && !m.alt => match key {
-                egui::Key::I if in_lobby => self.open_invites(now),
-                egui::Key::C if in_lobby => self.copy_code(now),
+                egui::Key::I if in_lobby => {
+                    self.open_squad(now);
+                    self.open_invites(now);
+                }
                 egui::Key::P => {
-                    self.ui_sound(UiSound::Select, 1.0);
+                    self.open_squad(now);
                     self.code_entry = Some(String::new());
                 }
                 egui::Key::X if in_lobby => self.leave_lobby(now),
@@ -2155,9 +2162,11 @@ impl TypeFever {
     /// Show the invite list: your Steam friends, sent invites through Steam
     /// chat. Works without the Steam overlay, unlike Steam's own dialog.
     fn open_invites(&mut self, now: f64) {
-        if !self.online.in_lobby() {
+        if self.online.unavailable().is_some() {
             return;
         }
+        // Invites need a lobby to invite into; a squad of one has none yet.
+        self.online.ensure_lobby();
         self.ui_sound(UiSound::Select, 1.0);
         self.invite_open = true;
         self.invite_sel = 0;
@@ -2217,13 +2226,9 @@ impl TypeFever {
             Start,
             Create,
             Invite,
-            Copy,
             Code,
             Leave,
             Mode(GameMode),
-            InviteFriend(usize),
-            CloseInvites,
-            SteamDialog,
         }
         let mut act = None;
         let dim = pal.text_dim.color();
@@ -2233,8 +2238,6 @@ impl TypeFever {
         let mode = self.lobby_mode();
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            // The invite list takes the lobby card's place while it's open.
-            if !self.invite_open {
             widgets::card(&pal).inner_margin(Margin::same(24)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if let Some(why) = self.online.unavailable() {
@@ -2343,22 +2346,6 @@ impl TypeFever {
                 }
                 ui.add_space(16.0);
 
-                // ---- code
-                if !public {
-                    widgets::section_label(ui, &pal, icon::KEY, "lobby code");
-                    ui.horizontal(|ui| {
-                        let code = self.online.code().unwrap_or_default();
-                        let grouped: Vec<String> = code.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect();
-                        ui.label(egui::RichText::new(grouped.join("-")).monospace().size(size::HEADING).color(pal.text.color()));
-                        ui.add_space(12.0);
-                        if action_button(ui, &pal, icon::COPY, "Copy", "c", false).clicked() {
-                            act = Some(Act::Copy);
-                        }
-                    });
-                    ui.label(egui::RichText::new("Friends on your Steam friends list can join with this code.").size(size::SMALL).color(dim));
-                    ui.add_space(16.0);
-                }
-
                 // ---- status and actions
                 let status = match (host, self.auto_start_at) {
                     (true, Some(at)) => format!("{}  The race starts in {:.0} s", icon::HOURGLASS, (at - now).max(0.0).ceil()),
@@ -2379,153 +2366,482 @@ impl TypeFever {
                     if !public && action_button(ui, &pal, icon::PAPER_PLANE_TILT, "Invite friends", "i", !host).clicked() {
                         act = Some(Act::Invite);
                     }
-                    if action_button(ui, &pal, icon::KEY, "Join with code", "p", false).clicked() {
-                        act = Some(Act::Code);
-                    }
                     if action_button(ui, &pal, icon::SIGN_OUT, "Leave lobby", "x", false).clicked() {
                         act = Some(Act::Leave);
                     }
                 });
             });
-            }
-
-            // ---- invite list
-            if self.invite_open {
-                widgets::card(&pal).inner_margin(Margin::same(18)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        widgets::section_label(ui, &pal, icon::PAPER_PLANE_TILT, "invite friends");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if action_button(ui, &pal, icon::X, "Close", "esc", false).clicked() {
-                                act = Some(Act::CloseInvites);
-                            }
-                            if self.online.overlay() && action_button(ui, &pal, icon::STEAM_LOGO, "Steam dialog", "s", false).clicked() {
-                                act = Some(Act::SteamDialog);
-                            }
-                        });
-                    });
-                    if self.friends.is_empty() {
-                        ui.label(egui::RichText::new("No Steam friends yet. Share the lobby code instead.").size(size::BODY).color(dim));
-                    }
-                    let sel = self.invite_sel.min(self.friends.len().saturating_sub(1));
-                    egui::ScrollArea::vertical().id_salt("invite_list").max_height(360.0).show(ui, |ui| {
-                        for (i, f) in self.friends.iter().enumerate() {
-                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
-                            let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
-                            let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("invite_sel", f.id)), i == sel, 0.12);
-                            widgets::highlight(ui.painter(), rect, 10.0, hover, t, &pal);
-                            if i == sel {
-                                ui.scroll_to_rect(rect, None);
-                            }
-                            let painter = ui.painter();
-                            let av = Rect::from_min_size(rect.min + Vec2::new(6.0, 4.0), Vec2::splat(36.0));
-                            match self.avatars.get(&f.id) {
-                                Some(tex) => widgets::avatar_image(painter, av, tex.id()),
-                                None => {
-                                    let initials: String = f.name.chars().take(2).collect::<String>().to_uppercase();
-                                    widgets::avatar(painter, av, &initials, &pal, (f.id % 3) as usize);
-                                }
-                            }
-                            if !f.online {
-                                painter.rect_filled(av, 10.0, pal.background.alpha(0.5));
-                            }
-                            let color = if f.online { pal.text.color() } else { dim };
-                            painter.text(Pos2::new(av.right() + 12.0, rect.center().y), Align2::LEFT_CENTER, &f.name, FontId::proportional(size::BODY), color);
-                            let status = if self.invited.contains(&f.id) {
-                                format!("{}  invited", icon::CHECK)
-                            } else if f.in_game {
-                                "in typefever".into()
-                            } else if f.online {
-                                "online".into()
-                            } else {
-                                "offline".into()
-                            };
-                            let status_color = if f.in_game || self.invited.contains(&f.id) { pal.accent.color() } else { dim };
-                            painter.text(rect.right_center() - Vec2::new(12.0, 0.0), Align2::RIGHT_CENTER, status, FontId::proportional(size::SMALL), status_color);
-                            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                act = Some(Act::InviteFriend(i));
-                            }
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new("The invite arrives in their Steam chat. They need typefever open to accept it, or they can paste the lobby code.")
-                            .size(size::SMALL)
-                            .color(dim),
-                    );
-                    ui.add_space(6.0);
-                    let mut hints = vec![("j k", "choose"), ("enter", "invite")];
-                    if self.online.overlay() {
-                        hints.push(("s", "steam dialog"));
-                    }
-                    hints.push(("esc", "close"));
-                    key_hints(ui, &pal, &hints);
-                });
-            }
-
-            // ---- code box
-            if let Some(code) = &mut self.code_entry {
-                ui.add_space(16.0);
-                let mut submit = false;
-                let mut cancel = false;
-                widgets::card(&pal).inner_margin(Margin::same(18)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    widgets::section_label(ui, &pal, icon::KEY, "join with a code");
-                    let edit = ui.add(
-                        egui::TextEdit::singleline(code)
-                            .hint_text("Paste or type a lobby code")
-                            .font(FontId::monospace(size::HEADING))
-                            .desired_width(f32::INFINITY),
-                    );
-                    if !edit.has_focus() && !edit.lost_focus() {
-                        edit.request_focus();
-                    }
-                    let (enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
-                    submit = edit.lost_focus() && enter;
-                    cancel = esc || (edit.lost_focus() && !enter);
-                    ui.add_space(6.0);
-                    key_hints(ui, &pal, &[("enter", "join"), ("esc", "cancel")]);
-                });
-                if submit {
-                    let code = code.clone();
-                    self.code_entry = None;
-                    if self.online.unavailable().is_some() {
-                        self.toast("Online play is off.", now);
-                    } else if self.online.join_code(&code) {
-                        self.ui_sound(UiSound::Select, 1.0);
-                    } else {
-                        self.ui_sound(UiSound::Back, 0.9);
-                        self.toast("That doesn't look like a lobby code.", now);
-                    }
-                } else if cancel {
-                    self.code_entry = None;
-                    self.ui_sound(UiSound::Back, 1.0);
-                }
-            }
 
             ui.add_space(16.0);
-            if in_lobby && !self.invite_open {
-                key_hints(ui, &pal, &[("enter", "start"), ("h l", "mode"), ("i", "invite"), ("c", "copy code"), ("p", "join code"), ("x", "leave"), ("esc", "home")]);
+            if in_lobby {
+                key_hints(ui, &pal, &[("enter", "start"), ("h l", "mode"), ("i", "invite"), ("x", "leave"), ("esc", "home")]);
             }
         });
 
         match act {
             Some(Act::Start) => self.host_start(now),
             Some(Act::Create) => self.open_lobby(now),
-            Some(Act::Invite) => self.open_invites(now),
-            Some(Act::InviteFriend(i)) => self.invite_friend(i, now),
-            Some(Act::CloseInvites) => {
-                self.invite_open = false;
-                self.ui_sound(UiSound::Back, 1.0);
+            Some(Act::Invite) => {
+                self.open_squad(now);
+                self.open_invites(now);
             }
-            Some(Act::SteamDialog) => self.online.invite_dialog(),
-            Some(Act::Copy) => self.copy_code(now),
             Some(Act::Code) => {
-                self.ui_sound(UiSound::Select, 1.0);
+                self.open_squad(now);
                 self.code_entry = Some(String::new());
             }
             Some(Act::Leave) => self.leave_lobby(now),
             Some(Act::Mode(m)) => self.set_lobby_mode(m, now),
+            None => {}
+        }
+    }
+
+    // ---- squad dialog ------------------------------------------------------
+
+    fn open_squad(&mut self, now: f64) {
+        if let Some(why) = self.online.unavailable() {
+            let why = why.to_string();
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast(&format!("{why}."), now);
+            return;
+        }
+        if !self.squad_open {
+            self.ui_sound(UiSound::Select, 1.0);
+        }
+        self.squad_open = true;
+        self.squad_sel = 0;
+        self.invite_open = false;
+        self.code_entry = None;
+        self.kick_armed = None;
+    }
+
+    fn close_squad(&mut self) {
+        self.squad_open = false;
+        self.invite_open = false;
+        self.code_entry = None;
+        self.ui_sound(UiSound::Back, 1.0);
+    }
+
+    /// Who's in your squad: the lobby's members, or just you.
+    fn squad_members(&self) -> Vec<online::Member> {
+        if self.online.in_lobby() {
+            return self.online.members().to_vec();
+        }
+        vec![online::Member { id: self.online.me(), name: self.username.clone(), level: Some(self.history.level().0) }]
+    }
+
+    fn squad_nav(&mut self, n: Nav, now: f64) {
+        if self.code_entry.is_some() {
+            return;
+        }
+        if self.invite_open {
+            let len = self.friends.len();
+            match n {
+                Nav::Down if len > 0 => {
+                    self.invite_sel = (self.invite_sel + 1) % len;
+                    self.ui_sound(UiSound::Move, 0.97);
+                }
+                Nav::Up if len > 0 => {
+                    self.invite_sel = (self.invite_sel + len - 1) % len;
+                    self.ui_sound(UiSound::Move, 1.03);
+                }
+                Nav::Activate if len > 0 => self.invite_friend(self.invite_sel.min(len - 1), now),
+                Nav::Back | Nav::Left | Nav::Shortcut(egui::Key::I, _) => {
+                    self.invite_open = false;
+                    self.ui_sound(UiSound::Back, 1.0);
+                }
+                Nav::Shortcut(egui::Key::S, _) if self.online.overlay() => self.online.invite_dialog(),
+                _ => {}
+            }
+            return;
+        }
+        let members = self.squad_members();
+        let rows = members.len() + 1;
+        self.squad_sel = self.squad_sel.min(rows - 1);
+        let selected = members.get(self.squad_sel).map(|m| m.id);
+        match n {
+            Nav::Back => self.close_squad(),
+            Nav::Down => {
+                self.squad_sel = (self.squad_sel + 1) % rows;
+                self.kick_armed = None;
+                self.ui_sound(UiSound::Move, 0.97);
+            }
+            Nav::Up => {
+                self.squad_sel = (self.squad_sel + rows - 1) % rows;
+                self.kick_armed = None;
+                self.ui_sound(UiSound::Move, 1.03);
+            }
+            Nav::Activate | Nav::Right => match selected {
+                Some(id) => self.view_profile(id, now),
+                None => self.open_invites(now),
+            },
+            Nav::Shortcut(key, m) if !m.ctrl && !m.alt => match key {
+                egui::Key::I => self.open_invites(now),
+                egui::Key::C => self.copy_code(now),
+                egui::Key::P => {
+                    self.ui_sound(UiSound::Select, 1.0);
+                    self.code_entry = Some(String::new());
+                }
+                egui::Key::M => {
+                    if let Some(id) = selected {
+                        self.make_leader(id, now);
+                    }
+                }
+                egui::Key::X => match selected {
+                    Some(id) if id == self.online.me() => {
+                        if self.online.in_lobby() {
+                            self.squad_open = false;
+                            self.leave_lobby(now);
+                        }
+                    }
+                    Some(id) => self.kick(id, now),
+                    None => {}
+                },
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// Open a squad member's profile on the stats page, compared with yours.
+    fn view_profile(&mut self, id: u64, now: f64) {
+        let me = self.online.me();
+        if id == me {
+            self.squad_open = false;
+            self.ui_sound(UiSound::Select, 1.0);
+            self.navigate(Screen::Stats, Vec2::X, now);
+            return;
+        }
+        let name = self.squad_members().into_iter().find(|m| m.id == id).map_or_else(String::new, |m| m.name);
+        if self.online.is_fake() {
+            // Test screens: a made-up profile, nothing goes online.
+            let mut rival = crate::profile::dev_rival(&Profile::from_history(&self.username, &self.history));
+            rival.name = name;
+            self.next_compare = Some(rival);
+            self.squad_open = false;
+            self.navigate(Screen::Stats, Vec2::X, now);
+            return;
+        }
+        self.online.send_to(id, &Msg::ProfileRequest, true);
+        self.profile_wanted = Some((id, now));
+        self.ui_sound(UiSound::Select, 1.0);
+        self.toast(&format!("Loading {name}'s profile…"), now);
+    }
+
+    fn make_leader(&mut self, id: u64, now: f64) {
+        if id == self.online.me() {
+            return;
+        }
+        if !self.online.is_host() {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("Only the leader can do that.", now);
+            return;
+        }
+        let name = self.squad_members().into_iter().find(|m| m.id == id).map_or_else(String::new, |m| m.name);
+        self.online.make_leader(id);
+        self.ui_sound(UiSound::Select, 1.0);
+        self.toast(&format!("{name} leads the squad now."), now);
+    }
+
+    /// Kick needs two presses within 3 s.
+    fn kick(&mut self, id: u64, now: f64) {
+        if !self.online.is_host() {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("Only the leader can remove people.", now);
+            return;
+        }
+        let name = self.squad_members().into_iter().find(|m| m.id == id).map_or_else(String::new, |m| m.name);
+        if self.kick_armed.is_some_and(|(who, at)| who == id && now - at < 3.0) {
+            self.kick_armed = None;
+            self.online.kick(id);
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast(&format!("{name} was removed from the squad."), now);
+        } else {
+            self.kick_armed = Some((id, now));
+            self.ui_sound(UiSound::Move, 0.9);
+            self.toast(&format!("Remove {name}? Press again to confirm."), now);
+        }
+    }
+
+    fn squad_dialog(&mut self, ctx: &egui::Context, now: f64) {
+        let pal = self.pal().clone();
+        let dim = pal.text_dim.color();
+        #[derive(Clone, Copy)]
+        enum SquadAct {
+            Select(usize),
+            Profile(u64),
+            Leader(u64),
+            Kick(u64),
+            Leave,
+            Invite,
+            InviteFriend(usize),
+            CloseInvites,
+            SteamDialog,
+            Copy,
+            Code,
+            Close,
+        }
+        let mut act = None;
+        let members = self.squad_members();
+        let me = self.online.me();
+        let owner = if self.online.in_lobby() { self.online.host() } else { me };
+        let leader = owner == me;
+        let rows = members.len() + 1;
+        let sel = self.squad_sel.min(rows - 1);
+
+        let frame = widgets::card(&pal).inner_margin(Margin::same(22)).fill(pal.card.color());
+        let modal = egui::Modal::new(egui::Id::unique("squad_dialog")).frame(frame).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
+            ui.set_width(540.0);
+            ui.set_max_width(540.0);
+            if self.invite_open {
+    // ---- invite list
+    {
+        {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                widgets::section_label(ui, &pal, icon::PAPER_PLANE_TILT, "invite friends");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if action_button(ui, &pal, icon::ARROW_LEFT, "Back", "esc", false).clicked() {
+                        act = Some(SquadAct::CloseInvites);
+                    }
+                    if self.online.overlay() && action_button(ui, &pal, icon::STEAM_LOGO, "Steam dialog", "s", false).clicked() {
+                        act = Some(SquadAct::SteamDialog);
+                    }
+                });
+            });
+            if self.friends.is_empty() {
+                ui.label(egui::RichText::new("No Steam friends yet. Share the lobby code instead.").size(size::BODY).color(dim));
+            }
+            let sel = self.invite_sel.min(self.friends.len().saturating_sub(1));
+            egui::ScrollArea::vertical().id_salt("invite_list").max_height(360.0).show(ui, |ui| {
+                for (i, f) in self.friends.iter().enumerate() {
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
+                    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                    let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("invite_sel", f.id)), i == sel, 0.12);
+                    widgets::highlight(ui.painter(), rect, 10.0, hover, t, &pal);
+                    if i == sel {
+                        ui.scroll_to_rect(rect, None);
+                    }
+                    let painter = ui.painter();
+                    let av = Rect::from_min_size(rect.min + Vec2::new(6.0, 4.0), Vec2::splat(36.0));
+                    match self.avatars.get(&f.id) {
+                        Some(tex) => widgets::avatar_image(painter, av, tex.id()),
+                        None => {
+                            let initials: String = f.name.chars().take(2).collect::<String>().to_uppercase();
+                            widgets::avatar(painter, av, &initials, &pal, (f.id % 3) as usize);
+                        }
+                    }
+                    if !f.online {
+                        painter.rect_filled(av, 10.0, pal.background.alpha(0.5));
+                    }
+                    let color = if f.online { pal.text.color() } else { dim };
+                    painter.text(Pos2::new(av.right() + 12.0, rect.center().y), Align2::LEFT_CENTER, &f.name, FontId::proportional(size::BODY), color);
+                    let status = if self.invited.contains(&f.id) {
+                        format!("{}  invited", icon::CHECK)
+                    } else if f.in_game {
+                        "in typefever".into()
+                    } else if f.online {
+                        "online".into()
+                    } else {
+                        "offline".into()
+                    };
+                    let status_color = if f.in_game || self.invited.contains(&f.id) { pal.accent.color() } else { dim };
+                    painter.text(rect.right_center() - Vec2::new(12.0, 0.0), Align2::RIGHT_CENTER, status, FontId::proportional(size::SMALL), status_color);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        act = Some(SquadAct::InviteFriend(i));
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new("The invite arrives in their Steam chat. They need typefever open to accept it, or they can paste the lobby code.")
+                    .size(size::SMALL)
+                    .color(dim),
+            );
+            ui.add_space(6.0);
+            let mut hints = vec![("j k", "choose"), ("enter", "invite")];
+            if self.online.overlay() {
+                hints.push(("s", "steam dialog"));
+            }
+            hints.push(("esc", "back"));
+            key_hints(ui, &pal, &hints);
+        }
+    }
+
+                return;
+            }
+
+            // ---- header
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(format!("{}  Squad", icon::USERS_THREE)).size(size::TITLE).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if action_button(ui, &pal, icon::X, "Close", "esc", false).clicked() {
+                        act = Some(SquadAct::Close);
+                    }
+                });
+            });
+            let sub = if members.len() == 1 {
+                "Just you. Invite friends to race together.".to_string()
+            } else {
+                format!("{} of {} · friends only", members.len(), online::MAX_MEMBERS)
+            };
+            ui.label(egui::RichText::new(sub).size(size::SMALL).color(dim));
+            ui.add_space(14.0);
+
+            // ---- members
+            for (i, m) in members.iter().enumerate() {
+                let selected = i == sel;
+                let height = if selected { 92.0 } else { 52.0 };
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+                let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("squad_sel", m.id)), selected, 0.12);
+                widgets::highlight(ui.painter(), rect, 12.0, hover, t, &pal);
+                let top = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 52.0));
+                let av = Rect::from_min_size(top.min + Vec2::new(8.0, 6.0), Vec2::splat(40.0));
+                let painter = ui.painter();
+                match self.avatars.get(&m.id) {
+                    Some(tex) => widgets::avatar_image(painter, av, tex.id()),
+                    None => {
+                        let initials: String = m.name.chars().take(2).collect::<String>().to_uppercase();
+                        widgets::avatar(painter, av, &initials, &pal, i);
+                    }
+                }
+                let name = if m.id == me { format!("{} (you)", m.name) } else { m.name.clone() };
+                let name_rect = painter.text(Pos2::new(av.right() + 14.0, top.center().y), Align2::LEFT_CENTER, name, FontId::proportional(size::LABEL), pal.text.color());
+                if m.id == owner && members.len() > 1 {
+                    painter.text(
+                        Pos2::new(name_rect.right() + 10.0, top.center().y),
+                        Align2::LEFT_CENTER,
+                        format!("{}  leader", icon::CROWN),
+                        FontId::proportional(size::SMALL),
+                        pal.accent.color(),
+                    );
+                }
+                if let Some(level) = m.level {
+                    painter.text(top.right_center() - Vec2::new(14.0, 0.0), Align2::RIGHT_CENTER, format!("Lvl {level}"), FontId::proportional(size::SMALL), dim);
+                }
+                if resp.clicked() && !selected {
+                    act = Some(SquadAct::Select(i));
+                }
+                if selected {
+                    // Actions for the selected player.
+                    let bar = Rect::from_min_max(Pos2::new(av.right() + 14.0, top.bottom() - 2.0), rect.max - Vec2::new(8.0, 6.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                        if m.id == me {
+                            if action_button(ui, &pal, icon::CHART_LINE_UP, "Your stats", "enter", false).clicked() {
+                                act = Some(SquadAct::Profile(m.id));
+                            }
+                            if self.online.in_lobby() && action_button(ui, &pal, icon::SIGN_OUT, "Leave", "x", false).clicked() {
+                                act = Some(SquadAct::Leave);
+                            }
+                        } else {
+                            if action_button(ui, &pal, icon::USER, "Profile", "enter", false).clicked() {
+                                act = Some(SquadAct::Profile(m.id));
+                            }
+                            if leader {
+                                if action_button(ui, &pal, icon::CROWN, "Leader", "m", false).clicked() {
+                                    act = Some(SquadAct::Leader(m.id));
+                                }
+                                let armed = self.kick_armed.is_some_and(|(who, at)| who == m.id && now - at < 3.0);
+                                if action_button(ui, &pal, icon::USER_MINUS, if armed { "Sure?" } else { "Kick" }, "x", armed).clicked() {
+                                    act = Some(SquadAct::Kick(m.id));
+                                }
+                            }
+                        }
+                    });
+                }
+                ui.add_space(4.0);
+            }
+
+            // ---- invite slot
+            if (members.len() as u32) < online::MAX_MEMBERS {
+                let selected = sel == members.len();
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::click());
+                let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                let t = ui.ctx().animate_bool_with_time(egui::Id::unique("squad_sel_invite"), selected, 0.12);
+                widgets::highlight(ui.painter(), rect, 12.0, hover, t, &pal);
+                let slot = Rect::from_min_size(rect.min + Vec2::new(8.0, 6.0), Vec2::splat(40.0));
+                widgets::empty_slot(ui.painter(), slot, &pal);
+                ui.painter().text(Pos2::new(slot.right() + 14.0, rect.center().y), Align2::LEFT_CENTER, "Invite friends", FontId::proportional(size::LABEL), dim);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    act = Some(SquadAct::Invite);
+                }
+            }
+            ui.add_space(14.0);
+
+            // ---- code
+            if let Some(code) = &mut self.code_entry {
+                widgets::section_label(ui, &pal, icon::KEY, "join a squad with its code");
+                let edit = ui.add(
+                    egui::TextEdit::singleline(code)
+                        .hint_text("Paste or type a squad code")
+                        .font(FontId::monospace(size::HEADING))
+                        .desired_width(f32::INFINITY),
+                );
+                if !edit.has_focus() && !edit.lost_focus() {
+                    edit.request_focus();
+                }
+                let (enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                if edit.lost_focus() && enter {
+                    act = Some(SquadAct::Code);
+                } else if esc || (edit.lost_focus() && !enter) {
+                    act = Some(SquadAct::CloseInvites);
+                }
+                ui.add_space(6.0);
+                key_hints(ui, &pal, &[("enter", "join"), ("esc", "cancel")]);
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                if let Some(code) = self.online.code().filter(|_| self.online.visibility() == Visibility::Friends) {
+                    let grouped: Vec<String> = code.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect();
+                    ui.label(egui::RichText::new(grouped.join("-")).monospace().size(size::BODY).color(pal.text.color()));
+                    if action_button(ui, &pal, icon::COPY, "Copy code", "c", false).clicked() {
+                        act = Some(SquadAct::Copy);
+                    }
+                }
+                if action_button(ui, &pal, icon::KEY, "Join with code", "p", false).clicked() {
+                    act = Some(SquadAct::Code);
+                }
+            });
+            ui.add_space(10.0);
+            key_hints(ui, &pal, &[("j k", "move"), ("enter", "open"), ("i", "invite"), ("esc", "close")]);
+        });
+        if modal.backdrop_response.clicked() {
+            act = Some(SquadAct::Close);
+        }
+
+        match act {
+            Some(SquadAct::Select(i)) => {
+                self.squad_sel = i;
+                self.kick_armed = None;
+                self.ui_sound(UiSound::Move, 1.0);
+            }
+            Some(SquadAct::Profile(id)) => self.view_profile(id, now),
+            Some(SquadAct::Leader(id)) => self.make_leader(id, now),
+            Some(SquadAct::Kick(id)) => self.kick(id, now),
+            Some(SquadAct::Leave) => {
+                self.squad_open = false;
+                self.leave_lobby(now);
+            }
+            Some(SquadAct::Invite) => self.open_invites(now),
+            Some(SquadAct::InviteFriend(i)) => self.invite_friend(i, now),
+            Some(SquadAct::CloseInvites) => {
+                self.invite_open = false;
+                self.ui_sound(UiSound::Back, 1.0);
+            }
+            Some(SquadAct::SteamDialog) => self.online.invite_dialog(),
+            Some(SquadAct::Copy) => self.copy_code(now),
+            Some(SquadAct::Code) => match self.code_entry.take() {
+                Some(code) if self.online.join_code(&code) => self.ui_sound(UiSound::Select, 1.0),
+                Some(_) => {
+                    self.ui_sound(UiSound::Back, 0.9);
+                    self.toast("That doesn't look like a squad code.", now);
+                }
+                None => {
+                    self.ui_sound(UiSound::Select, 1.0);
+                    self.code_entry = Some(String::new());
+                }
+            },
+            Some(SquadAct::Close) => self.close_squad(),
             None => {}
         }
     }
