@@ -73,6 +73,10 @@ pub struct Friend {
     pub online: bool,
     /// Running typefever (or anything else on our app id) right now.
     pub in_game: bool,
+    /// The lobby they're in, when it can be joined.
+    pub lobby: Option<u64>,
+    /// What they're doing in typefever ("In a squad (2/8)", ...).
+    pub activity: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -428,10 +432,18 @@ impl Online {
     /// Your Steam friends: in-game first, then online, then offline, by name.
     pub fn friends(&self) -> Vec<Friend> {
         if self.fake {
-            return ["Aiko", "Bram", "Chidi", "Dana"]
+            let activity = [Some("In a squad (2/8)"), Some("Racing solo"), None, None, None, None];
+            return ["Aiko", "Eli", "Bram", "Chidi", "Dana", "Femi"]
                 .iter()
                 .enumerate()
-                .map(|(i, n)| Friend { id: 10 + i as u64, name: n.to_string(), online: i < 3, in_game: i == 0 })
+                .map(|(i, n)| Friend {
+                    id: 10 + i as u64,
+                    name: n.to_string(),
+                    online: i < 4,
+                    in_game: i < 2,
+                    lobby: (i == 0).then_some(55),
+                    activity: activity[i].map(String::from),
+                })
                 .collect();
         }
         let Some(s) = &self.steam else { return Vec::new() };
@@ -441,16 +453,40 @@ impl Online {
             .friends()
             .get_friends(steamworks::FriendFlags::IMMEDIATE)
             .into_iter()
-            .map(|f| Friend {
-                id: f.id().raw(),
-                name: f.nick_name().unwrap_or_else(|| f.name()),
-                online: !matches!(f.state(), steamworks::FriendState::Offline),
-                in_game: f.game_played().is_some_and(|g| g.game.app_id().0 == our_app),
+            .map(|f| {
+                let game = f.game_played().filter(|g| g.game.app_id().0 == our_app);
+                let in_game = game.is_some();
+                // Our rich presence names their lobby; Steam's own field is
+                // a fallback.
+                let lobby = in_game
+                    .then(|| f.rich_presence("connect").and_then(|c| parse_connect(&c)).map(|l| l.raw()))
+                    .flatten()
+                    .or_else(|| game.map(|g| g.lobby.raw()).filter(|&l| l != 0));
+                Friend {
+                    id: f.id().raw(),
+                    name: f.nick_name().unwrap_or_else(|| f.name()),
+                    online: !matches!(f.state(), steamworks::FriendState::Offline),
+                    in_game,
+                    lobby,
+                    activity: if in_game { f.rich_presence("tf").filter(|a| !a.is_empty()) } else { None },
+                }
             })
             .filter(|f| !self.members.iter().any(|m| m.id == f.id))
             .collect();
         list.sort_by_key(|f| (!f.in_game, !f.online, f.name.to_lowercase()));
         list
+    }
+
+    /// The lobby you're in.
+    pub fn lobby_id(&self) -> Option<u64> {
+        self.lobby.map(|l| l.raw())
+    }
+
+    /// Tell friends what you're doing (shown in their typefever).
+    pub fn set_activity(&self, activity: &str) {
+        if let Some(s) = &self.steam {
+            s.client.friends().set_rich_presence("tf", Some(activity));
+        }
     }
 
     /// Send a friend a Steam invite to your lobby. It shows up in their

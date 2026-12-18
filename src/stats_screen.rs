@@ -185,19 +185,19 @@ impl StatsScreen {
                     ui.label(egui::RichText::new("last 10 races").size(size::CAPTION).color(pal.text_dim.color()));
                     if let Some(t) = other.and_then(|o| o.stats(mode)).filter(|t| t.races > 0) {
                         ui.label(
-                            egui::RichText::new(format!("them {:.0} wpm", t.recent_wpm))
+                            egui::RichText::new(format!("{} {:.0} wpm", short(&other.map_or(String::new(), |o| o.name.clone())), t.recent_wpm))
                                 .size(size::SMALL)
-                                .color(delta_color(pal, mine.recent_wpm - t.recent_wpm)),
+                                .color(them_color(pal)),
                         );
                     }
                 });
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                    identity(ui, pal, p, pictures[0], 0);
+                    identity(ui, pal, p, pictures[0], 0, other.is_some().then(|| pal.accent.color()));
                     if let Some(o) = other {
                         ui.add_space(16.0);
                         ui.label(egui::RichText::new("vs").size(size::HEADING).color(pal.text_dim.color()));
                         ui.add_space(16.0);
-                        identity(ui, pal, o, pictures[1], 1);
+                        identity(ui, pal, o, pictures[1], 1, Some(them_color(pal)));
                     }
                 });
             });
@@ -334,7 +334,8 @@ impl StatsScreen {
 }
 
 /// Avatar, name and the profile's facts, for the header.
-fn identity(ui: &mut egui::Ui, pal: &Palette, p: &Profile, picture: Option<egui::TextureId>, seed: usize) {
+/// `color`: the person's color when comparing (outline, name and level bar).
+fn identity(ui: &mut egui::Ui, pal: &Palette, p: &Profile, picture: Option<egui::TextureId>, seed: usize, color: Option<Color32>) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(72.0), Sense::hover());
     match picture {
         Some(tex) => widgets::avatar_image(ui.painter(), rect, tex),
@@ -343,16 +344,20 @@ fn identity(ui: &mut egui::Ui, pal: &Palette, p: &Profile, picture: Option<egui:
             widgets::avatar(ui.painter(), rect, &initials, pal, seed);
         }
     }
+    if let Some(c) = color {
+        ui.painter().rect_stroke(rect.expand(3.0), 13.0, Stroke::new(2.5, c), StrokeKind::Outside);
+    }
+    let person = color.unwrap_or(pal.accent.color());
     ui.add_space(12.0);
     ui.vertical(|ui| {
         ui.add_space(4.0);
-        ui.label(egui::RichText::new(&p.name).size(size::TITLE).strong());
+        ui.label(egui::RichText::new(&p.name).size(size::TITLE).strong().color(color.unwrap_or(pal.text.color())));
         let (level, progress) = p.level();
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(format!("Lvl {level}")).size(size::SMALL).color(pal.text_dim.color()));
             let (bar, _) = ui.allocate_exact_size(Vec2::new(110.0, 6.0), Sense::hover());
             ui.painter().rect_filled(bar, 3.0, pal.text.alpha(0.08));
-            ui.painter().rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * progress, 6.0)), 3.0, pal.accent.color());
+            ui.painter().rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * progress, 6.0)), 3.0, person);
         });
         let since = p.since.map_or("No races yet".to_string(), |t| format!("Racing since {}", date(t)));
         ui.label(
@@ -390,6 +395,7 @@ fn arrow(ui: &mut egui::Ui, pal: &Palette, glyph: &str) -> egui::Response {
 
 /// The six summary tiles. Skill tier and level are for the whole profile.
 fn tiles(ui: &mut egui::Ui, pal: &Palette, p: &Profile, other: Option<&Profile>, mine: &ModeStats, theirs: Option<&ModeStats>) {
+    let them = short(&other.map_or(String::new(), |o| o.name.clone()));
     let none = mine.races == 0;
     let v = |s: String| if none { "–".to_string() } else { s };
     let (level, _) = p.level();
@@ -420,11 +426,15 @@ fn tiles(ui: &mut egui::Ui, pal: &Palette, p: &Profile, other: Option<&Profile>,
                     let (text, d) = if *fmt == "tier" {
                         // Same tier counts as level, whatever the exact averages.
                         let d = if tier(*a) == tier(*b) { 0.0 } else { *a - *b };
-                        (format!("them: {}", tier(*b)), d)
+                        (format!("{}: {}", them, tier(*b)), d)
                     } else {
-                        (versus(*a, *b, fmt), *a - *b)
+                        (versus(&them, *a, *b, fmt), *a - *b)
                     };
-                    painter.text(rect.min + Vec2::new(14.0, 60.0), Align2::LEFT_TOP, text, FontId::proportional(size::CAPTION), delta_color(pal, d));
+                    // Their number in their color; the gap in whoever leads.
+                    let at = rect.min + Vec2::new(14.0, 60.0);
+                    let (theirs_text, gap) = text.split_once("  ").unwrap_or((&text, ""));
+                    let w = painter.text(at, Align2::LEFT_TOP, theirs_text, FontId::proportional(size::CAPTION), them_color(pal)).width();
+                    painter.text(at + Vec2::new(w + 8.0, 0.0), Align2::LEFT_TOP, gap, FontId::proportional(size::CAPTION), delta_color(pal, d));
                 }
             }
         });
@@ -505,18 +515,41 @@ fn fmt_num(v: f64, fmt: &str) -> String {
     }
 }
 
-fn versus(mine: f64, theirs: f64, fmt: &str) -> String {
+fn versus(them: &str, mine: f64, theirs: f64, fmt: &str) -> String {
     let d = mine - theirs;
     let sign = if d > 0.0 { "+" } else if d < 0.0 { "−" } else { "" };
-    format!("them {}  ({sign}{})", fmt_num(theirs, fmt), fmt_num(d.abs(), fmt))
+    format!("{them} {}  ({sign}{})", fmt_num(theirs, fmt), fmt_num(d.abs(), fmt))
 }
 
-/// Ahead in the accent color, behind in the mistake color, level in dim text.
+/// A name cut to fit the small comparison lines.
+fn short(name: &str) -> String {
+    if name.chars().count() > 10 {
+        format!("{}…", name.chars().take(9).collect::<String>())
+    } else {
+        name.to_string()
+    }
+}
+
+/// The other player's color when comparing: whichever background line color
+/// stands furthest from the accent (you), or amber on gray themes.
+pub fn them_color(pal: &Palette) -> Color32 {
+    let a = pal.accent.color();
+    let dist = |c: Color32| {
+        let d = |x: u8, y: u8| (x as i32 - y as i32).pow(2);
+        d(c.r(), a.r()) + d(c.g(), a.g()) + d(c.b(), a.b())
+    };
+    let best = pal.lines.iter().map(|l| l.color()).max_by_key(|&c| dist(c)).unwrap_or(pal.error.color());
+    // Gray themes have no second hue to spare: use a warm amber.
+    let chroma = best.r().max(best.g()).max(best.b()) - best.r().min(best.g()).min(best.b());
+    if chroma < 60 { Color32::from_rgb(0xff, 0xb4, 0x54) } else { best }
+}
+
+/// Colored by whoever is ahead: you (accent) or them; level in dim text.
 fn delta_color(pal: &Palette, d: f64) -> Color32 {
     if d > 0.05 {
         pal.accent.color()
     } else if d < -0.05 {
-        pal.error.color()
+        them_color(pal)
     } else {
         pal.text_dim.color()
     }
