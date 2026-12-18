@@ -1,0 +1,23 @@
+use super::*;
+
+fn rec(day: u64, wpm: f64, mode: &str) -> RaceRecord {
+    RaceRecord { timestamp: day * 86_400 + 100, passage: 0, wpm, accuracy: 0.97, seconds: 30.0, mode: mode.into(), place: None }
+}
+
+#[test]
+fn streak_counts_consecutive_days() {
+    let rs = vec![rec(1, 50.0, "classic"), rec(2, 50.0, "classic"), rec(2, 60.0, "classic"), rec(3, 50.0, "classic"), rec(5, 50.0, "classic")];
+    assert_eq!(longest_streak(&rs), 3);
+}
+
+#[test]
+fn training_earns_no_points_and_stays_out_of_overall() {
+    let mut h = History::default();
+    h.records = vec![rec(1, 60.0, "classic"), rec(1, 200.0, "practice")];
+    let p = Profile::from_history("me", &h);
+    assert_eq!(points(&h.records[1]), 0);
+    assert_eq!(p.overall.races, 1);
+    assert_eq!(p.overall.best_wpm, 60.0);
+    assert_eq!(p.modes.len(), 2);
+    assert_eq!(p.recent[0].number, 2);
+}
