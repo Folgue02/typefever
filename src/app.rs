@@ -2568,15 +2568,13 @@ impl TypeFever {
                     }
                 }
                 egui::Key::X => match selected {
-                    Some(id) if id == self.online.me() => {
-                        if self.online.in_lobby() {
-                            self.squad_open = false;
-                            self.leave_lobby(now);
-                        }
-                    }
-                    Some(id) => self.kick(id, now),
-                    None => {}
+                    Some(id) if id != self.online.me() => self.kick(id, now),
+                    _ => {}
                 },
+                egui::Key::Q if self.online.in_lobby() => {
+                    self.squad_open = false;
+                    self.leave_lobby(now);
+                }
                 _ => {}
             },
             _ => {}
@@ -2672,8 +2670,8 @@ impl TypeFever {
 
         let frame = widgets::card(&pal).inner_margin(Margin::same(22)).fill(pal.card.color());
         let modal = egui::Modal::new(egui::Id::unique("squad_dialog")).frame(frame).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
-            ui.set_width(540.0);
-            ui.set_max_width(540.0);
+            ui.set_width(660.0);
+            ui.set_max_width(660.0);
             if self.invite_open {
     // ---- invite list
     {
@@ -2764,25 +2762,22 @@ impl TypeFever {
                     }
                 });
             });
-            let sub = if members.len() == 1 {
-                "Just you. Invite friends to race together.".to_string()
-            } else {
-                format!("{} of {} · friends only", members.len(), online::MAX_MEMBERS)
-            };
-            ui.label(egui::RichText::new(sub).size(size::SMALL).color(dim));
+            if members.len() > 1 {
+                let sub = format!("{} of {} · friends only", members.len(), online::MAX_MEMBERS);
+                ui.label(egui::RichText::new(sub).size(size::SMALL).color(dim));
+            }
             ui.add_space(14.0);
 
             // ---- members
             for (i, m) in members.iter().enumerate() {
                 let selected = i == sel;
-                let has_actions = if m.id == me { self.online.in_lobby() } else { leader };
-                let height = if selected && has_actions { 92.0 } else { 52.0 };
+                let height = 56.0;
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
                 let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
                 let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("squad_sel", m.id)), selected, 0.12);
                 widgets::highlight(ui.painter(), rect, 12.0, hover, t, &pal);
-                let top = Rect::from_min_size(rect.min, Vec2::new(rect.width(), 52.0));
-                let av = Rect::from_min_size(top.min + Vec2::new(8.0, 6.0), Vec2::splat(40.0));
+                let top = rect;
+                let av = Rect::from_min_size(top.min + Vec2::new(8.0, 6.0), Vec2::splat(44.0));
                 let painter = ui.painter();
                 match self.avatars.get(&m.id) {
                     Some(tex) => widgets::avatar_image(painter, av, tex.id()),
@@ -2811,39 +2806,17 @@ impl TypeFever {
                 if resp.clicked() {
                     act = Some(if selected { SquadAct::Profile(m.id) } else { SquadAct::Select(i) });
                 }
-                if selected && has_actions {
-                    // Actions for the selected player.
-                    let bar = Rect::from_min_max(Pos2::new(av.right() + 14.0, top.bottom() - 2.0), rect.max - Vec2::new(8.0, 6.0));
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                        // Enter (or a click on the row) opens the profile.
-                        if m.id == me {
-                            if self.online.in_lobby() && action_button(ui, &pal, icon::SIGN_OUT, "Leave squad", "x", false).clicked() {
-                                act = Some(SquadAct::Leave);
-                            }
-                        } else {
-                            if leader {
-                                if action_button(ui, &pal, icon::CROWN, "Leader", "m", false).clicked() {
-                                    act = Some(SquadAct::Leader(m.id));
-                                }
-                                let armed = self.kick_armed.is_some_and(|(who, at)| who == m.id && now - at < 3.0);
-                                if action_button(ui, &pal, icon::USER_MINUS, if armed { "Sure?" } else { "Kick" }, "x", armed).clicked() {
-                                    act = Some(SquadAct::Kick(m.id));
-                                }
-                            }
-                        }
-                    });
-                }
                 ui.add_space(4.0);
             }
 
             // ---- invite slot
             if (members.len() as u32) < online::MAX_MEMBERS {
                 let selected = sel == members.len();
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::click());
                 let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
                 let t = ui.ctx().animate_bool_with_time(egui::Id::unique("squad_sel_invite"), selected, 0.12);
                 widgets::highlight(ui.painter(), rect, 12.0, hover, t, &pal);
-                let slot = Rect::from_min_size(rect.min + Vec2::new(8.0, 6.0), Vec2::splat(40.0));
+                let slot = Rect::from_min_size(rect.min + Vec2::new(8.0, 6.0), Vec2::splat(44.0));
                 widgets::empty_slot(ui.painter(), slot, &pal);
                 ui.painter().text(Pos2::new(slot.right() + 14.0, rect.center().y), Align2::LEFT_CENTER, "Invite friends", FontId::proportional(size::LABEL), dim);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -2874,20 +2847,46 @@ impl TypeFever {
                 key_hints(ui, &pal, &[("enter", "join"), ("esc", "cancel")]);
                 return;
             }
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
                 if let Some(code) = self.online.code().filter(|_| self.online.visibility() == Visibility::Friends) {
                     let grouped: Vec<String> = code.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect();
                     ui.label(egui::RichText::new(grouped.join("-")).monospace().size(size::BODY).color(pal.text.color()));
-                    if action_button(ui, &pal, icon::COPY, "Copy code", "c", false).clicked() {
+                    if action_button(ui, &pal, icon::COPY, "Copy", "c", false).clicked() {
                         act = Some(SquadAct::Copy);
                     }
                 }
-                if action_button(ui, &pal, icon::KEY, "Join with code", "p", false).clicked() {
+                if action_button(ui, &pal, icon::KEY, "Join code", "p", false).clicked() {
                     act = Some(SquadAct::Code);
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.online.in_lobby() && action_button(ui, &pal, icon::SIGN_OUT, "Leave squad", "q", false).clicked() {
+                        act = Some(SquadAct::Leave);
+                    }
+                });
             });
-            ui.add_space(10.0);
-            key_hints(ui, &pal, &[("j k", "move"), ("enter", "open"), ("i", "invite"), ("esc", "close")]);
+            ui.add_space(12.0);
+
+            // ---- what the keys do for the selected row
+            let mut legend: Vec<(&str, &str, String, Option<SquadAct>)> = vec![("j k", icon::ARROWS_DOWN_UP, "move".into(), None)];
+            match members.get(sel) {
+                Some(m) if m.id == me => legend.push(("enter", icon::CHART_LINE_UP, "your stats".into(), Some(SquadAct::Profile(m.id)))),
+                Some(m) => {
+                    legend.push(("enter", icon::USER, "profile".into(), Some(SquadAct::Profile(m.id))));
+                    if leader {
+                        legend.push(("m", icon::CROWN, "make leader".into(), Some(SquadAct::Leader(m.id))));
+                        let armed = self.kick_armed.is_some_and(|(who, at)| who == m.id && now - at < 3.0);
+                        let kick = if armed { format!("kick {}? press again", m.name) } else { "kick".into() };
+                        legend.push(("x", icon::USER_MINUS, kick, Some(SquadAct::Kick(m.id))));
+                    }
+                }
+                None => legend.push(("enter", icon::PAPER_PLANE_TILT, "invite".into(), Some(SquadAct::Invite))),
+            }
+            let items: Vec<(&str, &str, &str)> = legend.iter().map(|(k, g, l, _)| (*k, *g, l.as_str())).collect();
+            if let Some(i) = icon_legend(ui, &pal, &items) {
+                if let Some(a) = legend[i].3 {
+                    act = Some(a);
+                }
+            }
         });
         if modal.backdrop_response.clicked() {
             act = Some(SquadAct::Close);
@@ -3434,6 +3433,28 @@ fn action_button(ui: &mut egui::Ui, pal: &Palette, glyph: &str, label: &str, key
     ui.painter().galley(Pos2::new(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0), galley, pal.text.color());
     key_badge(ui.painter(), Pos2::new(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, key, pal);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Key legend with icons; each item is also clickable. Returns the clicked one.
+fn icon_legend(ui: &mut egui::Ui, pal: &Palette, items: &[(&str, &str, &str)]) -> Option<usize> {
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (i, (key, glyph, label)) in items.iter().enumerate() {
+            let text = ui.painter().layout_no_wrap(format!("{glyph}  {label}"), FontId::proportional(size::SMALL), pal.text_dim.color());
+            let key_w = key.chars().count() as f32 * 7.0 + 14.0;
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(key_w + 8.0 + text.size().x + 16.0, 28.0), Sense::click());
+            let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+            widgets::highlight(ui.painter(), rect, 8.0, hover, 0.0, pal);
+            key_badge(ui.painter(), Pos2::new(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, key, pal);
+            let color = pal.text_dim.color().lerp_to_gamma(pal.text.color(), hover);
+            ui.painter().galley(Pos2::new(rect.left() + 8.0 + key_w + 6.0, rect.center().y - text.size().y / 2.0), text, color);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                clicked = Some(i);
+            }
+        }
+    });
+    clicked
 }
 
 fn key_hints(ui: &mut egui::Ui, pal: &Palette, hints: &[(&str, &str)]) {
