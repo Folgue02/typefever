@@ -22,7 +22,7 @@ use steamworks::{
 /// Valve's shared test app. Replace with our own app id once we have one.
 pub const APP_ID: u32 = 480;
 /// Bumped when messages change; players on other versions can't join.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 pub const MAX_MEMBERS: u32 = 8;
 const GAME_TAG: &str = "typefever";
 /// Networking channel for race messages.
@@ -35,7 +35,8 @@ pub enum Msg {
     /// session before a race needs it.
     Hello,
     /// From the host: everyone races `text`, starting after the countdown.
-    Start { race: u32, mode: String, text: String, time_limit: Option<f64> },
+    /// `racers` are who takes part: members in a solo race sit it out.
+    Start { race: u32, mode: String, text: String, time_limit: Option<f64>, racers: Vec<u64> },
     /// From every racer, a few times a second, and once more on finishing.
     Progress { race: u32, typed: u32, wpm: f32, done: Option<Finish> },
     /// From the leader: `who` has to leave the squad.
@@ -68,6 +69,8 @@ pub struct Member {
     pub id: u64,
     pub name: String,
     pub level: Option<u32>,
+    /// In a solo race right now.
+    pub busy: bool,
 }
 
 /// What happened since the last `poll`.
@@ -196,7 +199,7 @@ impl Online {
         online.members = names
             .iter()
             .enumerate()
-            .map(|(i, n)| Member { id: i as u64 + 1, name: n.to_string(), level: Some([12, 30, 7, 19][i]) })
+            .map(|(i, n)| Member { id: i as u64 + 1, name: n.to_string(), level: Some([12, 30, 7, 19][i]), busy: i == 2 })
             .collect();
         online.fake = true;
         online
@@ -274,6 +277,13 @@ impl Online {
     pub fn set_racing(&mut self, racing: bool) {
         if let (Some(s), Some(l), true) = (&self.steam, self.lobby, self.is_host()) {
             s.client.matchmaking().set_lobby_data(l, "state", if racing { "racing" } else { "open" });
+        }
+    }
+
+    /// Tell the lobby whether you're in a solo race.
+    pub fn set_busy(&mut self, busy: bool) {
+        if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
+            s.client.matchmaking().set_lobby_member_data(l, "busy", if busy { "1" } else { "" });
         }
     }
 
@@ -596,6 +606,7 @@ impl Online {
                 id: id.raw(),
                 name: friends.get_friend(*id).name(),
                 level: mm.get_lobby_member_data(l, *id, "level").and_then(|v| v.parse().ok()),
+                busy: mm.get_lobby_member_data(l, *id, "busy").as_deref() == Some("1"),
             })
             .collect();
         if !first {

@@ -68,6 +68,8 @@ struct Transition {
 
 #[derive(Clone, Copy, PartialEq)]
 enum MenuItem {
+    /// Only while you're in a squad with others.
+    Squad,
     Singleplayer,
     Multiplayer,
     Stats,
@@ -76,9 +78,9 @@ enum MenuItem {
 }
 
 impl MenuItem {
-    const ALL: [MenuItem; 5] = [Self::Singleplayer, Self::Multiplayer, Self::Stats, Self::Settings, Self::Quit];
     fn label(self) -> &'static str {
         match self {
+            Self::Squad => "Squad race",
             Self::Singleplayer => "Singleplayer",
             Self::Multiplayer => "Multiplayer",
             Self::Stats => "Stats",
@@ -88,6 +90,7 @@ impl MenuItem {
     }
     fn hint(self) -> &'static str {
         match self {
+            Self::Squad => "Race your squad",
             Self::Singleplayer => "Races, words, sprints, training",
             Self::Multiplayer => "Casual and ranked races",
             Self::Stats => "Speed and accuracy over time",
@@ -97,6 +100,7 @@ impl MenuItem {
     }
     fn glyph(self) -> &'static str {
         match self {
+            Self::Squad => icon::FLAG_CHECKERED,
             Self::Singleplayer => icon::USER,
             Self::Multiplayer => icon::USERS_THREE,
             Self::Stats => icon::CHART_LINE_UP,
@@ -106,6 +110,7 @@ impl MenuItem {
     }
     fn key(self) -> &'static str {
         match self {
+            Self::Squad => "t",
             Self::Singleplayer => "p",
             Self::Multiplayer => "m",
             Self::Stats => "s",
@@ -197,6 +202,8 @@ pub struct TypeFever {
     auto_start_at: Option<f64>,
     /// Text to put on the clipboard this frame.
     copy_text: Option<String>,
+    /// Told the squad you're in a solo race.
+    solo_busy: bool,
     /// Squad dialog over the current screen: open, and the selected row
     /// (members, then the invite slot).
     squad_open: bool,
@@ -254,7 +261,8 @@ impl TypeFever {
             Some("stats" | "compare") => Screen::Stats,
             Some("settings") => Screen::Settings,
             Some("lobby" | "invite") => Screen::Lobby,
-            Some("squad") => Screen::Home,
+            Some("squad" | "squad-home") => Screen::Home,
+            Some("squad-play") => Screen::Play,
             // A made-up result, kept in memory only: nothing is saved.
             Some("results") => Screen::Results(crate::race::RaceResult {
                 wpm: 96.0,
@@ -270,7 +278,7 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite" | "squad") => Online::fake(&username),
+            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play") => Online::fake(&username),
             Some(_) => Online::offline("Online play is off on test screens"),
             None if std::env::var_os("TYPEFEVER_NO_STEAM").is_some() => Online::offline("Online play is turned off (TYPEFEVER_NO_STEAM)"),
             None => Online::start(),
@@ -298,6 +306,7 @@ impl TypeFever {
             home_focus: HomeFocus::Menu,
             play_path: match dev_screen.as_deref() {
                 Some("multiplayer") => vec![Group::Multiplayer],
+                Some("squad-play") => vec![Group::Squad],
                 Some("play" | "modes") => vec![Group::Singleplayer],
                 _ => Vec::new(),
             },
@@ -327,6 +336,7 @@ impl TypeFever {
             code_entry: None,
             auto_start_at: None,
             copy_text: None,
+            solo_busy: false,
             squad_open: false,
             squad_sel: 0,
             profile_wanted: None,
@@ -398,7 +408,7 @@ impl TypeFever {
                 self.squad_sel = 1;
             }
             Some("online") => {
-                self.begin_net_race(1, GameMode::Classic, text, None, -10.0);
+                self.begin_net_race(1, GameMode::Classic, text, None, &[1, 2, 3, 4], -10.0);
                 let peers = [(2, 210, 96.0), (3, 120, 71.0), (4, 160, 84.0)];
                 if let Some(net) = &mut self.net {
                     for (id, typed, wpm) in peers {
@@ -593,12 +603,20 @@ impl TypeFever {
 
     fn play_activate(&mut self, entry: Entry, now: f64) {
         match entry {
-            Entry::Group(Group::Friends) => self.open_lobby(now),
             Entry::Group(g) => {
                 self.ui_sound(UiSound::Select, 1.0);
                 self.play_open(g, now);
             }
             Entry::Mode(m) => self.start_mode(m, now),
+            Entry::Squad(m) => self.squad_start(m, now),
+            Entry::Custom => {
+                self.ui_sound(UiSound::Back, 0.9);
+                self.toast("Custom match: coming next.", now);
+            }
+            Entry::Online(crate::modes::Queue::Casual, _) if self.in_squad() => {
+                self.ui_sound(UiSound::Back, 0.9);
+                self.toast("Quick match is solo for now. Race your squad from Squad race.", now);
+            }
             Entry::Online(crate::modes::Queue::Casual, m) => self.quick_match(m, now),
             Entry::Online(..) => {
                 self.ui_sound(UiSound::Back, 0.9);
@@ -648,11 +666,10 @@ impl TypeFever {
             match action {
                 0 => {
                     self.ui_sound(UiSound::Select, 1.0);
-                    self.lobby_focus = 0;
                     if self.online.is_host() {
                         self.online.set_racing(false);
                     }
-                    self.navigate(Screen::Lobby, Vec2::X, now);
+                    self.leave_net_race(now);
                     return;
                 }
                 1 => {
@@ -699,22 +716,6 @@ impl TypeFever {
 
     // ---- online ------------------------------------------------------------
 
-    /// Open the lobby screen, making a friends lobby first if you're in none.
-    fn open_lobby(&mut self, now: f64) {
-        if let Some(why) = self.online.unavailable() {
-            let why = why.to_string();
-            self.ui_sound(UiSound::Back, 0.9);
-            self.toast(&format!("{why}."), now);
-            return;
-        }
-        self.ui_sound(UiSound::Select, 1.0);
-        if !self.online.in_lobby() && !self.online.busy() {
-            self.online.create(Visibility::Friends, GameMode::Classic.id());
-        }
-        self.lobby_focus = 0;
-        self.navigate(Screen::Lobby, Vec2::X, now);
-    }
-
     /// Quick match: join or open a public lobby racing `mode`.
     fn quick_match(&mut self, mode: GameMode, now: f64) {
         if let Some(why) = self.online.unavailable() {
@@ -747,24 +748,52 @@ impl TypeFever {
             .unwrap_or(GameMode::Classic)
     }
 
-    /// Host: start a race for everyone in the lobby.
-    fn host_start(&mut self, now: f64) {
-        if !self.online.is_host() {
+    /// Leader: start `mode` for the squad, from the Play menu.
+    fn squad_start(&mut self, mode: GameMode, now: f64) {
+        if !self.in_squad() {
             self.ui_sound(UiSound::Back, 0.9);
-            self.toast("Only the host can start races.", now);
+            self.toast("Your squad is just you. Invite friends first.", now);
             return;
         }
+        if !self.online.is_host() {
+            let leader = self.online.members().iter().find(|m| m.id == self.online.host()).map_or_else(|| "the leader".into(), |m| m.name.clone());
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast(&format!("Waiting for {leader} to start a race."), now);
+            return;
+        }
+        self.online.set_lobby_mode(mode.id());
+        self.host_start_mode(mode, now);
+    }
+
+    /// Host: start a race in the lobby's mode.
+    fn host_start(&mut self, now: f64) {
         let mode = self.lobby_mode();
+        self.host_start_mode(mode, now);
+    }
+
+    /// Host: start a `mode` race for everyone not in a solo race.
+    fn host_start_mode(&mut self, mode: GameMode, now: f64) {
+        if !self.online.is_host() {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("Only the leader can start races.", now);
+            return;
+        }
         let text = self.text_for(mode);
         let race: u32 = rand::random();
         let time_limit = mode.time_limit();
-        self.online.send(&Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit }, true);
+        let racers: Vec<u64> = self.online.members().iter().filter(|m| !m.busy).map(|m| m.id).collect();
+        let skipped = self.online.members().len() - racers.len();
+        self.online.send(&Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit, racers: racers.clone() }, true);
         self.online.set_racing(true);
-        self.begin_net_race(race, mode, text, time_limit, now);
+        self.begin_net_race(race, mode, text, time_limit, &racers, now);
+        if skipped > 0 {
+            let who = if skipped == 1 { "1 racer is" } else { "some racers are" };
+            self.toast(&format!("{who} in a solo race and will join the next one."), now);
+        }
     }
 
     /// Everyone's race starts here, after the countdown.
-    fn begin_net_race(&mut self, id: u32, mode: GameMode, text: String, time_limit: Option<f64>, now: f64) {
+    fn begin_net_race(&mut self, id: u32, mode: GameMode, text: String, time_limit: Option<f64>, racers: &[u64], now: f64) {
         self.ghost = None;
         self.replay_view = None;
         self.auto_start_at = None;
@@ -779,12 +808,28 @@ impl TypeFever {
             .online
             .members()
             .iter()
-            .filter(|m| m.id != me)
+            .filter(|m| m.id != me && racers.contains(&m.id))
             .map(|m| NetRacer { id: m.id, name: m.name.clone(), typed: 0, wpm: 0.0, done: None, gone: false })
             .collect();
         self.net = Some(NetRace { id, go_at: now + COUNTDOWN, racers, last_sent: f64::NEG_INFINITY, place: None, unsettled: None, finished: Vec::new() });
         self.ui_sound(UiSound::Select, 1.1);
         self.set_screen(Screen::Racing, Vec2::Y, now);
+    }
+
+    /// After an online race: public lobbies wait on the lobby screen, squads
+    /// go back to the squad menu.
+    fn leave_net_race(&mut self, now: f64) {
+        if self.online.visibility() == Visibility::Public && self.online.in_lobby() {
+            self.lobby_focus = 0;
+            self.navigate(Screen::Lobby, -Vec2::X, now);
+        } else if self.in_squad() {
+            self.play_path = vec![Group::Squad];
+            self.play_selected = 0;
+            self.play_page_since = now;
+            self.navigate(Screen::Play, -Vec2::X, now);
+        } else {
+            self.navigate(Screen::Home, -Vec2::X, now);
+        }
     }
 
     /// Steam upkeep, every frame: callbacks, messages, avatars, progress.
@@ -861,6 +906,13 @@ impl TypeFever {
             }
         }
 
+        // Squad races skip whoever is in a solo race.
+        let busy = self.net.is_none() && self.racing_now();
+        if busy != self.solo_busy && self.online.in_lobby() {
+            self.solo_busy = busy;
+            self.online.set_busy(busy);
+        }
+
         // Your progress, a few times a second while racing.
         if let Some(net) = &mut self.net {
             if now >= net.go_at && !self.race.is_finished() && now - net.last_sent >= 0.1 {
@@ -900,12 +952,18 @@ impl TypeFever {
 
     fn on_message(&mut self, from: u64, msg: Msg, now: f64) {
         match msg {
-            Msg::Start { race, mode, text, time_limit } => {
+            Msg::Start { race, mode, text, time_limit, racers } => {
                 if from != self.online.host() {
                     return;
                 }
+                if !racers.contains(&self.online.me()) {
+                    // You were in a solo race when it started.
+                    self.toast("Your squad started a race. You'll join the next one.", now);
+                    return;
+                }
                 let mode = GameMode::from_id(&mode).unwrap_or(GameMode::Classic);
-                self.begin_net_race(race, mode, text, time_limit, now);
+                self.squad_open = false;
+                self.begin_net_race(race, mode, text, time_limit, &racers, now);
             }
             Msg::Hello => {}
             Msg::Kick { who } => {
@@ -982,8 +1040,23 @@ impl TypeFever {
         rows
     }
 
+    /// The home menu: squad races come first while you're in a squad.
+    fn menu_items(&self) -> Vec<MenuItem> {
+        let mut items = vec![MenuItem::Singleplayer, MenuItem::Multiplayer, MenuItem::Stats, MenuItem::Settings, MenuItem::Quit];
+        if self.in_squad() {
+            items.insert(0, MenuItem::Squad);
+        }
+        items
+    }
+
+    /// In a squad with at least one other player.
+    fn in_squad(&self) -> bool {
+        self.online.in_lobby() && self.online.visibility() == Visibility::Friends && self.online.members().len() > 1
+    }
+
     fn activate_menu(&mut self, item: MenuItem, ctx: &egui::Context, now: f64) {
         match item {
+            MenuItem::Squad => self.open_play(Group::Squad, now),
             MenuItem::Singleplayer => self.open_play(Group::Singleplayer, now),
             MenuItem::Multiplayer => self.open_play(Group::Multiplayer, now),
             MenuItem::Stats => {
@@ -1090,7 +1163,9 @@ impl TypeFever {
     }
 
     fn home_nav(&mut self, n: Nav, ctx: &egui::Context, now: f64) {
-        let menu_len = MenuItem::ALL.len();
+        let items = self.menu_items();
+        let menu_len = items.len();
+        self.menu_selected = self.menu_selected.min(menu_len - 1);
         let squad_len = self.squad_items.len().max(1);
         match (self.home_focus, n) {
             (_, Nav::Shortcut(egui::Key::F, _)) => {
@@ -1100,6 +1175,7 @@ impl TypeFever {
             }
             (_, Nav::Shortcut(egui::Key::P | egui::Key::R, _)) => self.activate_menu(MenuItem::Singleplayer, ctx, now),
             (_, Nav::Shortcut(egui::Key::M, _)) => self.activate_menu(MenuItem::Multiplayer, ctx, now),
+            (_, Nav::Shortcut(egui::Key::T, _)) if items.contains(&MenuItem::Squad) => self.activate_menu(MenuItem::Squad, ctx, now),
             (_, Nav::Shortcut(egui::Key::S, _)) => self.activate_menu(MenuItem::Stats, ctx, now),
             (_, Nav::Shortcut(egui::Key::Comma, _)) => self.activate_menu(MenuItem::Settings, ctx, now),
             (_, Nav::Shortcut(egui::Key::Q, _)) => self.activate_menu(MenuItem::Quit, ctx, now),
@@ -1119,7 +1195,7 @@ impl TypeFever {
                 self.ui_sound(UiSound::Move, 1.03);
             }
             (HomeFocus::Menu, Nav::Activate | Nav::Right) => {
-                self.activate_menu(MenuItem::ALL[self.menu_selected], ctx, now);
+                self.activate_menu(items[self.menu_selected], ctx, now);
             }
 
             (HomeFocus::Squad, Nav::Left) => {
@@ -1187,10 +1263,10 @@ impl TypeFever {
         for event in events {
             match event {
                 egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() => {
-                    // Leaving an online race goes back to the lobby; the others race on.
+                    // Leaving an online race; the others race on.
                     self.net = None;
                     self.ui_sound(UiSound::Back, 1.0);
-                    self.navigate(Screen::Lobby, -Vec2::Y, now);
+                    self.leave_net_race(now);
                     return;
                 }
                 _ if waiting => {}
@@ -1647,10 +1723,11 @@ impl TypeFever {
         let mut clicked = None;
         let mut hovered: Option<usize> = None;
         let mut hover_sound = false;
-        let menu_selected = self.menu_selected;
+        let items = self.menu_items();
+        let menu_selected = self.menu_selected.min(items.len() - 1);
 
         let mut left = |ui: &mut egui::Ui| {
-            for (i, item) in MenuItem::ALL.into_iter().enumerate() {
+            for (i, &item) in items.iter().enumerate() {
                 let resp = list_row(ui, &pal, item.glyph(), item.label(), item.hint(), Some(item.key()), None, menu_focused && i == menu_selected);
                 if widgets::hover_started(ui.ctx(), &resp) {
                     hovered = Some(i);
@@ -1730,6 +1807,9 @@ impl TypeFever {
         let body = ui.available_rect_before_wrap().translate(Vec2::new(page_dir * (1.0 - page_t) * 28.0, 0.0));
         let entries = group.entries();
         let selected = self.play_selected.min(entries.len() - 1);
+        let leader_name = self.online.members().iter().find(|m| m.id == self.online.host()).map_or_else(String::new, |m| m.name.clone());
+        let racers = self.online.members().iter().filter(|m| !m.busy).count();
+        let squad = self.in_squad().then_some((self.online.is_host(), leader_name.as_str(), racers));
         let mut hovered = None;
         let mut activate = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
@@ -1766,7 +1846,7 @@ impl TypeFever {
                         list(ui);
                     });
                     ui.add_space(16.0);
-                    start_clicked = entry_panel(ui, &pal, entries[selected], &self.history, 420.0);
+                    start_clicked = entry_panel(ui, &pal, entries[selected], &self.history, 420.0, squad);
                 });
             } else {
                 ui.horizontal_top(|ui| {
@@ -1779,7 +1859,7 @@ impl TypeFever {
                     ui.add_space(24.0);
                     let w = ui.available_width();
                     ui.allocate_ui_with_layout(Vec2::new(w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        start_clicked = entry_panel(ui, &pal, entries[selected], &self.history, height);
+                        start_clicked = entry_panel(ui, &pal, entries[selected], &self.history, height, squad);
                     });
                 });
             }
@@ -2044,6 +2124,7 @@ impl TypeFever {
         let since = now - self.screen_since;
         let online = self.net.is_some() && self.online.in_lobby();
         let host = self.online.is_host();
+        let public_lobby = self.online.visibility() == Visibility::Public;
         let standings = if self.net.is_some() { self.standings(now) } else { Vec::new() };
         let avatars: HashMap<u64, egui::TextureId> = self.avatars.iter().map(|(k, v)| (*k, v.id())).collect();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -2075,7 +2156,7 @@ impl TypeFever {
                 }
                 let buttons = if online {
                     [
-                        (icon::HANDSHAKE, "Back to lobby", "enter"),
+                        (icon::HANDSHAKE, if public_lobby { "Back to lobby" } else { "Squad menu" }, "enter"),
                         (icon::FLAG_CHECKERED, if host { "Next race" } else { "Next race (host)" }, "r"),
                         (icon::PLAY, "Watch replay", "w"),
                         (icon::HOUSE, "Home", "esc"),
@@ -2099,7 +2180,7 @@ impl TypeFever {
             });
             ui.add_space(6.0);
             if online {
-                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "lobby"), ("r", "next race"), ("w", "replay"), ("esc", "home")]);
+                key_hints(ui, &pal, &[("h l", "choose"), ("enter", if public_lobby { "lobby" } else { "squad menu" }), ("r", "next race"), ("w", "replay"), ("esc", "home")]);
             } else {
                 key_hints(ui, &pal, &[("h l", "choose"), ("enter", "select"), ("r", "retry"), ("w", "replay"), ("esc", "home")]);
             }
@@ -2136,7 +2217,7 @@ impl TypeFever {
         match n {
             Nav::Back => self.go_home(now),
             Nav::Activate if in_lobby => self.host_start(now),
-            Nav::Activate if !self.online.busy() => self.open_lobby(now),
+            Nav::Activate if !self.online.busy() => self.open_squad(now),
             Nav::Left | Nav::Right if in_lobby => {
                 let i = ONLINE_MODES.iter().position(|m| *m == self.lobby_mode()).unwrap_or(0);
                 let step = if n == Nav::Right { 1 } else { ONLINE_MODES.len() - 1 };
@@ -2380,7 +2461,7 @@ impl TypeFever {
 
         match act {
             Some(Act::Start) => self.host_start(now),
-            Some(Act::Create) => self.open_lobby(now),
+            Some(Act::Create) => self.open_squad(now),
             Some(Act::Invite) => {
                 self.open_squad(now);
                 self.open_invites(now);
@@ -2426,7 +2507,7 @@ impl TypeFever {
         if self.online.in_lobby() {
             return self.online.members().to_vec();
         }
-        vec![online::Member { id: self.online.me(), name: self.username.clone(), level: Some(self.history.level().0) }]
+        vec![online::Member { id: self.online.me(), name: self.username.clone(), level: Some(self.history.level().0), busy: false }]
     }
 
     fn squad_nav(&mut self, n: Nav, now: f64) {
@@ -2721,9 +2802,12 @@ impl TypeFever {
                         pal.accent.color(),
                     );
                 }
-                if let Some(level) = m.level {
-                    painter.text(top.right_center() - Vec2::new(14.0, 0.0), Align2::RIGHT_CENTER, format!("Lvl {level}"), FontId::proportional(size::SMALL), dim);
-                }
+                let right = match (m.busy, m.level) {
+                    (true, _) => format!("{}  in a solo race", icon::HOURGLASS),
+                    (false, Some(level)) => format!("Lvl {level}"),
+                    _ => String::new(),
+                };
+                painter.text(top.right_center() - Vec2::new(14.0, 0.0), Align2::RIGHT_CENTER, right, FontId::proportional(size::SMALL), dim);
                 if resp.clicked() {
                     act = Some(if selected { SquadAct::Profile(m.id) } else { SquadAct::Select(i) });
                 }
@@ -3214,7 +3298,8 @@ fn list_row(
 
 /// Right-hand panel describing the highlighted Play entry: what it is, its
 /// rules, your stats for it, and a Start (or Open) button.
-fn entry_panel(ui: &mut egui::Ui, pal: &Palette, entry: Entry, history: &History, height: f32) -> bool {
+/// `squad`: for squad races, (you lead, leader's name, racers).
+fn entry_panel(ui: &mut egui::Ui, pal: &Palette, entry: Entry, history: &History, height: f32, squad: Option<(bool, &str, usize)>) -> bool {
     let mut start = false;
     widgets::card(pal).inner_margin(Margin::same(24)).show(ui, |ui| {
         ui.set_min_size(Vec2::new(ui.available_width(), height - 48.0));
@@ -3260,6 +3345,24 @@ fn entry_panel(ui: &mut egui::Ui, pal: &Palette, entry: Entry, history: &History
                 ui.add_space(14.0);
                 if action_button(ui, pal, icon::CARET_RIGHT, "Open", "enter", true).clicked() {
                     start = true;
+                }
+            }
+            Entry::Squad(mode) => {
+                ui.add_space(18.0);
+                mode_stats(ui, pal, mode, history);
+                ui.add_space(14.0);
+                match squad {
+                    Some((true, _, racers)) => {
+                        if action_button(ui, pal, icon::PLAY, &format!("Start for {racers} racers"), "enter", true).clicked() {
+                            start = true;
+                        }
+                    }
+                    Some((false, leader, _)) => {
+                        ui.label(egui::RichText::new(format!("{}  Waiting for {leader} to start a race", icon::HOURGLASS)).size(size::BODY).color(pal.text_dim.color()));
+                    }
+                    None => {
+                        ui.label(egui::RichText::new("Invite friends to your squad to race them.").size(size::BODY).color(pal.text_dim.color()));
+                    }
                 }
             }
             Entry::Mode(mode) if mode.locked().is_none() => {
@@ -3378,7 +3481,7 @@ const COUNTDOWN: f64 = 3.0;
 /// Public lobbies start this long after a second racer is in.
 const AUTO_START: f64 = 10.0;
 /// Modes a lobby can race.
-const ONLINE_MODES: [GameMode; 3] = [GameMode::Classic, GameMode::Words, GameMode::Sprint30];
+const ONLINE_MODES: [GameMode; 4] = [GameMode::Classic, GameMode::Words, GameMode::Sprint30, GameMode::Sprint60];
 
 /// An online race in progress, or just finished.
 struct NetRace {
@@ -3702,9 +3805,7 @@ fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], selected: us
         let desc = painter.layout(group.description().to_string(), FontId::proportional(size::BODY), pal.text_dim.color(), text_w);
         painter.galley(Pos2::new(tx, ty + 62.0), desc, pal.text_dim.color());
 
-        let footer = if group == Group::Friends {
-            "Steam invites · lobby codes".to_string()
-        } else if open == 0 {
+        let footer = if open == 0 {
             format!("{}  {} modes · coming soon", icon::LOCK_SIMPLE, modes.len())
         } else {
             format!("{} modes · {} ready", modes.len(), open)
