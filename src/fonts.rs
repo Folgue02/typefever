@@ -49,11 +49,20 @@ impl FontLibrary {
     }
 }
 
+const LIGHT_ICONS: &str = "phosphor-light";
+
+/// The thin icon font at `size`, for large icons where bold looks heavy.
+pub fn icon_light(size: f32) -> egui::FontId {
+    egui::FontId::new(size, FontFamily::Name(LIGHT_ICONS.into()))
+}
+
 /// Build font definitions for the given settings and hand them to egui.
 pub fn apply(ctx: &egui::Context, library: Option<&FontLibrary>, settings: &FontSettings) {
     let mut defs = FontDefinitions::default();
     // Phosphor icons (MIT) as a fallback, so icon glyphs work inside any text.
     egui_phosphor::add_to_fonts(&mut defs, egui_phosphor::Variant::Bold);
+    // A thin weight for big decorative icons, picked by family (`fonts::icon_light`).
+    egui_phosphor::add_font_bytes_as_family(&mut defs, LIGHT_ICONS, egui_phosphor::Variant::Light.font_bytes());
     let builtin = defs.families[&FontFamily::Proportional].clone();
 
     let mut load = |key: &str, family: &Option<String>| -> bool {

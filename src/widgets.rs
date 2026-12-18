@@ -297,7 +297,7 @@ pub fn set_glow(ctx: &egui::Context, on: bool) {
 const GLOW_DELAY: f64 = 0.2;
 const GLOW_LAP: f64 = 3.2;
 
-/// A soft light that travels around the outline of the item you're resting
+/// Two soft lights that travel around the outline of the item you're resting
 /// on, like console menus do. Starts after the selection stays still a moment.
 /// `rect` and `radius` are the item's, as given to `focus_ring`: the light runs
 /// along the middle of that ring.
@@ -343,8 +343,15 @@ pub fn idle_glow(painter: &egui::Painter, rect: Rect, radius: f32, pal: &Palette
     let k: Vec<f32> = dist
         .iter()
         .map(|d| {
-            let behind = (head - d).rem_euclid(total);
-            if behind > tail { 0.0 } else { (1.0 - behind / tail).powi(2) * fade }
+            // Two lights, half a lap apart.
+            [0.0, 0.5]
+                .iter()
+                .map(|off| {
+                    let behind = (head + off * total - d).rem_euclid(total);
+                    if behind > tail { 0.0 } else { (1.0 - behind / tail).powi(2) }
+                })
+                .fold(0.0f32, f32::max)
+                * fade
         })
         .collect();
     let core = pal.text.color().lerp_to_gamma(pal.accent.color(), 0.25);

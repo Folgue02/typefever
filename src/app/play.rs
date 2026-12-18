@@ -145,7 +145,12 @@ impl TypeFever {
         let mut activate = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             if shows_tiles(group) {
-                let (h, c) = group_tiles(ui, &pal, entries, selected, &blocked);
+                // Short reason on a locked tile: "Solo only: leave…" → "solo only".
+                let why: Vec<Option<String>> = entries
+                    .iter()
+                    .map(|&e| self.squad_block(e).map(|r| r.split(':').next().unwrap_or(r).to_lowercase()))
+                    .collect();
+                let (h, c) = group_tiles(ui, &pal, entries, selected, &why);
                 hovered = h;
                 activate = c;
                 return;
@@ -341,7 +346,7 @@ pub(super) fn shows_tiles(group: Group) -> bool {
 }
 
 /// Sub-menus as big side-by-side tiles. Returns (newly hovered, clicked) indices.
-pub(super) fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], selected: usize, blocked: &[bool]) -> (Option<usize>, Option<usize>) {
+pub(super) fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], selected: usize, blocked: &[Option<String>]) -> (Option<usize>, Option<usize>) {
     let mut hovered = None;
     let mut clicked = None;
     let n = entries.len();
@@ -362,7 +367,8 @@ pub(super) fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], s
             origin + Vec2::new(0.0, i as f32 * (h + gap * 0.6))
         };
         let rect = Rect::from_min_size(min, Vec2::new(w, h));
-        let off = blocked.get(i).copied().unwrap_or(false);
+        let why = blocked.get(i).cloned().flatten();
+        let off = why.is_some();
         let resp = ui.interact(rect, egui::Id::unique(("play_tile", group.label())), if off { Sense::hover() } else { Sense::click() });
         if !off && widgets::hover_started(ui.ctx(), &resp) {
             hovered = Some(i);
@@ -378,33 +384,76 @@ pub(super) fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], s
         widgets::highlight(painter, rect, size::CARD_RADIUS as f32, hover, t, pal);
 
         let modes = group.entries();
-        let open = modes.iter().filter(|m| m.locked().is_none()).count();
         let pad = if wide { 28.0 } else { 18.0 };
-        let icon_size = if wide { 72.0 } else { 52.0 };
-        let icon_rect = Rect::from_min_size(rect.min + Vec2::splat(pad), Vec2::splat(icon_size));
-        paint_icon(painter, icon_rect, group.glyph(), icon_size * 0.62, pal.accent.color().gamma_multiply(0.85 + 0.15 * t));
+
+        // A big, thin, faded icon bleeding off the bottom-right corner.
+        let mark = if wide { (h * 0.62).min(w * 0.6) } else { h * 0.9 };
+        let mark_at = Pos2::new(rect.right() - mark * 0.32, rect.bottom() - mark * 0.26);
+        painter.with_clip_rect(rect.shrink(1.0)).text(
+            mark_at,
+            Align2::CENTER_CENTER,
+            group.glyph(),
+            fonts::icon_light(mark),
+            pal.accent.alpha(0.07 + 0.07 * t.max(hover)),
+        );
         key_badge(painter, Pos2::new(rect.right() - pad, rect.top() + pad + 10.0), Align2::RIGHT_CENTER, NUMBER_KEYS[i], pal);
 
-        let (tx, ty, text_w) = if wide {
-            (rect.left() + pad, icon_rect.bottom() + 22.0, w - 2.0 * pad)
-        } else {
-            (icon_rect.right() + 18.0, rect.top() + pad, w - icon_size - 3.0 * pad - 30.0)
-        };
-        painter.text(Pos2::new(tx, ty), Align2::LEFT_TOP, group.label(), FontId::proportional(size::TITLE + 4.0), pal.text.color());
-        painter.text(Pos2::new(tx, ty + 34.0), Align2::LEFT_TOP, group.hint(), FontId::proportional(size::BODY), pal.accent.color().lerp_to_gamma(pal.text.color(), 0.3));
-        let desc = painter.layout(group.description().to_string(), FontId::proportional(size::BODY), pal.text_dim.color(), text_w);
-        painter.galley(Pos2::new(tx, ty + 62.0), desc, pal.text_dim.color());
+        let top = rect.top() + pad + if wide { 30.0 } else { 18.0 };
+        let (tx, text_w) = (rect.left() + pad, w - 2.0 * pad - if wide { 0.0 } else { 40.0 });
+        painter.text(Pos2::new(tx, top), Align2::LEFT_TOP, group.label(), FontId::proportional(size::TITLE + 8.0), pal.text.color());
+        painter.text(Pos2::new(tx, top + 40.0), Align2::LEFT_TOP, group.hint(), FontId::proportional(size::BODY), pal.accent.color().lerp_to_gamma(pal.text.color(), 0.3));
+        if wide {
+            let desc = painter.layout(group.description().to_string(), FontId::proportional(size::BODY), pal.text_dim.color(), text_w);
+            painter.galley(Pos2::new(tx, top + 68.0), desc, pal.text_dim.color());
+        }
 
-        let footer = if open == 0 {
-            format!("{}  {} modes · coming soon", icon::LOCK_SIMPLE, modes.len())
-        } else {
-            format!("{} modes · {} ready", modes.len(), open)
-        };
-        painter.text(Pos2::new(tx, rect.bottom() - pad), Align2::LEFT_BOTTOM, footer, FontId::proportional(size::SMALL), pal.text_dim.color());
+        // The modes inside, as chips along the bottom (wrapping upwards).
+        let chips: Vec<_> = modes
+            .iter()
+            .map(|m| {
+                let soon = m.locked().is_some();
+                let text = if soon { format!("{} · soon", m.label()) } else { m.label().to_string() };
+                let color = if soon { pal.text_dim.color() } else { pal.text.color().gamma_multiply(0.85) };
+                (painter.layout_no_wrap(text, FontId::proportional(size::SMALL), color), soon)
+            })
+            .collect();
+        let chip_h = 24.0;
+        let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
+        let mut x = 0.0;
+        for (k, (g, _)) in chips.iter().enumerate() {
+            let cw = g.size().x + 20.0;
+            if x > 0.0 && x + cw > text_w {
+                rows.push(Vec::new());
+                x = 0.0;
+            }
+            rows.last_mut().unwrap().push(k);
+            x += cw + 6.0;
+        }
+        for (r, row) in rows.iter().enumerate() {
+            let y = rect.bottom() - pad - chip_h - (rows.len() - 1 - r) as f32 * (chip_h + 6.0);
+            let mut x = tx;
+            for &k in row {
+                let (g, soon) = &chips[k];
+                let chip = Rect::from_min_size(Pos2::new(x, y), Vec2::new(g.size().x + 20.0, chip_h));
+                painter.rect_filled(chip, chip_h / 2.0, pal.card.alpha(0.9));
+                let stroke = if *soon { pal.text_dim.alpha(0.25) } else { pal.text.alpha(0.16) };
+                painter.rect_stroke(chip, chip_h / 2.0, Stroke::new(1.0, stroke), StrokeKind::Inside);
+                painter.galley(chip.center() - g.size() / 2.0, g.clone(), pal.text.color());
+                x = chip.right() + 6.0;
+            }
+        }
         if off {
-            // Dim it, and mark the corner.
             painter.rect_filled(rect, size::CARD_RADIUS as f32, pal.background.alpha(0.55));
-            lock_corner(painter, icon_rect.left_top(), pal);
+            // Locked: a lock and the reason in a few words, top-left, undimmed.
+            if let Some(why) = &why {
+                painter.text(
+                        Pos2::new(rect.left() + pad, rect.top() + pad + 10.0),
+                        Align2::LEFT_CENTER,
+                        format!("{}  {why}", icon::LOCK_SIMPLE),
+                        FontId::proportional(size::SMALL),
+                        pal.text.color(),
+                );
+            }
         } else {
             resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         }
