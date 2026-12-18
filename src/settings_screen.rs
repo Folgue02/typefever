@@ -9,7 +9,7 @@
 use eframe::egui::{
     self, Align2, FontId, Key, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
-use egui_phosphor::regular as icon;
+use egui_phosphor::bold as icon;
 
 use crate::fonts::FontLibrary;
 use crate::nav::Nav;

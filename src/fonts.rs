@@ -53,7 +53,7 @@ impl FontLibrary {
 pub fn apply(ctx: &egui::Context, library: Option<&FontLibrary>, settings: &FontSettings) {
     let mut defs = FontDefinitions::default();
     // Phosphor icons (MIT) as a fallback, so icon glyphs work inside any text.
-    egui_phosphor::add_to_fonts(&mut defs, egui_phosphor::Variant::Regular);
+    egui_phosphor::add_to_fonts(&mut defs, egui_phosphor::Variant::Bold);
     let builtin = defs.families[&FontFamily::Proportional].clone();
 
     let mut load = |key: &str, family: &Option<String>| -> bool {

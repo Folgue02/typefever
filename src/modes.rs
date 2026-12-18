@@ -1,6 +1,6 @@
 //! Game modes shown in the Play menu.
 
-use egui_phosphor::regular as icon;
+use egui_phosphor::bold as icon;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GameMode {

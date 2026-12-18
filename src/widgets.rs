@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, Response, Sense,
     Stroke, StrokeKind, Vec2,
 };
-use egui_phosphor::regular as icon;
+use egui_phosphor::bold as icon;
 use egui_plot::{Line, Plot, PlotPoints};
 
 use crate::settings::Palette;
