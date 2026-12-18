@@ -178,7 +178,10 @@ impl TypeFever {
                     self.toast(&format!("{name} left the lobby."), now);
                 }
                 Event::NowHost => self.toast("The host left. You're the host now.", now),
-                Event::Message(from, msg) => self.on_message(from, msg, now),
+                // Timed from when it arrived, not from this frame: a hidden
+                // window gets no frames, and a late "start" would delay
+                // your countdown behind everyone else's.
+                Event::Message(from, msg, age) => self.on_message(from, msg, now - age),
             }
         }
 

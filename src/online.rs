@@ -10,7 +10,9 @@
 //! are tagged with `game = typefever` so others testing on 480 never match us.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use steamworks::{
@@ -101,7 +103,9 @@ pub enum Event {
     Left(String),
     /// You became the host because the old one left.
     NowHost,
-    Message(u64, Msg),
+    /// From, message, and how many seconds ago it arrived (it may wait for
+    /// a frame while the window is hidden).
+    Message(u64, Msg, f64),
 }
 
 /// Lobby visibility: friends by invite, or anyone through quick match.
@@ -125,6 +129,31 @@ struct Steam {
     me: SteamId,
     pending: Arc<Mutex<Vec<Pending>>>,
     _callbacks: Vec<CallbackHandle>,
+    /// Messages received by the background thread: (from, bytes, when).
+    inbox: Arc<Mutex<Vec<(u64, Vec<u8>, Instant)>>>,
+    /// Tells the background thread to stop.
+    stop: Arc<AtomicBool>,
+}
+
+/// Reads peer messages as they arrive, even while the window is hidden and
+/// gets no frames, so their arrival time is known (race countdowns count
+/// from it).
+fn spawn_receiver(client: Client, inbox: Arc<Mutex<Vec<(u64, Vec<u8>, Instant)>>>, stop: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let got = client.networking_messages().receive_messages_on_channel(CHANNEL, 64);
+            if !got.is_empty() {
+                let now = Instant::now();
+                let mut inbox = inbox.lock().unwrap();
+                for m in got {
+                    if let Some(from) = m.identity_peer().steam_id().map(|id| id.raw()) {
+                        inbox.push((from, m.data().to_vec(), now));
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    });
 }
 
 pub struct Online {
@@ -190,8 +219,11 @@ impl Online {
         if let Some(id) = args.windows(2).find(|w| w[0] == "+connect_lobby").and_then(|w| w[1].parse().ok()) {
             pending.lock().unwrap().push(Pending::Join(LobbyId::from_raw(id)));
         }
+        let inbox: Arc<Mutex<Vec<(u64, Vec<u8>, Instant)>>> = Arc::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        spawn_receiver(client.clone(), inbox.clone(), stop.clone());
         let mut online = Self::offline("");
-        online.steam = Some(Steam { client, me, pending, _callbacks: callbacks });
+        online.steam = Some(Steam { client, me, pending, _callbacks: callbacks, inbox, stop });
         online
     }
 
@@ -704,13 +736,13 @@ impl Online {
 
     fn receive(&mut self, events: &mut Vec<Event>) {
         let Some(s) = &self.steam else { return };
-        for m in s.client.networking_messages().receive_messages_on_channel(CHANNEL, 64) {
-            let Some(from) = m.identity_peer().steam_id().map(|id| id.raw()) else { continue };
+        let got = std::mem::take(&mut *s.inbox.lock().unwrap());
+        for (from, data, at) in got {
             if !self.members.iter().any(|x| x.id == from) {
                 continue;
             }
-            if let Ok(msg) = serde_json::from_slice::<Msg>(m.data()) {
-                events.push(Event::Message(from, msg));
+            if let Ok(msg) = serde_json::from_slice::<Msg>(&data) {
+                events.push(Event::Message(from, msg, at.elapsed().as_secs_f64()));
             }
         }
     }
@@ -719,6 +751,9 @@ impl Online {
 impl Drop for Online {
     fn drop(&mut self) {
         self.leave();
+        if let Some(s) = &self.steam {
+            s.stop.store(true, Ordering::Relaxed);
+        }
     }
 }
 
