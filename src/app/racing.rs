@@ -102,6 +102,20 @@ impl TypeFever {
                 _ => {}
             }
         }
+        if self.net.as_ref().is_some_and(|n| n.set.is_some()) && self.is_casual() {
+            match action {
+                0 => {
+                    self.ui_sound(UiSound::Select, 1.0);
+                    self.navigate(Screen::Lobby, -Vec2::X, now);
+                    return;
+                }
+                1 => {
+                    self.leave_lobby(now);
+                    return;
+                }
+                _ => {}
+            }
+        }
         if self.net.is_some() && self.online.in_lobby() {
             match action {
                 0 => {
@@ -157,6 +171,16 @@ impl TypeFever {
                     // The leader keeps the match going.
                     self.ui_sound(UiSound::Back, 0.9);
                     self.toast("You lead this match. The round ends 50 s after the first finisher.", now);
+                }
+                egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() && self.net.as_ref().is_some_and(|n| n.set.is_some()) => {
+                    // A casual round goes on without you; you race the next one.
+                    if let Some(net) = &mut self.net {
+                        net.quit = true;
+                    }
+                    self.ui_sound(UiSound::Back, 1.0);
+                    self.toast("You left this round. You'll race the next one.", now);
+                    self.navigate(Screen::Lobby, -Vec2::X, now);
+                    return;
                 }
                 egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() => {
                     // Leaving an online race; the others race on.
@@ -224,6 +248,9 @@ impl TypeFever {
             });
             if let Some(net) = self.net.as_mut().filter(|_| !in_round) {
                 net.unsettled = Some((now, timestamp));
+            }
+            if self.net.as_ref().is_some_and(|n| n.set.is_some()) {
+                self.online.set_last(result.wpm as f32);
             }
             self.results_xp = (xp_before, self.history.xp());
             self.results_replay = None;
@@ -361,6 +388,14 @@ impl TypeFever {
         if let (Some(round), Some(m)) = (self.net.as_ref().and_then(|n| n.round.as_ref()), &self.custom_match) {
             let score = m.score();
             let mut line = format!("{}  Round {} of {}   ·   {} {} – {} {}", icon::SWORD, round.round, round.rounds, custom::TEAMS[0], score[0], score[1], custom::TEAMS[1]);
+            let first_done = self.net.as_ref().is_some_and(|n| n.racers.iter().any(|r| r.done.is_some())) || race.is_finished();
+            if let Some(end) = self.round_end().filter(|_| first_done) {
+                line += &format!("   ·   round ends in {:.0} s", (end - now).max(0.0).ceil());
+            }
+            ui.label(egui::RichText::new(line).size(size::BODY).color(pal.text_dim.color()));
+            ui.add_space(14.0);
+        }
+        if let Some(mut line) = self.net.as_ref().filter(|n| n.set.is_some()).and_then(|_| self.casual_line(now)) {
             let first_done = self.net.as_ref().is_some_and(|n| n.racers.iter().any(|r| r.done.is_some())) || race.is_finished();
             if let Some(end) = self.round_end().filter(|_| first_done) {
                 line += &format!("   ·   round ends in {:.0} s", (end - now).max(0.0).ceil());
@@ -510,6 +545,8 @@ impl TypeFever {
         let online = self.net.is_some() && self.online.in_lobby();
         let host = self.online.is_host();
         let public_lobby = self.online.visibility() == Visibility::Public;
+        let casual_line = self.net.as_ref().filter(|n| n.set.is_some()).and_then(|_| self.casual_line(now));
+        let casual = casual_line.is_some() && online;
         let standings = if self.net.is_some() { self.standings(now) } else { Vec::new() };
         // A custom match round: the scoreboard instead of the standings.
         let round = self.net.as_ref().and_then(|n| n.round.clone());
@@ -521,7 +558,8 @@ impl TypeFever {
         // Esc home lives up here, like on every other page, not in the buttons.
         ui.add_space(12.0);
         let mut go_home = false;
-        if breadcrumbs(ui, &pal, &[(icon::HOUSE, "Home"), (icon::FLAG_CHECKERED, "Results")], "home") == Some(0) {
+        let back = if self.is_casual() && self.net.as_ref().is_some_and(|n| n.set.is_some()) { "lobby" } else { "home" };
+        if breadcrumbs(ui, &pal, &[(icon::HOUSE, "Home"), (icon::FLAG_CHECKERED, "Results")], back) == Some(0) {
             go_home = true;
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -534,6 +572,10 @@ impl TypeFever {
                 match_card(ui, &pal, m, round_no, &names, &standings, status);
                 ui.add_space(20.0);
             } else if !standings.is_empty() {
+                if let Some(line) = &casual_line {
+                    ui.label(egui::RichText::new(line).size(size::BODY).color(pal.text_dim.color()));
+                    ui.add_space(10.0);
+                }
                 standings_card(ui, &pal, &standings, &avatars);
                 ui.add_space(20.0);
             }
@@ -566,6 +608,12 @@ impl TypeFever {
                         (icon::FLAG_CHECKERED, next, "r"),
                         (icon::PLAY, "Watch replay", "w"),
                     ]
+                } else if casual {
+                    [
+                        (icon::HANDSHAKE, "Back to lobby", "enter"),
+                        (icon::SIGN_OUT, "Leave lobby", "x"),
+                        (icon::PLAY, "Watch replay", "w"),
+                    ]
                 } else if online {
                     [
                         (icon::HANDSHAKE, if public_lobby { "Back to lobby" } else { "Squad menu" }, "enter"),
@@ -591,6 +639,8 @@ impl TypeFever {
             ui.add_space(6.0);
             if custom.is_some() && online {
                 key_hints(ui, &pal, &[("h l", "choose"), ("enter", "match setup"), ("r", "next round"), ("w", "replay")]);
+            } else if casual {
+                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "lobby"), ("x", "leave lobby"), ("w", "replay")]);
             } else if online {
                 key_hints(ui, &pal, &[("h l", "choose"), ("enter", if public_lobby { "lobby" } else { "squad menu" }), ("r", "next race"), ("w", "replay")]);
             } else {

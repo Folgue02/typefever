@@ -141,3 +141,30 @@ Squad race › Custom match (needs someone else in your squad).
   places, personal bests, best-ghost replays or badge progress for speed.
 - The leader can't leave a round with Esc; others can, and count as having
   stopped where they were.
+
+## Casual lobbies
+
+Multiplayer › Casual drops you straight into a public lobby (lobby value
+`mode` = `casual`); there's no mode to pick on the way in and no visible
+owner. Logic in `src/casual.rs`, screen in `src/app/casual_lobby.rs`.
+
+- **Vote.** With two or more players, a ballot of 3 of the 4 modes opens
+  for 20 s (`Msg::Ballot { ballot, left }`, repeated every second so
+  newcomers see it). Each player's vote is lobby member data
+  `vote` = `<ballot id>:<mode>`, so everyone sees who voted for what. Most
+  votes win; ties and empty votes are settled at random.
+- **Rounds.** The winning mode is raced 3 times. `Msg::Start` carries
+  `set: { id, round }`. A round ends 30 s after the first finisher (5 min
+  at most); unfinished racers are cut off with their speed so far. Then a
+  10 s results break (`Msg::NextRound { left }`), then the next round, or
+  after round 3 the next vote.
+- **XP** is saved with each round's race, so leaving mid-set keeps what you
+  earned. Esc during a round leaves that round only; you race the next one.
+- **Last round wpm** is member data `last`, shown next to each name.
+- **Joining mid-set:** lobby value `phase` = `round:<n>:<mode>` (or `vote`,
+  `wait`) says what's going on; newcomers race from the next round.
+- **Clock.** Steam lobbies always have an owner. Here the owner's game only
+  runs the clock: it scores rounds, runs breaks and votes, and sends the
+  starts. If it leaves, Steam picks a new owner whose game carries on.
+- **Chat:** `Msg::Chat { text }` to everyone, at most 140 characters, with
+  join/leave notices. `t` focuses the box, Enter sends.

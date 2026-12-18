@@ -159,20 +159,23 @@ impl TypeFever {
         let text = self.text_for(mode);
         let race: u32 = rand::random();
         let time_limit = mode.time_limit();
-        let msg = Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit, racers: racers.clone(), round: Some(round.clone()) };
+        let msg = Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit, racers: racers.clone(), round: Some(round.clone()), set: None };
         self.online.send(&msg, true);
         self.online.set_racing(true);
         self.squad_open = false;
         self.begin_net_race(race, mode, text, time_limit, &racers, Some(round), now);
     }
 
-    /// When this custom round ends for you: 50 s after the first finisher.
+    /// When this custom or casual round ends for you: a while after the
+    /// first finisher (50 s in custom matches, 30 s in casual lobbies).
     pub(super) fn round_end(&self) -> Option<f64> {
         let net = self.net.as_ref()?;
-        net.round.as_ref()?;
+        if net.round.is_none() && net.set.is_none() {
+            return None;
+        }
         let mine = self.race.is_finished().then(|| self.race.elapsed(0.0));
         let first = net.racers.iter().filter_map(|r| r.done.map(|f| f.seconds as f64)).chain(mine).reduce(f64::min);
-        Some(custom::round_end(net.go_at, first))
+        Some(if net.round.is_some() { custom::round_end(net.go_at, first) } else { casual::round_end(net.go_at, first) })
     }
 
     /// A round's result, from the leader (or worked out here as the leader).

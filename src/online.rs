@@ -24,7 +24,7 @@ use steamworks::{
 /// Valve's shared test app. Replace with our own app id once we have one.
 pub const APP_ID: u32 = 480;
 /// Bumped when messages change; players on other versions can't join.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 pub const MAX_MEMBERS: u32 = 8;
 const GAME_TAG: &str = "typefever";
 /// Networking channel for race messages.
@@ -47,7 +47,17 @@ pub enum Msg {
         racers: Vec<u64>,
         #[serde(default)]
         round: Option<crate::custom::Round>,
+        /// Set for casual lobby rounds.
+        #[serde(default)]
+        set: Option<crate::casual::SetRound>,
     },
+    /// Casual lobbies, from whoever runs the clock: the vote is open for
+    /// `left` more seconds. Repeated every second, for newcomers.
+    Ballot { ballot: crate::casual::Ballot, left: f64 },
+    /// Casual lobbies: the next round (or vote) starts in `left` seconds.
+    NextRound { left: f64 },
+    /// A chat line, to everyone in the lobby.
+    Chat { text: String },
     /// From the host: how a custom match round went.
     RoundOver { id: u32, result: crate::custom::RoundResult },
     /// From every racer, a few times a second, and once more on finishing.
@@ -90,6 +100,10 @@ pub struct Member {
     pub progress: f32,
     /// In a solo race right now.
     pub busy: bool,
+    /// Casual lobbies: their vote, as (ballot id, mode).
+    pub vote: Option<(u32, String)>,
+    /// Casual lobbies: their wpm in the last round they raced.
+    pub last: Option<f32>,
 }
 
 /// What happened since the last `poll`.
@@ -254,7 +268,15 @@ impl Online {
         online.members = names
             .iter()
             .enumerate()
-            .map(|(i, n)| Member { id: i as u64 + 1, name: n.to_string(), level: Some([12, 30, 7, 19][i]), progress: [0.4, 0.65, 0.15, 0.85][i], busy: i == 2 })
+            .map(|(i, n)| Member {
+                id: i as u64 + 1,
+                name: n.to_string(),
+                level: Some([12, 30, 7, 19][i]),
+                progress: [0.4, 0.65, 0.15, 0.85][i],
+                busy: i == 2,
+                vote: None,
+                last: None,
+            })
             .collect();
         online.fake = true;
         online
@@ -358,6 +380,40 @@ impl Online {
         if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
             s.client.matchmaking().set_lobby_member_data(l, "busy", if busy { "1" } else { "" });
         }
+    }
+
+    /// Casual lobbies: your vote on `ballot`.
+    pub fn set_vote(&mut self, ballot: u32, mode: &str) {
+        let me = self.me();
+        if self.fake {
+            if let Some(m) = self.members.iter_mut().find(|m| m.id == me) {
+                m.vote = Some((ballot, mode.to_string()));
+            }
+        } else if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
+            s.client.matchmaking().set_lobby_member_data(l, "vote", &crate::casual::vote_value(ballot, mode));
+        }
+    }
+
+    /// Casual lobbies: your wpm in the round you just raced.
+    pub fn set_last(&mut self, wpm: f32) {
+        let me = self.me();
+        if self.fake {
+            if let Some(m) = self.members.iter_mut().find(|m| m.id == me) {
+                m.last = Some(wpm);
+            }
+        } else if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
+            s.client.matchmaking().set_lobby_member_data(l, "last", &format!("{wpm:.0}"));
+        }
+    }
+
+    /// Test screens: fill in the made-up lobby's votes and last wpm.
+    pub fn fake_casual(&mut self, votes: &[Option<(u32, &str)>], last: &[Option<f32>]) {
+        for (i, m) in self.members.iter_mut().enumerate() {
+            m.vote = votes.get(i).copied().flatten().map(|(b, s)| (b, s.to_string()));
+            m.last = last.get(i).copied().flatten();
+            m.busy = false;
+        }
+        self.visibility = Visibility::Public;
     }
 
     /// Tell the lobby your level and progress to the next one.
@@ -715,6 +771,8 @@ impl Online {
                 level: mm.get_lobby_member_data(l, *id, "level").and_then(|v| v.parse().ok()),
                 progress: mm.get_lobby_member_data(l, *id, "xp").and_then(|v| v.parse().ok()).unwrap_or(0.0),
                 busy: mm.get_lobby_member_data(l, *id, "busy").as_deref() == Some("1"),
+                vote: mm.get_lobby_member_data(l, *id, "vote").as_deref().and_then(crate::casual::parse_vote),
+                last: mm.get_lobby_member_data(l, *id, "last").and_then(|v| v.parse().ok()),
             })
             .collect();
         if !first {

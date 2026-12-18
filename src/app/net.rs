@@ -3,8 +3,8 @@
 use super::*;
 
 impl TypeFever {
-    /// Quick match: join or open a public lobby racing `mode`.
-    pub(super) fn quick_match(&mut self, mode: GameMode, now: f64) {
+    /// Quick match: join or open a casual lobby.
+    pub(super) fn quick_match(&mut self, now: f64) {
         if let Some(why) = self.online.unavailable() {
             let why = why.to_string();
             self.ui_sound(UiSound::Back, 0.9);
@@ -12,7 +12,7 @@ impl TypeFever {
             return;
         }
         self.ui_sound(UiSound::Select, 1.0);
-        self.online.quick_match(mode.id());
+        self.online.quick_match(casual::LOBBY_MODE);
         self.lobby_focus = 0;
         self.navigate(Screen::Lobby, Vec2::X, now);
     }
@@ -20,6 +20,7 @@ impl TypeFever {
     pub(super) fn leave_lobby(&mut self, now: f64) {
         self.online.leave();
         self.net = None;
+        self.casual_reset();
         self.auto_start_at = None;
         self.ui_sound(UiSound::Back, 1.0);
         self.toast("You left the lobby.", now);
@@ -70,7 +71,7 @@ impl TypeFever {
         let time_limit = mode.time_limit();
         let racers: Vec<u64> = self.online.members().iter().filter(|m| !m.busy).map(|m| m.id).collect();
         let skipped = self.online.members().len() - racers.len();
-        self.online.send(&Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit, racers: racers.clone(), round: None }, true);
+        self.online.send(&Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit, racers: racers.clone(), round: None, set: None }, true);
         self.online.set_racing(true);
         self.begin_net_race(race, mode, text, time_limit, &racers, None, now);
         if skipped > 0 {
@@ -112,7 +113,7 @@ impl TypeFever {
             .filter(|m| m.id != me && racers.contains(&m.id))
             .map(|m| NetRacer { id: m.id, name: m.name.clone(), typed: 0, wpm: 0.0, done: None, gone: false })
             .collect();
-        self.net = Some(NetRace { id, go_at: now + COUNTDOWN, racers, last_sent: f64::NEG_INFINITY, place: None, unsettled: None, finished: Vec::new(), round });
+        self.net = Some(NetRace { id, go_at: now + COUNTDOWN, racers, last_sent: f64::NEG_INFINITY, place: None, unsettled: None, finished: Vec::new(), round, set: None, quit: false });
         self.ui_sound(UiSound::Select, 1.1);
         self.set_screen(Screen::Racing, Vec2::Y, now);
     }
@@ -168,10 +169,12 @@ impl TypeFever {
                     self.toast(&format!("{why}."), now);
                 }
                 Event::Joined(name) => {
+                    self.chat_system(&format!("{name} joined"), now);
                     self.ui_sound(UiSound::Select, 1.2);
                     self.toast(&format!("{name} joined the lobby."), now);
                 }
                 Event::Left(name) => {
+                    self.chat_system(&format!("{name} left"), now);
                     if let Some(net) = &mut self.net {
                         net.racers.iter_mut().filter(|r| r.name == name).for_each(|r| r.gone = true);
                     }
@@ -218,6 +221,8 @@ impl TypeFever {
         // What you're doing, for friends' home screens.
         let activity = if self.net.as_ref().is_some_and(|n| n.round.is_some()) {
             "In a custom match".to_string()
+        } else if self.is_casual() {
+            format!("In a casual lobby ({}/{})", self.online.members().len(), online::MAX_MEMBERS)
         } else if self.net.is_some() {
             "Racing their squad".to_string()
         } else if self.racing_now() {
@@ -251,7 +256,7 @@ impl TypeFever {
 
         // Your progress, a few times a second while racing.
         if let Some(net) = &mut self.net
-            && now >= net.go_at && !self.race.is_finished() && now - net.last_sent >= 0.1 {
+            && now >= net.go_at && !net.quit && !self.race.is_finished() && now - net.last_sent >= 0.1 {
                 net.last_sent = now;
                 let msg = Msg::Progress { race: net.id, typed: self.race.correct_len() as u32, wpm: self.race.wpm(now) as f32, done: None };
                 self.online.send(&msg, false);
@@ -274,22 +279,13 @@ impl TypeFever {
 
         self.custom_upkeep(now);
 
-        // Public lobbies start by themselves once two racers are in.
-        let auto = self.online.is_host()
-            && self.online.visibility() == Visibility::Public
-            && self.online.members().len() >= 2
-            && matches!(self.screen, Screen::Lobby);
-        match (auto, self.auto_start_at) {
-            (false, _) => self.auto_start_at = None,
-            (true, None) => self.auto_start_at = Some(now + AUTO_START),
-            (true, Some(at)) if now >= at => self.host_start(now),
-            _ => {}
-        }
+        // Casual lobbies run themselves: votes, rounds, breaks.
+        self.casual_upkeep(now);
     }
 
     pub(super) fn on_message(&mut self, from: u64, msg: Msg, now: f64) {
         match msg {
-            Msg::Start { race, mode, text, time_limit, racers, round } => {
+            Msg::Start { race, mode, text, time_limit, racers, round, set } => {
                 if from != self.online.host() {
                     return;
                 }
@@ -301,7 +297,21 @@ impl TypeFever {
                 let mode = GameMode::from_id(&mode).unwrap_or(GameMode::Classic);
                 self.squad_open = false;
                 self.begin_net_race(race, mode, text, time_limit, &racers, round, now);
+                if let Some(set) = set {
+                    self.casual_started(set, mode);
+                }
             }
+            Msg::Ballot { ballot, left } => {
+                if from == self.online.host() {
+                    self.casual_ballot_in(ballot, left, now);
+                }
+            }
+            Msg::NextRound { left } => {
+                if from == self.online.host() {
+                    self.casual.next = Some(now + left);
+                }
+            }
+            Msg::Chat { text } => self.chat_in(from, &text, now),
             Msg::RoundOver { id, result } => {
                 if from == self.online.host() {
                     self.apply_round(id, result, now);
@@ -425,6 +435,10 @@ pub(super) struct NetRace {
     pub(super) finished: Vec<u64>,
     /// Set for a custom match round.
     pub(super) round: Option<custom::Round>,
+    /// Set for a casual lobby round.
+    pub(super) set: Option<casual::SetRound>,
+    /// You left this (casual) round with Esc; it runs on without you.
+    pub(super) quit: bool,
 }
 
 pub(super) struct NetRacer {
