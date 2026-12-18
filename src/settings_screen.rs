@@ -613,15 +613,14 @@ impl SettingsScreen {
                 painter.text(Pos2::new(value.left(), value.center().y), Align2::LEFT_CENTER, text, FontId::proportional(size::BODY), pal.text.color());
                 let track = Rect::from_min_max(Pos2::new(value.left() + 52.0, value.center().y - 8.0), Pos2::new(value.right() - 8.0, value.center().y + 8.0));
                 let drag = ui.interact(track.expand(6.0), egui::Id::unique(("slider", inf.label, row_key(row))), Sense::click_and_drag());
-                if let Some(p) = drag.interact_pointer_pos() {
-                    if drag.dragged() || drag.clicked() {
+                if let Some(p) = drag.interact_pointer_pos()
+                    && (drag.dragged() || drag.clicked()) {
                         let f = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
                         *v = min + f * (max - min);
                         if max > 10.0 {
                             *v = v.round();
                         }
                     }
-                }
                 let v = *slider_mut(s, row).unwrap();
                 widgets::paint_slider(&painter, track, (v - min) / (max - min), pal);
             }
@@ -744,11 +743,10 @@ impl SettingsScreen {
 
         // Live preview: the highlighted font is applied while browsing.
         let chosen = entries.get(picker.selected).copied().flatten().cloned();
-        if let Some(target) = font_mut(s, picker.row) {
-            if *target != chosen && (moved || search.changed()) {
+        if let Some(target) = font_mut(s, picker.row)
+            && *target != chosen && (moved || search.changed()) {
                 *target = chosen.clone();
             }
-        }
         if picker.row == Row::RaceFont {
             widgets::card(pal).inner_margin(Margin::same(12)).show(ui, |ui| {
                 ui.set_width(ui.available_width());

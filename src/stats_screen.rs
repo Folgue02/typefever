@@ -132,7 +132,6 @@ impl StatsScreen {
 
     /// Draws `profile`; with `other`, numbers show how they compare to theirs.
     /// `replays`: races that have a recording on this computer.
-    #[allow(clippy::too_many_arguments)]
     /// `pictures`: Steam avatars for you and the other profile, when loaded.
     #[allow(clippy::too_many_arguments)]
     pub fn ui(&mut self, ui: &mut egui::Ui, pal: &Palette, profile: &Profile, other: Option<&Profile>, pictures: [Option<egui::TextureId>; 2], replays: &BTreeSet<u64>, nav: &[Nav], now_unix: u64) -> Outcome {
@@ -159,7 +158,6 @@ impl StatsScreen {
         out
     }
 
-    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     fn header(&mut self, ui: &mut egui::Ui, pal: &Palette, p: &Profile, other: Option<&Profile>, pictures: [Option<egui::TextureId>; 2], mode: &str, mine: &ModeStats, out: &mut Outcome) {
         widgets::card(pal).inner_margin(Margin::same(20)).show(ui, |ui| {
@@ -606,13 +604,4 @@ pub fn date(ts: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::date;
-
-    #[test]
-    fn dates() {
-        assert_eq!(date(0), "Jan 1, 1970");
-        assert_eq!(date(1_797_610_963), "Dec 18, 2026");
-        assert_eq!(date(951_782_400), "Feb 29, 2000");
-    }
-}
+mod tests;

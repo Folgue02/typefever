@@ -75,11 +75,10 @@ impl Sfx {
         if volume <= 0.001 {
             return;
         }
-        if let Some(last) = self.last_played.get(&key) {
-            if last.elapsed().as_secs_f32() < MIN_GAP_SECS {
+        if let Some(last) = self.last_played.get(&key)
+            && last.elapsed().as_secs_f32() < MIN_GAP_SECS {
                 return;
             }
-        }
         let (Some(manager), Some(data)) = (self.manager.as_mut(), self.sounds.get(&key)) else {
             return;
         };
