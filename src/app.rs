@@ -221,6 +221,8 @@ pub struct TypeFever {
     round_over_at: Option<f64>,
     /// Selected player on the custom match screen.
     custom_sel: usize,
+    /// Team the selection is in (it may be empty).
+    custom_team: u8,
     /// Level and progress (in %) last told to the squad.
     level_sent: Option<(u32, u32)>,
     /// Squad dialog over the current screen: open, and the selected row
@@ -378,6 +380,7 @@ impl TypeFever {
             custom_match: None,
             round_over_at: None,
             custom_sel: 0,
+            custom_team: 0,
             level_sent: None,
             squad_open: false,
             squad_sel: 0,
@@ -456,6 +459,7 @@ impl TypeFever {
                 setup.place(&[1, 2, 3, 4], 3, 0);
                 self.save_setup(&setup);
                 self.custom_sel = 1;
+                self.custom_team = 0;
             }
             Some(which @ ("custom-race" | "custom-results")) => {
                 let teams = vec![(1, 0), (3, 0), (2, 1), (4, 1)];
@@ -760,6 +764,7 @@ impl TypeFever {
                 0 => {
                     self.ui_sound(UiSound::Select, 1.0);
                     self.custom_sel = 0;
+                    self.custom_team = 0;
                     self.navigate(Screen::Custom, -Vec2::X, now);
                     return;
                 }
@@ -920,6 +925,7 @@ impl TypeFever {
         }
         self.ui_sound(UiSound::Select, 1.0);
         self.custom_sel = 0;
+        self.custom_team = 0;
         self.navigate(Screen::Custom, Vec2::X, now);
     }
 
@@ -973,9 +979,11 @@ impl TypeFever {
     fn custom_nav(&mut self, n: Nav, now: f64) {
         let setup = self.custom_setup();
         let rows = self.custom_rows(&setup);
-        let len = rows.len().max(1);
-        self.custom_sel = self.custom_sel.min(len - 1);
-        let selected = rows.get(self.custom_sel).map(|(m, _)| m.id);
+        let team = self.custom_team;
+        // Index into `rows` of each player on the selected team.
+        let mine: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].1 == team).collect();
+        let pos = mine.iter().position(|&i| i == self.custom_sel);
+        let selected = pos.map(|_| rows[self.custom_sel].0.id);
         match n {
             Nav::Back => {
                 self.ui_sound(UiSound::Back, 1.0);
@@ -984,18 +992,31 @@ impl TypeFever {
                 self.play_page_since = now;
                 self.navigate(Screen::Play, -Vec2::X, now);
             }
-            Nav::Up | Nav::Down => {
-                let step = if n == Nav::Down { 1 } else { len - 1 };
-                self.custom_sel = (self.custom_sel + step) % len;
+            Nav::Up | Nav::Down if !mine.is_empty() => {
+                let len = mine.len();
+                let p = pos.unwrap_or(0);
+                let p = if n == Nav::Down { (p + 1) % len } else { (p + len - 1) % len };
+                self.custom_sel = mine[p];
                 self.ui_sound(UiSound::Move, 1.0);
             }
+            // h / l: over to the other team, at the same height.
             Nav::Left | Nav::Right => {
-                let team = if n == Nav::Left { 0 } else { 1 };
-                if let Some(id) = selected {
-                    self.custom_edit(now, |s, ids| s.place(ids, id, team));
-                    // Keep the same player selected after the move.
-                    let rows = self.custom_rows(&self.custom_setup());
-                    self.custom_sel = rows.iter().position(|(m, _)| m.id == id).unwrap_or(0);
+                let to = if n == Nav::Left { 0 } else { 1 };
+                if to != team {
+                    let theirs: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].1 == to).collect();
+                    self.custom_team = to;
+                    if let Some(&i) = theirs.get(pos.unwrap_or(0).min(theirs.len().saturating_sub(1))) {
+                        self.custom_sel = i;
+                    }
+                    self.ui_sound(UiSound::Move, 1.0);
+                }
+            }
+            // Shift+h / Shift+l: move the selected player to that team.
+            Nav::BigLeft | Nav::BigRight => {
+                let to = if n == Nav::BigLeft { 0 } else { 1 };
+                if let Some(id) = selected.filter(|_| to != team) {
+                    self.custom_edit(now, |s, ids| s.place(ids, id, to));
+                    self.custom_select(id);
                 }
             }
             Nav::Activate => self.custom_start(now),
@@ -1015,6 +1036,15 @@ impl TypeFever {
                 _ => {}
             },
             _ => {}
+        }
+    }
+
+    /// Select `id` wherever it is now.
+    fn custom_select(&mut self, id: u64) {
+        let rows = self.custom_rows(&self.custom_setup());
+        if let Some(i) = rows.iter().position(|(m, _)| m.id == id) {
+            self.custom_sel = i;
+            self.custom_team = rows[i].1;
         }
     }
 
@@ -1895,7 +1925,7 @@ impl eframe::App for TypeFever {
                     Screen::Stats => centered(ui, PAGE_WIDTH, |ui| self.stats_screen(ui, &settings_nav, now)),
                     Screen::Replay => centered(ui, CONTENT_WIDTH, |ui| self.replay_screen(ui, now)),
                     Screen::Lobby => centered(ui, CONTENT_WIDTH, |ui| self.lobby_screen(ui, now)),
-                    Screen::Custom => centered(ui, CONTENT_WIDTH, |ui| self.custom_screen(ui, now)),
+                    Screen::Custom => centered(ui, PAGE_WIDTH, |ui| self.custom_screen(ui, now)),
                     Screen::Settings => centered(ui, PAGE_WIDTH, |ui| {
                         let pal = self.pal().clone();
                         ui.add_space(12.0);
@@ -2841,7 +2871,7 @@ impl TypeFever {
         ui.add_space(20.0);
 
         enum Act {
-            Select(usize),
+            Select(usize, u8),
             Team(u64, u8),
             Mode(GameMode),
             Rounds(u8),
@@ -2850,7 +2880,8 @@ impl TypeFever {
         let mut act = None;
         let setup = self.custom_setup();
         let rows = self.custom_rows(&setup);
-        let sel = self.custom_sel.min(rows.len().saturating_sub(1));
+        let sel = Some(self.custom_sel).filter(|&i| rows.get(i).is_some_and(|r| r.1 == self.custom_team));
+        let view = self.custom_team;
         let leader = self.online.is_host();
         let me = self.online.me();
         let owner = self.online.host();
@@ -2858,10 +2889,26 @@ impl TypeFever {
         let biggest = (0..2u8).map(|t| rows.iter().filter(|r| r.1 == t).count()).max().unwrap_or(0).max(1);
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            // ---- teams
-            ui.columns(2, |cols| {
-                for (team, ui) in cols.iter_mut().enumerate() {
-                    let team = team as u8;
+            // ---- teams: side by side, or one at a time on narrow windows
+            let narrow = ui.available_width() < 760.0 || (cfg!(debug_assertions) && std::env::var_os("TYPEFEVER_DEV_NARROW").is_some());
+            if narrow {
+                ui.horizontal(|ui| {
+                    for (glyph, to, enabled) in [(icon::CARET_LEFT, 0u8, view == 1), (icon::CARET_RIGHT, 1u8, view == 0)] {
+                        if to == 1 {
+                            let label = format!("{}  ·  {} of 2", custom::TEAMS[view as usize], view + 1);
+                            ui.label(egui::RichText::new(label).size(size::BODY).color(dim));
+                        }
+                        let resp = ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(glyph).size(size::LABEL)).frame(false));
+                        if resp.clicked() {
+                            act = Some(Act::Nav(if to == 0 { Nav::Left } else { Nav::Right }));
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+            }
+            let shown: Vec<u8> = if narrow { vec![view] } else { vec![0, 1] };
+            ui.columns(shown.len(), |cols| {
+                for (ui, &team) in cols.iter_mut().zip(&shown) {
                     widgets::card(&pal).inner_margin(Margin::same(14)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         let players: Vec<(usize, &(online::Member, u8))> = rows.iter().enumerate().filter(|(_, r)| r.1 == team).collect();
@@ -2875,7 +2922,7 @@ impl TypeFever {
                         });
                         ui.add_space(10.0);
                         for (i, (m, _)) in &players {
-                            let selected = *i == sel;
+                            let selected = Some(*i) == sel;
                             let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::click());
                             let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
                             let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("custom_sel", m.id)), selected, 0.12);
@@ -2900,7 +2947,7 @@ impl TypeFever {
                                 painter.text(Pos2::new(x, rect.center().y), Align2::LEFT_CENTER, format!("{}  in a solo race", icon::HOURGLASS), FontId::proportional(size::SMALL), dim);
                             }
                             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                act = Some(if selected && leader { Act::Team(m.id, 1 - team) } else { Act::Select(*i) });
+                                act = Some(if selected && leader { Act::Team(m.id, 1 - team) } else { Act::Select(*i, team) });
                             }
                             ui.add_space(4.0);
                         }
@@ -2956,9 +3003,9 @@ impl TypeFever {
                 }
             });
             ui.add_space(12.0);
-            let mut legend: Vec<(&str, &str, &str, Option<Nav>)> = vec![("j k", icon::ARROWS_DOWN_UP, "move", None)];
+            let mut legend: Vec<(&str, &str, &str, Option<Nav>)> = vec![("h j k l", icon::ARROWS_OUT_CARDINAL, "move", None)];
             if leader {
-                legend.push(("h l", icon::ARROWS_LEFT_RIGHT, "switch team", None));
+                legend.push(("H L", icon::ARROWS_LEFT_RIGHT, "move to team", None));
                 legend.push(("s", icon::SHUFFLE, "shuffle", Some(Nav::Shortcut(egui::Key::S, egui::Modifiers::NONE))));
                 legend.push(("m", icon::FLAG_CHECKERED, "mode", Some(Nav::Shortcut(egui::Key::M, egui::Modifiers::NONE))));
                 legend.push(("r", icon::TROPHY, "rounds", Some(Nav::Shortcut(egui::Key::R, egui::Modifiers::NONE))));
@@ -2971,14 +3018,14 @@ impl TypeFever {
         });
 
         match act {
-            Some(Act::Select(i)) => {
+            Some(Act::Select(i, team)) => {
                 self.custom_sel = i;
+                self.custom_team = team;
                 self.ui_sound(UiSound::Move, 1.0);
             }
             Some(Act::Team(id, team)) => {
                 self.custom_edit(now, |s, ids| s.place(ids, id, team));
-                let rows = self.custom_rows(&self.custom_setup());
-                self.custom_sel = rows.iter().position(|(m, _)| m.id == id).unwrap_or(0);
+                self.custom_select(id);
             }
             Some(Act::Mode(m)) => self.custom_edit(now, |s, _| s.mode = m.id().to_string()),
             Some(Act::Rounds(n)) => self.custom_edit(now, |s, _| s.rounds = n),
