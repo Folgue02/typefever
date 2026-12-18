@@ -46,9 +46,10 @@ change `APP_ID` and `steam_appid.txt`, and the rest stays the same.
    In the dialog the leader can also make someone else leader (`m`) or kick
    them (`x`, twice). Kicked players are put on a list in the lobby data and
    can't rejoin. Enter on a member opens their profile, compared with yours.
-4. For now races still start from Multiplayer › Friends (the lobby screen):
-   the host picks the mode (`1` to `3`, or `h`/`l`) and presses Enter. Everyone
-   gets the same text and a 3-second countdown.
+4. With someone in your squad, the home menu gets **Squad race** (`t`) on
+   top. The leader picks a mode there and presses Enter. Everyone not in a
+   solo race gets the same text and a 3-second countdown. The others see
+   "Waiting for <leader>".
 
 Windows friends need a Windows build. It ships `steam_api64.dll` instead of
 the `.so`, and `build.rs` copies the right library for each platform.
@@ -59,8 +60,9 @@ joins.
 
 ## How a race works
 
-- The host sends `Start { race, mode, text, time_limit }` reliably to every
-  member. Everyone starts their countdown when it arrives.
+- The host sends `Start { race, mode, text, time_limit, racers }` reliably to
+  every member. `racers` leaves out members who set `busy` (in a solo race);
+  they skip this race. Everyone starts their countdown when it arrives.
 - Each racer's clock starts at "go", whether they've typed or not.
 - Every racer sends `Progress { typed, wpm }` 10 times a second (unreliable),
   and one last reliable message with their final wpm, accuracy and time.
@@ -96,7 +98,7 @@ Decided with the owner. Build them in this order:
    current screen: members (view profile, make leader, kick), an empty slot
    at the bottom to invite, the lobby code, and leave. It has no mode picker
    and no start button.
-2. **Squad-aware Play menu.** In a squad with others, the Play menu starts
+2. **Squad-aware Play menu** (done). In a squad with others, the Play menu starts
    races for the whole squad. Only the leader can start; the others see
    "Waiting for the leader" and may play solo meanwhile. Starting a race
    pulls in everyone who isn't in a race. Quick match stays solo-only for now.

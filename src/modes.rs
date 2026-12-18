@@ -199,8 +199,8 @@ pub enum Group {
     Singleplayer,
     Training,
     Multiplayer,
-    /// A lobby with friends. Opens the lobby screen instead of a menu.
-    Friends,
+    /// Races for your whole squad; shown while you're in one.
+    Squad,
     Casual,
     Ranked,
 }
@@ -210,6 +210,10 @@ pub enum Group {
 pub enum Entry {
     Mode(GameMode),
     Online(Queue, GameMode),
+    /// A race for everyone in your squad.
+    Squad(GameMode),
+    /// Teams, rounds and averages (not built yet).
+    Custom,
     Group(Group),
 }
 
@@ -227,8 +231,14 @@ impl Group {
                 Group(self::Group::Training),
             ],
             Self::Training => &[Mode(GameMode::Lessons), Mode(GameMode::Practice)],
-            Self::Multiplayer => &[Group(self::Group::Friends), Group(self::Group::Casual), Group(self::Group::Ranked)],
-            Self::Friends => &[],
+            Self::Multiplayer => &[Group(self::Group::Casual), Group(self::Group::Ranked)],
+            Self::Squad => &[
+                Squad(GameMode::Classic),
+                Squad(GameMode::Words),
+                Squad(GameMode::Sprint30),
+                Squad(GameMode::Sprint60),
+                Custom,
+            ],
             Self::Casual => &[
                 Online(Queue::Casual, GameMode::Classic),
                 Online(Queue::Casual, GameMode::Words),
@@ -243,7 +253,7 @@ impl Group {
             Self::Singleplayer => "Singleplayer",
             Self::Training => "Training",
             Self::Multiplayer => "Multiplayer",
-            Self::Friends => "Friends",
+            Self::Squad => "Squad race",
             Self::Casual => "Casual",
             Self::Ranked => "Ranked",
         }
@@ -254,7 +264,7 @@ impl Group {
             Self::Singleplayer => "Race on your own",
             Self::Training => "Lessons and drills",
             Self::Multiplayer => "Race other people",
-            Self::Friends => "Invite friends to your lobby",
+            Self::Squad => "Race everyone in your squad",
             Self::Casual => "Quick match with anyone online",
             Self::Ranked => "Race players of your level",
         }
@@ -265,7 +275,7 @@ impl Group {
             Self::Singleplayer => icon::USER,
             Self::Training => icon::TARGET,
             Self::Multiplayer => icon::USERS_THREE,
-            Self::Friends => icon::HANDSHAKE,
+            Self::Squad => icon::USERS_THREE,
             Self::Casual => icon::CONFETTI,
             Self::Ranked => icon::SWORD,
         }
@@ -275,8 +285,8 @@ impl Group {
         match self {
             Self::Singleplayer => "Classic passages, random words, timed sprints and races against your own past runs.",
             Self::Training => "Key lessons that teach touch typing one key at a time, and drills built from your own mistakes. Training never counts toward rank or personal bests.",
-            Self::Multiplayer => "Race friends in your own lobby, quick match with anyone, or ranked races against players of your level.",
-            Self::Friends => "Make a lobby, invite friends through Steam or share its code, and race as many times as you like. The host picks the mode and starts each race.",
+            Self::Multiplayer => "Quick match with anyone online, or ranked races against players of your level. To race friends, invite them to your squad.",
+            Self::Squad => "Everyone in your squad races the same text. The leader picks the mode and starts; anyone in a solo race joins the next one.",
             Self::Casual => "Quick races with anyone online. No rating and no skill matching, just for fun.",
             Self::Ranked => "Race real players of your level and earn a visible rank. Placement races come first so everyone starts in the right place.",
         }
@@ -284,9 +294,9 @@ impl Group {
 
     pub fn rules(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Friends => &[
-                (icon::USERS_THREE, "Up to 8 racers"),
-                (icon::CROWN, "The host picks the mode and starts races"),
+            Self::Squad => &[
+                (icon::USERS_THREE, "Everyone gets the same text"),
+                (icon::CROWN, "The leader starts each race"),
                 (icon::GLOBE, "Needs Steam"),
             ],
             Self::Casual => &[
@@ -307,28 +317,32 @@ impl Group {
 impl Entry {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Mode(m) | Self::Online(_, m) => m.label(),
+            Self::Mode(m) | Self::Online(_, m) | Self::Squad(m) => m.label(),
+            Self::Custom => "Custom match",
             Self::Group(g) => g.label(),
         }
     }
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Mode(m) | Self::Online(_, m) => m.hint(),
+            Self::Mode(m) | Self::Online(_, m) | Self::Squad(m) => m.hint(),
+            Self::Custom => "Teams, rounds and averages",
             Self::Group(g) => g.hint(),
         }
     }
 
     pub fn glyph(self) -> &'static str {
         match self {
-            Self::Mode(m) | Self::Online(_, m) => m.glyph(),
+            Self::Mode(m) | Self::Online(_, m) | Self::Squad(m) => m.glyph(),
+            Self::Custom => icon::SWORD,
             Self::Group(g) => g.glyph(),
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Mode(m) | Self::Online(_, m) => m.description(),
+            Self::Mode(m) | Self::Online(_, m) | Self::Squad(m) => m.description(),
+            Self::Custom => "Split your squad into two teams and play a set of rounds. Everyone types the same text each round, and the team with the higher average speed takes it.",
             Self::Group(g) => g.description(),
         }
     }
@@ -337,6 +351,12 @@ impl Entry {
         match self {
             Self::Mode(m) => m.rules(),
             Self::Online(q, _) => Group::from(q).rules(),
+            Self::Squad(_) => Group::Squad.rules(),
+            Self::Custom => &[
+                (icon::USERS_THREE, "Two teams, set up by the leader"),
+                (icon::FLAG_CHECKERED, "1, 3 or 5 rounds of passages, words or sprints"),
+                (icon::TROPHY, "Higher team average takes the round"),
+            ],
             Self::Group(g) => g.rules(),
         }
     }
@@ -347,6 +367,8 @@ impl Entry {
             Self::Mode(m) => m.locked(),
             Self::Online(Queue::Casual, _) => None,
             Self::Online(Queue::Ranked, _) => Some("Coming later"),
+            Self::Squad(_) => None,
+            Self::Custom => Some("Coming next"),
             Self::Group(_) => None,
         }
     }
