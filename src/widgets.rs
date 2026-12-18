@@ -210,6 +210,51 @@ fn rounded_outline(rect: Rect, radius: f32, segments: usize) -> Vec<Pos2> {
     pts
 }
 
+/// Level ring (design A): a track around `avatar` that fills clockwise from
+/// the top with progress to the next level, and the level on a badge at the
+/// bottom-right corner.
+pub fn level_ring(painter: &egui::Painter, avatar: Rect, level: u32, progress: f32, pal: &Palette) {
+    let ring = avatar.expand(3.5);
+    let segments = 8;
+    let outline = rounded_outline(ring, 13.0, segments);
+    // Start at the top middle and go clockwise.
+    let mut path = vec![Pos2::new(ring.center().x, ring.top())];
+    path.extend(outline.iter().cycle().skip(segments + 1).take(outline.len()));
+    path.push(path[0]);
+    let track = Stroke::new(2.0, pal.text_dim.alpha(0.3));
+    painter.add(egui::Shape::closed_line(path[..path.len() - 1].to_vec(), track));
+    let total: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let mut left = total * progress.clamp(0.0, 1.0);
+    let mut done = vec![path[0]];
+    for w in path.windows(2) {
+        let d = w[0].distance(w[1]);
+        if left >= d {
+            done.push(w[1]);
+            left -= d;
+        } else {
+            if d > 0.0 {
+                done.push(w[0] + (w[1] - w[0]) * (left / d));
+            }
+            break;
+        }
+    }
+    if done.len() > 1 {
+        painter.add(egui::Shape::line(done, Stroke::new(2.5, pal.text.color())));
+    }
+    // Level badge.
+    let galley = painter.layout_no_wrap(level.to_string(), FontId::proportional(11.0), pal.background.color());
+    let size = Vec2::new(galley.size().x + 9.0, 16.0);
+    let badge = Rect::from_center_size(ring.max - Vec2::new(size.x / 2.0 - 3.0, 4.0), size);
+    painter.rect(badge, 6.0, pal.text.color(), Stroke::new(2.0, pal.card.color()), StrokeKind::Outside);
+    painter.galley(badge.center() - galley.size() / 2.0, galley, pal.background.color());
+}
+
+/// Rank, drawn without a tile: icon over a caption. (No ranked play yet.)
+pub fn rank_mark(painter: &egui::Painter, center: Pos2, pal: &Palette) {
+    painter.text(center - Vec2::new(0.0, 7.0), Align2::CENTER_CENTER, icon::TROPHY, FontId::proportional(18.0), pal.text_dim.color());
+    painter.text(center + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, "unranked", FontId::proportional(10.0), pal.text_dim.color());
+}
+
 /// Empty friend slot.
 /// A player's picture (their Steam avatar), with the same rounded corners
 /// as `avatar`.

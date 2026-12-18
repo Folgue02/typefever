@@ -204,6 +204,8 @@ pub struct TypeFever {
     copy_text: Option<String>,
     /// Told the squad you're in a solo race.
     solo_busy: bool,
+    /// Level and progress (in %) last told to the squad.
+    level_sent: Option<(u32, u32)>,
     /// Squad dialog over the current screen: open, and the selected row
     /// (members, then the invite slot).
     squad_open: bool,
@@ -337,6 +339,7 @@ impl TypeFever {
             auto_start_at: None,
             copy_text: None,
             solo_busy: false,
+            level_sent: None,
             squad_open: false,
             squad_sel: 0,
             profile_wanted: None,
@@ -837,7 +840,7 @@ impl TypeFever {
         for event in self.online.poll() {
             match event {
                 Event::Entered => {
-                    self.online.set_level(self.history.level().0);
+                    self.level_sent = None;
                     self.ui_sound(UiSound::Select, 1.1);
                     if self.online.is_host() {
                         let text = if self.online.visibility() == Visibility::Public {
@@ -903,6 +906,16 @@ impl TypeFever {
             if let Some(rgba) = self.online.avatar(id).filter(|b| b.len() == 64 * 64 * 4) {
                 let image = egui::ColorImage::from_rgba_unmultiplied([64, 64], &rgba);
                 self.avatars.insert(id, ctx.load_texture(format!("avatar-{id}"), image, egui::TextureOptions::LINEAR));
+            }
+        }
+
+        // Your level and progress, for the others' squad rows.
+        if self.online.in_lobby() {
+            let (level, progress) = self.history.level();
+            let key = (level, (progress * 100.0) as u32);
+            if self.level_sent != Some(key) {
+                self.level_sent = Some(key);
+                self.online.set_level(level, progress);
             }
         }
 
@@ -1660,7 +1673,8 @@ impl TypeFever {
     fn paint_profile(&self, ui: &egui::Ui, r: Rect, pal: &Palette, show_name: bool) {
         let painter = ui.painter();
         let tile = r.height();
-        let av = Rect::from_min_size(r.min, Vec2::splat(tile));
+        // Room for the level ring around the picture.
+        let av = Rect::from_min_size(r.min, Vec2::splat(tile)).shrink(4.0);
         match self.avatars.get(&self.online.me()) {
             Some(tex) => widgets::avatar_image(painter, av, tex.id()),
             None => {
@@ -1668,28 +1682,15 @@ impl TypeFever {
                 widgets::avatar(painter, av, &initials, pal, 0);
             }
         }
+        let (level, progress) = self.history.level();
+        widgets::level_ring(painter, av, level, progress, pal);
         if !show_name {
             return;
         }
-        let (level, progress) = self.history.level();
-        let tx = av.right() + 12.0;
-        painter.text(Pos2::new(tx, r.top() + 15.0), Align2::LEFT_CENTER, &self.username, FontId::proportional(size::LABEL), pal.text.color());
-        painter.text(
-            Pos2::new(tx, r.top() + 35.0),
-            Align2::LEFT_CENTER,
-            format!("Lvl {level}"),
-            FontId::proportional(12.0),
-            pal.text_dim.color(),
-        );
-        // XP bar to the next level.
-        let bar = Rect::from_min_size(Pos2::new(tx + 46.0, r.top() + 33.0), Vec2::new(80.0, 4.0));
-        painter.rect_filled(bar, 2.0, pal.text_dim.alpha(0.25));
-        painter.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * progress, 4.0)), 2.0, pal.accent.color());
-        // Rank badge (no ranked play yet).
-        let rank = Rect::from_min_size(Pos2::new(r.right() - tile, r.top()), Vec2::splat(tile));
-        painter.rect(rank, 10.0, pal.background.alpha(0.4), Stroke::new(1.0, pal.text_dim.alpha(0.35)), StrokeKind::Inside);
-        painter.text(rank.center() - Vec2::new(0.0, 7.0), Align2::CENTER_CENTER, icon::TROPHY, FontId::proportional(18.0), pal.text_dim.color());
-        painter.text(rank.center() + Vec2::new(0.0, 13.0), Align2::CENTER_CENTER, "unranked", FontId::proportional(9.0), pal.text_dim.color());
+        let tx = r.left() + tile + 14.0;
+        painter.text(Pos2::new(tx, r.top() + 17.0), Align2::LEFT_CENTER, &self.username, FontId::proportional(size::LABEL), pal.text.color());
+        painter.text(Pos2::new(tx, r.top() + 37.0), Align2::LEFT_CENTER, format!("Level {level}"), FontId::proportional(12.0), pal.text_dim.color());
+        widgets::rank_mark(painter, Pos2::new(r.right() - tile / 2.0, r.center().y), pal);
     }
 
     fn paint_toast(&mut self, ctx: &egui::Context, now: f64) {
@@ -2507,7 +2508,7 @@ impl TypeFever {
         if self.online.in_lobby() {
             return self.online.members().to_vec();
         }
-        vec![online::Member { id: self.online.me(), name: self.username.clone(), level: Some(self.history.level().0), busy: false }]
+        vec![online::Member { id: self.online.me(), name: self.username.clone(), level: Some(self.history.level().0), progress: self.history.level().1, busy: false }]
     }
 
     fn squad_nav(&mut self, n: Nav, now: f64) {
@@ -2777,7 +2778,7 @@ impl TypeFever {
                 let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("squad_sel", m.id)), selected, 0.12);
                 widgets::highlight(ui.painter(), rect, 12.0, hover, t, &pal);
                 let top = rect;
-                let av = Rect::from_min_size(top.min + Vec2::new(8.0, 6.0), Vec2::splat(44.0));
+                let av = Rect::from_min_size(top.min + Vec2::new(12.0, 8.0), Vec2::splat(40.0));
                 let painter = ui.painter();
                 match self.avatars.get(&m.id) {
                     Some(tex) => widgets::avatar_image(painter, av, tex.id()),
@@ -2786,23 +2787,25 @@ impl TypeFever {
                         widgets::avatar(painter, av, &initials, &pal, i);
                     }
                 }
+                let (level, progress) = if m.id == me { self.history.level() } else { (m.level.unwrap_or(1), m.progress) };
+                widgets::level_ring(painter, av, level, progress, &pal);
                 let name = if m.id == me { format!("{} (you)", m.name) } else { m.name.clone() };
-                let name_rect = painter.text(Pos2::new(av.right() + 14.0, top.center().y), Align2::LEFT_CENTER, name, FontId::proportional(size::LABEL), pal.text.color());
+                let name_rect = painter.text(Pos2::new(av.right() + 20.0, top.center().y), Align2::LEFT_CENTER, name, FontId::proportional(size::LABEL), pal.text.color());
+                let mut x = name_rect.right() + 10.0;
                 if m.id == owner && members.len() > 1 {
-                    painter.text(
-                        Pos2::new(name_rect.right() + 10.0, top.center().y),
+                    let r = painter.text(
+                        Pos2::new(x, top.center().y),
                         Align2::LEFT_CENTER,
                         format!("{}  leader", icon::CROWN),
                         FontId::proportional(size::SMALL),
                         pal.accent.color(),
                     );
+                    x = r.right() + 12.0;
                 }
-                let right = match (m.busy, m.level) {
-                    (true, _) => format!("{}  in a solo race", icon::HOURGLASS),
-                    (false, Some(level)) => format!("Lvl {level}"),
-                    _ => String::new(),
-                };
-                painter.text(top.right_center() - Vec2::new(14.0, 0.0), Align2::RIGHT_CENTER, right, FontId::proportional(size::SMALL), dim);
+                if m.busy {
+                    painter.text(Pos2::new(x, top.center().y), Align2::LEFT_CENTER, format!("{}  in a solo race", icon::HOURGLASS), FontId::proportional(size::SMALL), dim);
+                }
+                widgets::rank_mark(painter, top.right_center() - Vec2::new(38.0, 0.0), &pal);
                 if resp.clicked() {
                     act = Some(if selected { SquadAct::Profile(m.id) } else { SquadAct::Select(i) });
                 }
@@ -2816,9 +2819,9 @@ impl TypeFever {
                 let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
                 let t = ui.ctx().animate_bool_with_time(egui::Id::unique("squad_sel_invite"), selected, 0.12);
                 widgets::highlight(ui.painter(), rect, 12.0, hover, t, &pal);
-                let slot = Rect::from_min_size(rect.min + Vec2::new(8.0, 6.0), Vec2::splat(44.0));
+                let slot = Rect::from_min_size(rect.min + Vec2::new(12.0, 8.0), Vec2::splat(40.0));
                 widgets::empty_slot(ui.painter(), slot, &pal);
-                ui.painter().text(Pos2::new(slot.right() + 14.0, rect.center().y), Align2::LEFT_CENTER, "Invite friends", FontId::proportional(size::LABEL), dim);
+                ui.painter().text(Pos2::new(slot.right() + 20.0, rect.center().y), Align2::LEFT_CENTER, "Invite friends", FontId::proportional(size::LABEL), dim);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     act = Some(SquadAct::Invite);
                 }

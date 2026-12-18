@@ -69,6 +69,8 @@ pub struct Member {
     pub id: u64,
     pub name: String,
     pub level: Option<u32>,
+    /// Progress to the next level, 0..1.
+    pub progress: f32,
     /// In a solo race right now.
     pub busy: bool,
 }
@@ -199,7 +201,7 @@ impl Online {
         online.members = names
             .iter()
             .enumerate()
-            .map(|(i, n)| Member { id: i as u64 + 1, name: n.to_string(), level: Some([12, 30, 7, 19][i]), busy: i == 2 })
+            .map(|(i, n)| Member { id: i as u64 + 1, name: n.to_string(), level: Some([12, 30, 7, 19][i]), progress: [0.4, 0.65, 0.15, 0.85][i], busy: i == 2 })
             .collect();
         online.fake = true;
         online
@@ -287,10 +289,12 @@ impl Online {
         }
     }
 
-    /// Tell the lobby your level.
-    pub fn set_level(&mut self, level: u32) {
+    /// Tell the lobby your level and progress to the next one.
+    pub fn set_level(&mut self, level: u32, progress: f32) {
         if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
-            s.client.matchmaking().set_lobby_member_data(l, "level", &level.to_string());
+            let mm = s.client.matchmaking();
+            mm.set_lobby_member_data(l, "level", &level.to_string());
+            mm.set_lobby_member_data(l, "xp", &format!("{progress:.2}"));
         }
     }
 
@@ -606,6 +610,7 @@ impl Online {
                 id: id.raw(),
                 name: friends.get_friend(*id).name(),
                 level: mm.get_lobby_member_data(l, *id, "level").and_then(|v| v.parse().ok()),
+                progress: mm.get_lobby_member_data(l, *id, "xp").and_then(|v| v.parse().ok()).unwrap_or(0.0),
                 busy: mm.get_lobby_member_data(l, *id, "busy").as_deref() == Some("1"),
             })
             .collect();
