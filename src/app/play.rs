@@ -228,8 +228,7 @@ pub(super) fn entry_panel(ui: &mut egui::Ui, pal: &Palette, entry: Entry, histor
         // Header: big icon, name, status.
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
-            ui.painter().rect_filled(r, 14.0, pal.accent.alpha(0.16));
-            paint_icon(ui.painter(), r, entry.glyph(), 28.0, pal.accent.color());
+            paint_icon(ui.painter(), r, entry.glyph(), 34.0, pal.accent.color());
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.add_space(4.0);
@@ -383,8 +382,7 @@ pub(super) fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], s
         let pad = if wide { 28.0 } else { 18.0 };
         let icon_size = if wide { 72.0 } else { 52.0 };
         let icon_rect = Rect::from_min_size(rect.min + Vec2::splat(pad), Vec2::splat(icon_size));
-        painter.rect_filled(icon_rect, 16.0, pal.accent.alpha(0.12 + 0.10 * t));
-        paint_icon(painter, icon_rect, group.glyph(), icon_size * 0.5, pal.accent.color());
+        paint_icon(painter, icon_rect, group.glyph(), icon_size * 0.62, pal.accent.color().gamma_multiply(0.85 + 0.15 * t));
         key_badge(painter, Pos2::new(rect.right() - pad, rect.top() + pad + 10.0), Align2::RIGHT_CENTER, NUMBER_KEYS[i], pal);
 
         let (tx, ty, text_w) = if wide {

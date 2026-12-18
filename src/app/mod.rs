@@ -8,7 +8,7 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
     text::CCursor, text::LayoutJob,
 };
-use egui_phosphor::regular as icon;
+use egui_phosphor::bold as icon;
 use egui_plot::PlotPoints;
 
 use crate::background;

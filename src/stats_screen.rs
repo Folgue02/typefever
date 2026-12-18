@@ -9,7 +9,7 @@
 //! e exports the history, / finds a player.
 
 use eframe::egui::{self, Align2, Color32, FontId, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
-use egui_phosphor::regular as icon;
+use egui_phosphor::bold as icon;
 use std::collections::BTreeSet;
 
 use crate::modes::GameMode;
@@ -450,9 +450,8 @@ fn badges(ui: &mut egui::Ui, pal: &Palette, p: &Profile) {
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(84.0, 78.0), Sense::hover());
                 let painter = ui.painter();
                 let tile = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 24.0), Vec2::splat(48.0));
-                let (fill, color) = if b.earned { (pal.accent.alpha(0.18), pal.accent.color()) } else { (pal.text.alpha(0.04), pal.text_dim.alpha(0.35)) };
-                painter.rect_filled(tile, 12.0, fill);
-                widgets::paint_icon(painter, tile, badge_glyph(b.kind), 24.0, color);
+                let color = if b.earned { pal.accent.color() } else { pal.text_dim.alpha(0.35) };
+                widgets::paint_icon(painter, tile, badge_glyph(b.kind), 30.0, color);
                 let label = if b.earned { pal.text.color() } else { pal.text_dim.color() };
                 painter.text(Pos2::new(rect.center().x, rect.bottom() - 8.0), Align2::CENTER_CENTER, b.kind.label(), FontId::proportional(size::CAPTION), label);
                 let how = if b.earned { format!("Earned. {}", b.kind.how()) } else { b.kind.how().to_string() };

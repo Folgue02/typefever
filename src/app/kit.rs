@@ -37,9 +37,9 @@ pub(super) fn list_row(
     widgets::highlight(painter, rect, size::RADIUS, hover, t, pal);
     let dim = if blocked { 0.35 } else if lock.is_some() { 0.55 } else { 1.0 };
     let icon_box = Rect::from_center_size(Pos2::new(rect.left() + 30.0, rect.center().y), Vec2::splat(36.0));
-    painter.rect_filled(icon_box, 10.0, pal.accent.alpha((0.10 + 0.12 * t) * dim));
-    let icon_color = pal.accent.color().lerp_to_gamma(pal.text.color(), 0.2 * (1.0 - t)).gamma_multiply(dim);
-    paint_icon(painter, icon_box, glyph, size::ICON, icon_color);
+    // Bold icon on its own, no box: dimmer until the row is selected.
+    let icon_color = pal.text.color().lerp_to_gamma(pal.accent.color(), t).gamma_multiply(dim * (0.8 + 0.2 * t));
+    paint_icon(painter, icon_box, glyph, size::ICON + 3.0, icon_color);
     if blocked {
         lock_corner(painter, icon_box.left_top(), pal);
     }

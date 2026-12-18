@@ -8,7 +8,7 @@ license-file = "LICENSE"
 [dependencies]
 directories = "6.0.0"
 eframe = "0.38.1"
-egui-phosphor = "0.15.0"
+egui-phosphor = { version = "0.15.0", default-features = false, features = ["bold"] }
 egui_plot = "0.39.0"
 fontdb = "0.24.0"
 kira = { version = "0.12.6", default-features = false, features = ["cpal"] }
