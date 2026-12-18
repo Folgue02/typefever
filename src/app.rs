@@ -223,6 +223,9 @@ pub struct TypeFever {
     profile_wanted: Option<(u64, f64)>,
     /// Profile the stats page compares with when it next opens.
     next_compare: Option<Profile>,
+    /// Steam id of `next_compare` / `compare_with`, for their picture.
+    next_compare_id: Option<u64>,
+    compare_id: Option<u64>,
     /// First press of kick (player, when); a second press within 3 s kicks.
     kick_armed: Option<(u64, f64)>,
     /// The squad dialog's invite list: open, selected row, friends
@@ -368,6 +371,8 @@ impl TypeFever {
             squad_sel: 0,
             profile_wanted: None,
             next_compare: None,
+            next_compare_id: None,
+            compare_id: None,
             kick_armed: None,
             invite_open: false,
             invite_sel: 0,
@@ -512,6 +517,7 @@ impl TypeFever {
             self.stats_screen.on_open();
             self.profile = Profile::from_history(&self.username, &self.history);
             self.compare_with = self.next_compare.take();
+            self.compare_id = self.next_compare_id.take();
         }
         // Races start instantly so the first keystrokes are never lost.
         if self.settings.reduce_motion || matches!(to, Screen::Racing) || self.screen.is(&to) {
@@ -1329,6 +1335,7 @@ impl TypeFever {
                 if self.profile_wanted.is_some_and(|(id, _)| id == from) {
                     self.profile_wanted = None;
                     self.next_compare = Some(*profile);
+                    self.next_compare_id = Some(from);
                     self.squad_open = false;
                     self.ui_sound(UiSound::Select, 1.0);
                     self.navigate(Screen::Stats, Vec2::X, now);
@@ -3142,6 +3149,7 @@ impl TypeFever {
             let mut rival = crate::profile::dev_rival(&Profile::from_history(&self.username, &self.history));
             rival.name = name;
             self.next_compare = Some(rival);
+            self.next_compare_id = Some(id);
             self.squad_open = false;
             self.navigate(Screen::Stats, Vec2::X, now);
             return;
@@ -3699,7 +3707,9 @@ impl TypeFever {
         let now_unix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let out = self.stats_screen.ui(ui, &pal, &self.profile, self.compare_with.as_ref(), self.replays.timestamps(), nav, now_unix);
+        let picture = |id: Option<u64>| id.and_then(|id| self.avatars.get(&id)).map(|t| t.id());
+        let pictures = [picture(Some(self.online.me()).filter(|&id| id != 0)), picture(self.compare_id.filter(|_| self.compare_with.is_some()))];
+        let out = self.stats_screen.ui(ui, &pal, &self.profile, self.compare_with.as_ref(), pictures, self.replays.timestamps(), nav, now_unix);
         for s in out.sounds {
             self.ui_sound(s, 1.0);
         }

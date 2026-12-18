@@ -133,7 +133,9 @@ impl StatsScreen {
     /// Draws `profile`; with `other`, numbers show how they compare to theirs.
     /// `replays`: races that have a recording on this computer.
     #[allow(clippy::too_many_arguments)]
-    pub fn ui(&mut self, ui: &mut egui::Ui, pal: &Palette, profile: &Profile, other: Option<&Profile>, replays: &BTreeSet<u64>, nav: &[Nav], now_unix: u64) -> Outcome {
+    /// `pictures`: Steam avatars for you and the other profile, when loaded.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ui(&mut self, ui: &mut egui::Ui, pal: &Palette, profile: &Profile, other: Option<&Profile>, pictures: [Option<egui::TextureId>; 2], replays: &BTreeSet<u64>, nav: &[Nav], now_unix: u64) -> Outcome {
         let mut out = Outcome::default();
         for &n in nav {
             self.handle(n, profile, &mut out);
@@ -143,7 +145,7 @@ impl StatsScreen {
         let theirs = other.and_then(|o| o.stats(&mode)).cloned();
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            self.header(ui, pal, profile, other, &mode, &mine, &mut out);
+            self.header(ui, pal, profile, other, pictures, &mode, &mine, &mut out);
             ui.add_space(14.0);
             tiles(ui, pal, profile, other, &mine, theirs.as_ref());
             ui.add_space(14.0);
@@ -158,7 +160,8 @@ impl StatsScreen {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn header(&mut self, ui: &mut egui::Ui, pal: &Palette, p: &Profile, other: Option<&Profile>, mode: &str, mine: &ModeStats, out: &mut Outcome) {
+    #[allow(clippy::too_many_arguments)]
+    fn header(&mut self, ui: &mut egui::Ui, pal: &Palette, p: &Profile, other: Option<&Profile>, pictures: [Option<egui::TextureId>; 2], mode: &str, mine: &ModeStats, out: &mut Outcome) {
         widgets::card(pal).inner_margin(Margin::same(20)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             // The mode column goes first (right side) so the identities can't
@@ -189,12 +192,12 @@ impl StatsScreen {
                     }
                 });
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                    identity(ui, pal, p, 0);
+                    identity(ui, pal, p, pictures[0], 0);
                     if let Some(o) = other {
                         ui.add_space(16.0);
                         ui.label(egui::RichText::new("vs").size(size::HEADING).color(pal.text_dim.color()));
                         ui.add_space(16.0);
-                        identity(ui, pal, o, 1);
+                        identity(ui, pal, o, pictures[1], 1);
                     }
                 });
             });
@@ -331,10 +334,15 @@ impl StatsScreen {
 }
 
 /// Avatar, name and the profile's facts, for the header.
-fn identity(ui: &mut egui::Ui, pal: &Palette, p: &Profile, seed: usize) {
+fn identity(ui: &mut egui::Ui, pal: &Palette, p: &Profile, picture: Option<egui::TextureId>, seed: usize) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(72.0), Sense::hover());
-    let initials: String = p.name.chars().take(2).collect::<String>().to_uppercase();
-    widgets::avatar(ui.painter(), rect, &initials, pal, seed);
+    match picture {
+        Some(tex) => widgets::avatar_image(ui.painter(), rect, tex),
+        None => {
+            let initials: String = p.name.chars().take(2).collect::<String>().to_uppercase();
+            widgets::avatar(ui.painter(), rect, &initials, pal, seed);
+        }
+    }
     ui.add_space(12.0);
     ui.vertical(|ui| {
         ui.add_space(4.0);
