@@ -1918,13 +1918,13 @@ impl eframe::App for TypeFever {
                 ui.multiply_opacity(alpha);
                 let rect = ui.available_rect_before_wrap().translate(offset);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| match self.screen {
-                    Screen::Home => self.home_screen(ui, now),
+                    Screen::Home => centered(ui, PAGE_WIDTH, |ui| self.home_screen(ui, now)),
                     Screen::Play => centered(ui, PAGE_WIDTH, |ui| self.play_screen(ui, now)),
                     Screen::Racing => centered(ui, CONTENT_WIDTH, |ui| self.race_screen(ui, now)),
-                    Screen::Results(_) => centered(ui, CONTENT_WIDTH, |ui| self.results_screen(ui, now)),
+                    Screen::Results(_) => centered(ui, PAGE_WIDTH, |ui| self.results_screen(ui, now)),
                     Screen::Stats => centered(ui, PAGE_WIDTH, |ui| self.stats_screen(ui, &settings_nav, now)),
-                    Screen::Replay => centered(ui, CONTENT_WIDTH, |ui| self.replay_screen(ui, now)),
-                    Screen::Lobby => centered(ui, CONTENT_WIDTH, |ui| self.lobby_screen(ui, now)),
+                    Screen::Replay => centered(ui, PAGE_WIDTH, |ui| self.replay_screen(ui, now)),
+                    Screen::Lobby => centered(ui, PAGE_WIDTH, |ui| self.lobby_screen(ui, now)),
                     Screen::Custom => centered(ui, PAGE_WIDTH, |ui| self.custom_screen(ui, now)),
                     Screen::Settings => centered(ui, PAGE_WIDTH, |ui| {
                         let pal = self.pal().clone();
