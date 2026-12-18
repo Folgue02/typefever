@@ -127,6 +127,8 @@ impl MenuItem {
 enum HomeFocus {
     Menu,
     Squad,
+    /// The friends panel on the right.
+    Friends,
 }
 
 /// Items of the top-right bar, left to right.
@@ -207,6 +209,12 @@ pub struct TypeFever {
     copy_text: Option<String>,
     /// Told the squad you're in a solo race.
     solo_busy: bool,
+    /// Selected row of the home friends panel.
+    friends_sel: usize,
+    /// Friend to invite once the lobby for it exists.
+    pending_invite: Option<u64>,
+    /// Activity last shown to friends.
+    activity_sent: String,
     /// The custom match being played, with its rounds so far.
     custom_match: Option<custom::Match>,
     /// When the last round's result came in (the scoreboard break).
@@ -363,6 +371,9 @@ impl TypeFever {
             auto_start_at: None,
             copy_text: None,
             solo_busy: false,
+            friends_sel: 0,
+            pending_invite: None,
+            activity_sent: String::new(),
             custom_match: None,
             round_over_at: None,
             custom_sel: 0,
@@ -1170,6 +1181,11 @@ impl TypeFever {
             match event {
                 Event::Entered => {
                     self.level_sent = None;
+                    if let Some(id) = self.pending_invite.take() {
+                        if let Some(i) = self.friends.iter().position(|f| f.id == id) {
+                            self.invite_friend(i, now);
+                        }
+                    }
                     self.ui_sound(UiSound::Select, 1.1);
                     if self.online.is_host() {
                         let text = if self.online.visibility() == Visibility::Public {
@@ -1214,7 +1230,8 @@ impl TypeFever {
             self.avatars.remove(&id);
             self.avatar_asked.remove(&id);
         }
-        if self.invite_open && now - self.friends_at > 3.0 {
+        let friends_shown = self.invite_open || matches!(self.screen, Screen::Home);
+        if friends_shown && now - self.friends_at > 3.0 {
             self.friends = self.online.friends();
             self.friends_at = now;
             self.invite_sel = self.invite_sel.min(self.friends.len().saturating_sub(1));
@@ -1224,8 +1241,8 @@ impl TypeFever {
         }
         let mut ids: Vec<u64> = self.online.members().iter().map(|m| m.id).collect();
         ids.push(self.online.me());
-        if self.invite_open {
-            ids.extend(self.friends.iter().take(40).map(|f| f.id));
+        if friends_shown {
+            ids.extend(self.friends.iter().filter(|f| f.online || self.invite_open).take(40).map(|f| f.id));
         }
         for id in ids {
             if id == 0 || self.avatars.contains_key(&id) || self.avatar_asked.get(&id).is_some_and(|t| now - t < 1.0) {
@@ -1236,6 +1253,23 @@ impl TypeFever {
                 let image = egui::ColorImage::from_rgba_unmultiplied([64, 64], &rgba);
                 self.avatars.insert(id, ctx.load_texture(format!("avatar-{id}"), image, egui::TextureOptions::LINEAR));
             }
+        }
+
+        // What you're doing, for friends' home screens.
+        let activity = if self.net.as_ref().is_some_and(|n| n.round.is_some()) {
+            "In a custom match".to_string()
+        } else if self.net.is_some() {
+            "Racing their squad".to_string()
+        } else if self.racing_now() {
+            "Racing solo".to_string()
+        } else if self.in_squad() {
+            format!("In a squad ({}/{})", self.online.members().len(), online::MAX_MEMBERS)
+        } else {
+            "In the menus".to_string()
+        };
+        if activity != self.activity_sent {
+            self.online.set_activity(&activity);
+            self.activity_sent = activity;
         }
 
         // Your level and progress, for the others' squad rows.
@@ -1523,6 +1557,22 @@ impl TypeFever {
                 self.home_focus = if self.home_focus == HomeFocus::Squad { HomeFocus::Menu } else { HomeFocus::Squad };
                 self.squad_selected = self.squad_selected.min(squad_len - 1);
                 self.ui_sound(UiSound::Move, 1.08);
+            }
+            (_, Nav::Shortcut(egui::Key::O, _)) => {
+                self.home_focus = if self.home_focus == HomeFocus::Friends { HomeFocus::Menu } else { HomeFocus::Friends };
+                self.ui_sound(UiSound::Move, 1.08);
+            }
+            (HomeFocus::Friends, Nav::Up | Nav::Down) => {
+                let len = self.home_friends().len().max(1);
+                let step = if n == Nav::Down { 1 } else { len - 1 };
+                self.friends_sel = (self.friends_sel + step) % len;
+                self.ui_sound(UiSound::Move, 1.0);
+            }
+            (HomeFocus::Friends, Nav::Activate) => self.friend_act(self.friends_sel, now),
+            (HomeFocus::Friends, Nav::Shortcut(egui::Key::I, _)) => self.friend_invite(self.friends_sel, now),
+            (HomeFocus::Friends, Nav::Left | Nav::Back) => {
+                self.home_focus = HomeFocus::Menu;
+                self.ui_sound(UiSound::Move, 0.95);
             }
             (_, Nav::Shortcut(egui::Key::P | egui::Key::R, _)) => self.activate_menu(MenuItem::Singleplayer, ctx, now),
             (_, Nav::Shortcut(egui::Key::M, _)) => self.activate_menu(MenuItem::Multiplayer, ctx, now),
@@ -2078,6 +2128,18 @@ impl TypeFever {
         let mut hover_sound = false;
         let items = self.menu_items();
         let menu_selected = self.menu_selected.min(items.len() - 1);
+        let friends = self.home_friends();
+        self.friends_sel = self.friends_sel.min(friends.len().saturating_sub(1));
+        let panel = FriendsPanel {
+            offline_reason: self.online.unavailable().map(String::from),
+            friends,
+            offline: self.friends.iter().filter(|f| !f.online).count(),
+            avatars: self.avatars.iter().map(|(k, v)| (*k, v.id())).collect(),
+            selected: (self.home_focus == HomeFocus::Friends).then_some(self.friends_sel),
+            invited: self.invited.clone(),
+            my_lobby: self.online.lobby_id(),
+        };
+        let mut friend_act: Option<usize> = None;
 
         let mut left = |ui: &mut egui::Ui| {
             for (i, &item) in items.iter().enumerate() {
@@ -2102,7 +2164,9 @@ impl TypeFever {
                         left(ui);
                     });
                     ui.add_space(16.0);
-                    home_panel(ui, &pal, 360.0);
+                    if let Some(a) = friends_panel(ui, &pal, &panel, 360.0) {
+                        friend_act = Some(a);
+                    }
                 });
             });
         } else {
@@ -2119,7 +2183,9 @@ impl TypeFever {
                 ui.add_space(28.0);
                 let w = ui.available_width();
                 ui.allocate_ui_with_layout(Vec2::new(w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    home_panel(ui, &pal, height);
+                    if let Some(a) = friends_panel(ui, &pal, &panel, height) {
+                        friend_act = Some(a);
+                    }
                 });
             });
         }
@@ -2133,6 +2199,48 @@ impl TypeFever {
         }
         if let Some(item) = clicked {
             self.activate_menu(item, ui.ctx(), now);
+        }
+        if let Some(i) = friend_act {
+            self.home_focus = HomeFocus::Friends;
+            self.friends_sel = i;
+            self.friend_act(i, now);
+        }
+    }
+
+    /// Friends for the home panel: playing typefever first, then online.
+    fn home_friends(&self) -> Vec<online::Friend> {
+        self.friends.iter().filter(|f| f.online).cloned().collect()
+    }
+
+    /// Enter on a friend: join their squad if you can, otherwise invite them.
+    fn friend_act(&mut self, i: usize, now: f64) {
+        let Some(f) = self.home_friends().get(i).cloned() else { return };
+        match f.lobby.filter(|&l| Some(l) != self.online.lobby_id()) {
+            Some(lobby) => {
+                self.ui_sound(UiSound::Select, 1.1);
+                self.toast(&format!("Joining {}…", f.name), now);
+                self.online.join(lobby);
+            }
+            None => self.friend_invite(i, now),
+        }
+    }
+
+    fn friend_invite(&mut self, i: usize, now: f64) {
+        let Some(f) = self.home_friends().get(i).cloned() else { return };
+        if let Some(why) = self.online.unavailable().map(String::from) {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast(&format!("{why}."), now);
+            return;
+        }
+        let Some(index) = self.friends.iter().position(|x| x.id == f.id) else { return };
+        if self.online.in_lobby() {
+            self.invite_friend(index, now);
+        } else {
+            // A squad of one has no lobby yet; invite once it exists.
+            self.online.ensure_lobby();
+            self.pending_invite = Some(f.id);
+            self.ui_sound(UiSound::Select, 1.0);
+            self.toast(&format!("Making your squad to invite {}…", f.name), now);
         }
     }
 
@@ -3762,20 +3870,110 @@ impl TypeFever {
 // ---- helpers ---------------------------------------------------------------
 
 /// Big panel on the home screen. Leaderboards, news etc. will live here.
-fn home_panel(ui: &mut egui::Ui, pal: &Palette, height: f32) {
-    widgets::card(pal).inner_margin(Margin::same(24)).show(ui, |ui| {
-        ui.set_min_size(Vec2::new(ui.available_width(), height - 48.0));
-        let r = ui.max_rect();
-        let painter = ui.painter();
-        painter.text(r.center() - Vec2::new(0.0, 22.0), Align2::CENTER_CENTER, icon::NEWSPAPER, FontId::proportional(40.0), pal.text_dim.alpha(0.5));
-        painter.text(
-            r.center() + Vec2::new(0.0, 22.0),
-            Align2::CENTER_CENTER,
-            "Leaderboards and news will live here",
-            FontId::proportional(size::BODY),
-            pal.text_dim.color(),
-        );
+/// What the home friends panel shows.
+struct FriendsPanel {
+    offline_reason: Option<String>,
+    /// Online friends, playing typefever first.
+    friends: Vec<online::Friend>,
+    offline: usize,
+    avatars: HashMap<u64, egui::TextureId>,
+    selected: Option<usize>,
+    invited: std::collections::HashSet<u64>,
+    my_lobby: Option<u64>,
+}
+
+/// Home, right side: friends playing typefever (join their squad) and
+/// friends online (invite them). Returns the clicked friend.
+fn friends_panel(ui: &mut egui::Ui, pal: &Palette, p: &FriendsPanel, height: f32) -> Option<usize> {
+    let mut clicked = None;
+    let dim = pal.text_dim.color();
+    widgets::card(pal).inner_margin(Margin::same(20)).show(ui, |ui| {
+        ui.set_min_size(Vec2::new(ui.available_width(), height - 40.0));
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(format!("{}  Friends", icon::USERS)).size(size::TITLE).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(if p.selected.is_some() { "esc  back" } else { "friends" }).size(size::CAPTION).color(dim));
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::hover());
+                key_badge(ui.painter(), rect.right_center(), Align2::RIGHT_CENTER, "o", pal);
+            });
+        });
+        ui.add_space(12.0);
+        if let Some(why) = &p.offline_reason {
+            ui.add_space(20.0);
+            ui.label(egui::RichText::new(format!("{}  {why}.", icon::WIFI_SLASH)).size(size::BODY).color(dim));
+            return;
+        }
+        if p.friends.is_empty() {
+            ui.add_space(20.0);
+            ui.label(egui::RichText::new("None of your Steam friends are online right now.").size(size::BODY).color(dim));
+            return;
+        }
+        egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(height - 150.0).show(ui, |ui| {
+            egui::Frame::new().inner_margin(Margin::same(4)).show(ui, |ui| {
+                let playing = p.friends.iter().filter(|f| f.in_game).count();
+                for (i, f) in p.friends.iter().enumerate() {
+                    if i == 0 && playing > 0 {
+                        widgets::section_label(ui, pal, icon::KEYBOARD, &format!("playing typefever · {playing}"));
+                    }
+                    if i == playing {
+                        if playing > 0 {
+                            ui.add_space(8.0);
+                        }
+                        widgets::section_label(ui, pal, icon::CIRCLE, &format!("online · {}", p.friends.len() - playing));
+                    }
+                    let selected = p.selected == Some(i);
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::click());
+                    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                    let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("home_friend", f.id)), selected, 0.12);
+                    widgets::highlight(ui.painter(), rect, 12.0, hover, t, pal);
+                    let painter = ui.painter();
+                    let av = Rect::from_min_size(rect.min + Vec2::new(8.0, 8.0), Vec2::splat(36.0));
+                    match p.avatars.get(&f.id) {
+                        Some(&tex) => widgets::avatar_image(painter, av, tex),
+                        None => {
+                            let initials: String = f.name.chars().take(2).collect::<String>().to_uppercase();
+                            widgets::avatar(painter, av, &initials, pal, (f.id % 3) as usize);
+                        }
+                    }
+                    // Status dot: playing in the accent, online in dim.
+                    let dot = if f.in_game { pal.accent.color() } else { dim };
+                    painter.circle(av.right_bottom() - Vec2::splat(2.0), 5.0, dot, Stroke::new(2.0, pal.card.color()));
+                    let x = av.right() + 14.0;
+                    painter.text(Pos2::new(x, rect.top() + 17.0), Align2::LEFT_CENTER, &f.name, FontId::proportional(size::LABEL), pal.text.color());
+                    let status = match (&f.activity, f.in_game) {
+                        (Some(a), _) => a.clone(),
+                        (None, true) => "Playing typefever".into(),
+                        (None, false) => "Online".into(),
+                    };
+                    painter.text(Pos2::new(x, rect.top() + 36.0), Align2::LEFT_CENTER, status, FontId::proportional(size::SMALL), dim);
+                    let joinable = f.lobby.is_some() && f.lobby != p.my_lobby;
+                    let action = if joinable {
+                        "join"
+                    } else if p.invited.contains(&f.id) {
+                        "invited"
+                    } else {
+                        "invite"
+                    };
+                    let color = if joinable { pal.accent.color() } else { dim };
+                    let right = rect.right_center() - Vec2::new(12.0, 0.0);
+                    let label = painter.text(right, Align2::RIGHT_CENTER, action, FontId::proportional(size::SMALL), color);
+                    if selected {
+                        key_badge(painter, label.left_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, "enter", pal);
+                    }
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        clicked = Some(i);
+                    }
+                    ui.add_space(2.0);
+                }
+            });
+        });
+        if p.offline > 0 {
+            ui.add_space(8.0);
+            let n = p.offline;
+            ui.label(egui::RichText::new(if n == 1 { "1 friend offline".into() } else { format!("{n} friends offline") }).size(size::SMALL).color(dim));
+        }
     });
+    clicked
 }
 
 fn apply_style(ctx: &egui::Context, pal: &Palette) {
