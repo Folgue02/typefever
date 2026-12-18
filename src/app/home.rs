@@ -84,8 +84,13 @@ impl TypeFever {
                 self.menu_selected -= 1;
                 self.ui_sound(UiSound::Move, 1.03);
             }
-            (HomeFocus::Menu, Nav::Activate | Nav::Right) => {
+            (HomeFocus::Menu, Nav::Activate) => {
                 self.activate_menu(items[self.menu_selected], ctx, now);
+            }
+            // l / → crosses over to the friends panel; only Enter picks.
+            (HomeFocus::Menu, Nav::Right) => {
+                self.home_focus = HomeFocus::Friends;
+                self.ui_sound(UiSound::Move, 1.08);
             }
 
             (HomeFocus::Squad, Nav::Left) => {
