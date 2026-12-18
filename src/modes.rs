@@ -199,6 +199,8 @@ pub enum Group {
     Singleplayer,
     Training,
     Multiplayer,
+    /// A lobby with friends. Opens the lobby screen instead of a menu.
+    Friends,
     Casual,
     Ranked,
 }
@@ -225,7 +227,8 @@ impl Group {
                 Group(self::Group::Training),
             ],
             Self::Training => &[Mode(GameMode::Lessons), Mode(GameMode::Practice)],
-            Self::Multiplayer => &[Group(self::Group::Casual), Group(self::Group::Ranked)],
+            Self::Multiplayer => &[Group(self::Group::Friends), Group(self::Group::Casual), Group(self::Group::Ranked)],
+            Self::Friends => &[],
             Self::Casual => &[
                 Online(Queue::Casual, GameMode::Classic),
                 Online(Queue::Casual, GameMode::Words),
@@ -240,6 +243,7 @@ impl Group {
             Self::Singleplayer => "Singleplayer",
             Self::Training => "Training",
             Self::Multiplayer => "Multiplayer",
+            Self::Friends => "Friends",
             Self::Casual => "Casual",
             Self::Ranked => "Ranked",
         }
@@ -250,8 +254,9 @@ impl Group {
             Self::Singleplayer => "Race on your own",
             Self::Training => "Lessons and drills",
             Self::Multiplayer => "Race other people",
-            Self::Casual => "Race anyone, no rating",
-            Self::Ranked => "Climb against players of your level",
+            Self::Friends => "Invite friends to your lobby",
+            Self::Casual => "Quick match with anyone online",
+            Self::Ranked => "Race players of your level",
         }
     }
 
@@ -260,6 +265,7 @@ impl Group {
             Self::Singleplayer => icon::USER,
             Self::Training => icon::TARGET,
             Self::Multiplayer => icon::USERS_THREE,
+            Self::Friends => icon::HANDSHAKE,
             Self::Casual => icon::CONFETTI,
             Self::Ranked => icon::SWORD,
         }
@@ -269,18 +275,24 @@ impl Group {
         match self {
             Self::Singleplayer => "Classic passages, random words, timed sprints and races against your own past runs.",
             Self::Training => "Key lessons that teach touch typing one key at a time, and drills built from your own mistakes. Training never counts toward rank or personal bests.",
-            Self::Multiplayer => "Casual races with anyone, or ranked races against players of your level.",
-            Self::Casual => "Quick races with friends, your squad or anyone online. No rating and no skill matching, just for fun.",
+            Self::Multiplayer => "Race friends in your own lobby, quick match with anyone, or ranked races against players of your level.",
+            Self::Friends => "Make a lobby, invite friends through Steam or share its code, and race as many times as you like. The host picks the mode and starts each race.",
+            Self::Casual => "Quick races with anyone online. No rating and no skill matching, just for fun.",
             Self::Ranked => "Race real players of your level and earn a visible rank. Placement races come first so everyone starts in the right place.",
         }
     }
 
     pub fn rules(self) -> &'static [(&'static str, &'static str)] {
         match self {
+            Self::Friends => &[
+                (icon::USERS_THREE, "Up to 8 racers"),
+                (icon::CROWN, "The host picks the mode and starts races"),
+                (icon::GLOBE, "Needs Steam"),
+            ],
             Self::Casual => &[
-                (icon::USERS_THREE, "Friends, squads or anyone online"),
+                (icon::USERS_THREE, "Joins an open lobby, or opens one"),
                 (icon::SMILEY, "No rating, no skill matching"),
-                (icon::GLOBE, "Needs online play"),
+                (icon::GLOBE, "Needs Steam"),
             ],
             Self::Ranked => &[
                 (icon::USERS_THREE, "Real players only, never hidden bots"),
@@ -333,7 +345,8 @@ impl Entry {
     pub fn locked(self) -> Option<&'static str> {
         match self {
             Self::Mode(m) => m.locked(),
-            Self::Online(..) => Some("Coming with online play"),
+            Self::Online(Queue::Casual, _) => None,
+            Self::Online(Queue::Ranked, _) => Some("Coming later"),
             Self::Group(_) => None,
         }
     }

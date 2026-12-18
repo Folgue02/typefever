@@ -235,7 +235,7 @@ mod tests {
     use crate::history::RaceRecord;
 
     fn rec(ts: u64, wpm: f64, mode: &str) -> RaceRecord {
-        RaceRecord { timestamp: ts, passage: 0, wpm, accuracy: 1.0, seconds: 10.0, mode: mode.into() }
+        RaceRecord { timestamp: ts, passage: 0, wpm, accuracy: 1.0, seconds: 10.0, mode: mode.into(), place: None }
     }
 
     #[test]

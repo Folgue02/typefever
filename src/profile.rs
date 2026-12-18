@@ -172,7 +172,7 @@ impl Profile {
                 accuracy: r.accuracy,
                 seconds: r.seconds,
                 points: points(r),
-                place: None,
+                place: r.place,
                 timestamp: r.timestamp,
             })
             .collect();
@@ -182,7 +182,7 @@ impl Profile {
             BadgeKind::Flawless => records.iter().any(|r| r.accuracy >= 0.9999),
             BadgeKind::Marathon => records.len() >= 100,
             BadgeKind::Streak => longest_streak(records) >= 7,
-            BadgeKind::Winner => false,
+            BadgeKind::Winner => records.iter().filter(|r| matches!(r.place, Some((1, n)) if n > 1)).count() >= 10,
         };
         Profile {
             name: name.to_string(),
@@ -253,7 +253,7 @@ mod tests {
     use super::*;
 
     fn rec(day: u64, wpm: f64, mode: &str) -> RaceRecord {
-        RaceRecord { timestamp: day * 86_400 + 100, passage: 0, wpm, accuracy: 0.97, seconds: 30.0, mode: mode.into() }
+        RaceRecord { timestamp: day * 86_400 + 100, passage: 0, wpm, accuracy: 0.97, seconds: 30.0, mode: mode.into(), place: None }
     }
 
     #[test]

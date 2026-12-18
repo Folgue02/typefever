@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use eframe::egui::{
     self, Align2, Color32, FontId, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
     text::CCursor, text::LayoutJob,
@@ -10,6 +12,7 @@ use crate::fonts::{self, FontLibrary};
 use crate::history::{History, RaceRecord};
 use crate::modes::{Entry, GameMode, Group};
 use crate::nav::{self, Nav};
+use crate::online::{self, Event, Finish, Msg, Online, Visibility};
 use crate::race::{Keystroke, Race, RaceResult, Sample};
 use crate::replay::{Playhead, Replay, ReplayStore};
 use crate::settings::{CaretStyle, FontSettings, Palette, Settings};
@@ -46,6 +49,8 @@ enum Screen {
     Settings,
     /// Watching a recorded race.
     Replay,
+    /// Your online lobby (squad): who's in, the mode, invites.
+    Lobby,
 }
 
 impl Screen {
@@ -178,6 +183,22 @@ pub struct TypeFever {
     results_replay: Option<u64>,
     toast: Option<(String, f64)>,
 
+    /// Steam: lobby, invites and race messages.
+    online: Online,
+    /// The online race being run, or just finished.
+    net: Option<NetRace>,
+    /// Steam avatars by player id, and when each was last asked for.
+    avatars: HashMap<u64, egui::TextureHandle>,
+    avatar_asked: HashMap<u64, f64>,
+    /// Focused button on the lobby screen.
+    lobby_focus: usize,
+    /// Lobby code being typed, while the code box is open.
+    code_entry: Option<String>,
+    /// Public lobbies: when the host's game starts the next race by itself.
+    auto_start_at: Option<f64>,
+    /// Text to put on the clipboard this frame.
+    copy_text: Option<String>,
+
     settings: Settings,
     saved_settings: Settings,
     settings_changed_at: Option<f64>,
@@ -216,6 +237,7 @@ impl TypeFever {
             Some("play" | "modes" | "multiplayer") => Screen::Play,
             Some("stats" | "compare") => Screen::Stats,
             Some("settings") => Screen::Settings,
+            Some("lobby") => Screen::Lobby,
             // A made-up result, kept in memory only: nothing is saved.
             Some("results") => Screen::Results(crate::race::RaceResult {
                 wpm: 96.0,
@@ -229,6 +251,14 @@ impl TypeFever {
             _ => Screen::Home,
         };
         let history = History::load();
+        // Test screens never go online; the lobby ones get a made-up lobby.
+        let online = match dev_screen.as_deref() {
+            Some("lobby" | "online") => Online::fake(&username),
+            Some(_) => Online::offline("Online play is off on test screens"),
+            None if std::env::var_os("TYPEFEVER_NO_STEAM").is_some() => Online::offline("Online play is turned off (TYPEFEVER_NO_STEAM)"),
+            None => Online::start(),
+        };
+        let username = online.my_name().unwrap_or(username);
         let results_xp = if dev_screen.as_deref() == Some("results") {
             let xp = history.xp();
             (xp - 300.0, xp)
@@ -272,6 +302,14 @@ impl TypeFever {
             replay_view: None,
             results_replay: None,
             toast: None,
+            online,
+            net: None,
+            avatars: HashMap::new(),
+            avatar_asked: HashMap::new(),
+            lobby_focus: 0,
+            code_entry: None,
+            auto_start_at: None,
+            copy_text: None,
             saved_settings: settings.clone(),
             settings,
             settings_changed_at: None,
@@ -320,6 +358,24 @@ impl TypeFever {
                 // You've typed the first two seconds' worth; the clock keeps running.
                 for &i in you.inputs.iter().filter(|i| i.t() < 2.0) {
                     self.race.apply(i);
+                }
+                self.screen = Screen::Racing;
+            }
+            Some("online") => {
+                self.begin_net_race(1, GameMode::Classic, text, None, -10.0);
+                let peers = [(2, 210, 96.0), (3, 120, 71.0), (4, 160, 84.0)];
+                if let Some(net) = &mut self.net {
+                    for (id, typed, wpm) in peers {
+                        if let Some(r) = net.racers.iter_mut().find(|r| r.id == id) {
+                            (r.typed, r.wpm) = (typed, wpm);
+                        }
+                    }
+                }
+                let go = self.net.as_ref().map_or(0.0, |n| n.go_at);
+                self.race.start_at(go);
+                let you = crate::replay::demo(&self.race_text, &self.username, 80.0);
+                for &i in you.inputs.iter().filter(|i| i.t() < 2.0) {
+                    self.race.type_char(i.1, go + i.t());
                 }
                 self.screen = Screen::Racing;
             }
@@ -392,9 +448,15 @@ impl TypeFever {
             return;
         }
         self.ghost = None;
-        self.race_text = if self.mode == GameMode::Words {
+        self.race_text = self.text_for(self.mode);
+        self.restart(now);
+    }
+
+    /// A fresh text for `mode`.
+    fn text_for(&mut self, mode: GameMode) -> String {
+        if mode == GameMode::Words {
             random_words(WORDS_PER_RACE)
-        } else if self.mode.time_limit().is_some() {
+        } else if mode.time_limit().is_some() {
             // Timed modes chain passages so the text never runs out.
             let parts: Vec<String> = (0..10).map(|_| {
                 let i = self.random_passage();
@@ -404,8 +466,7 @@ impl TypeFever {
         } else {
             let i = self.random_passage();
             self.passages[i].clone()
-        };
-        self.restart(now);
+        }
     }
 
     fn start_mode(&mut self, mode: GameMode, now: f64) {
@@ -495,11 +556,13 @@ impl TypeFever {
 
     fn play_activate(&mut self, entry: Entry, now: f64) {
         match entry {
+            Entry::Group(Group::Friends) => self.open_lobby(now),
             Entry::Group(g) => {
                 self.ui_sound(UiSound::Select, 1.0);
                 self.play_open(g, now);
             }
             Entry::Mode(m) => self.start_mode(m, now),
+            Entry::Online(crate::modes::Queue::Casual, m) => self.quick_match(m, now),
             Entry::Online(..) => {
                 self.ui_sound(UiSound::Back, 0.9);
                 self.toast(&format!("{}: {}.", entry.label(), entry.locked().unwrap_or("not ready")), now);
@@ -544,6 +607,24 @@ impl TypeFever {
 
     /// 0: next race, 1: retry the same text, 2: watch the replay, 3: home.
     fn results_action(&mut self, action: usize, now: f64) {
+        if self.net.is_some() && self.online.in_lobby() {
+            match action {
+                0 => {
+                    self.ui_sound(UiSound::Select, 1.0);
+                    self.lobby_focus = 0;
+                    if self.online.is_host() {
+                        self.online.set_racing(false);
+                    }
+                    self.navigate(Screen::Lobby, Vec2::X, now);
+                    return;
+                }
+                1 => {
+                    self.host_start(now);
+                    return;
+                }
+                _ => {}
+            }
+        }
         match action {
             2 => match self.results_replay {
                 Some(ts) => self.open_replay(ts, Some(self.history.records.len()), now),
@@ -579,6 +660,242 @@ impl TypeFever {
         self.toast = Some((text.to_string(), now));
     }
 
+    // ---- online ------------------------------------------------------------
+
+    /// Open the lobby screen, making a friends lobby first if you're in none.
+    fn open_lobby(&mut self, now: f64) {
+        if let Some(why) = self.online.unavailable() {
+            let why = why.to_string();
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast(&format!("{why}."), now);
+            return;
+        }
+        self.ui_sound(UiSound::Select, 1.0);
+        if !self.online.in_lobby() && !self.online.busy() {
+            self.online.create(Visibility::Friends, GameMode::Classic.id());
+        }
+        self.lobby_focus = 0;
+        self.navigate(Screen::Lobby, Vec2::X, now);
+    }
+
+    /// Quick match: join or open a public lobby racing `mode`.
+    fn quick_match(&mut self, mode: GameMode, now: f64) {
+        if let Some(why) = self.online.unavailable() {
+            let why = why.to_string();
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast(&format!("{why}."), now);
+            return;
+        }
+        self.ui_sound(UiSound::Select, 1.0);
+        self.online.quick_match(mode.id());
+        self.lobby_focus = 0;
+        self.navigate(Screen::Lobby, Vec2::X, now);
+    }
+
+    fn leave_lobby(&mut self, now: f64) {
+        self.online.leave();
+        self.net = None;
+        self.auto_start_at = None;
+        self.ui_sound(UiSound::Back, 1.0);
+        self.toast("You left the lobby.", now);
+        self.navigate(Screen::Home, -Vec2::X, now);
+    }
+
+    /// Mode the lobby races, as the host set it.
+    fn lobby_mode(&self) -> GameMode {
+        self.online
+            .lobby_mode()
+            .and_then(|m| GameMode::from_id(&m))
+            .filter(|m| ONLINE_MODES.contains(m))
+            .unwrap_or(GameMode::Classic)
+    }
+
+    /// Host: start a race for everyone in the lobby.
+    fn host_start(&mut self, now: f64) {
+        if !self.online.is_host() {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("Only the host can start races.", now);
+            return;
+        }
+        let mode = self.lobby_mode();
+        let text = self.text_for(mode);
+        let race: u32 = rand::random();
+        let time_limit = mode.time_limit();
+        self.online.send(&Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit }, true);
+        self.online.set_racing(true);
+        self.begin_net_race(race, mode, text, time_limit, now);
+    }
+
+    /// Everyone's race starts here, after the countdown.
+    fn begin_net_race(&mut self, id: u32, mode: GameMode, text: String, time_limit: Option<f64>, now: f64) {
+        self.ghost = None;
+        self.replay_view = None;
+        self.auto_start_at = None;
+        self.mode = mode;
+        self.race_text = text;
+        self.race = match time_limit {
+            Some(limit) => Race::timed(&self.race_text, limit),
+            None => Race::new(&self.race_text),
+        };
+        let me = self.online.me();
+        let racers = self
+            .online
+            .members()
+            .iter()
+            .filter(|m| m.id != me)
+            .map(|m| NetRacer { id: m.id, name: m.name.clone(), typed: 0, wpm: 0.0, done: None, gone: false })
+            .collect();
+        self.net = Some(NetRace { id, go_at: now + COUNTDOWN, racers, last_sent: f64::NEG_INFINITY, place: None, finished: Vec::new() });
+        self.ui_sound(UiSound::Select, 1.1);
+        self.set_screen(Screen::Racing, Vec2::Y, now);
+    }
+
+    /// Steam upkeep, every frame: callbacks, messages, avatars, progress.
+    fn net_poll(&mut self, ctx: &egui::Context, now: f64) {
+        for event in self.online.poll() {
+            match event {
+                Event::Entered => {
+                    self.online.set_level(self.history.level().0);
+                    self.ui_sound(UiSound::Select, 1.1);
+                    if self.online.is_host() {
+                        let text = if self.online.visibility() == Visibility::Public {
+                            "Waiting for other racers to join."
+                        } else {
+                            "Lobby ready. Invite friends or share its code."
+                        };
+                        self.toast(text, now);
+                    } else {
+                        self.toast("You joined the lobby.", now);
+                    }
+                    if !matches!(self.screen, Screen::Racing | Screen::Lobby) {
+                        self.lobby_focus = 0;
+                        self.navigate(Screen::Lobby, Vec2::X, now);
+                    }
+                }
+                Event::Failed(why) => {
+                    self.ui_sound(UiSound::Back, 0.9);
+                    self.toast(&format!("{why}."), now);
+                }
+                Event::Joined(name) => {
+                    self.ui_sound(UiSound::Select, 1.2);
+                    self.toast(&format!("{name} joined the lobby."), now);
+                }
+                Event::Left(name) => {
+                    if let Some(net) = &mut self.net {
+                        net.racers.iter_mut().filter(|r| r.name == name).for_each(|r| r.gone = true);
+                    }
+                    self.toast(&format!("{name} left the lobby."), now);
+                }
+                Event::NowHost => self.toast("The host left. You're the host now.", now),
+                Event::Message(from, msg) => self.on_message(from, msg, now),
+            }
+        }
+
+        // Avatars: ask Steam again for any that changed or haven't arrived.
+        for id in self.online.take_avatar_changes() {
+            self.avatars.remove(&id);
+            self.avatar_asked.remove(&id);
+        }
+        let mut ids: Vec<u64> = self.online.members().iter().map(|m| m.id).collect();
+        ids.push(self.online.me());
+        for id in ids {
+            if id == 0 || self.avatars.contains_key(&id) || self.avatar_asked.get(&id).is_some_and(|t| now - t < 1.0) {
+                continue;
+            }
+            self.avatar_asked.insert(id, now);
+            if let Some(rgba) = self.online.avatar(id).filter(|b| b.len() == 64 * 64 * 4) {
+                let image = egui::ColorImage::from_rgba_unmultiplied([64, 64], &rgba);
+                self.avatars.insert(id, ctx.load_texture(format!("avatar-{id}"), image, egui::TextureOptions::LINEAR));
+            }
+        }
+
+        // Your progress, a few times a second while racing.
+        if let Some(net) = &mut self.net {
+            if now >= net.go_at && !self.race.is_finished() && now - net.last_sent >= 0.1 {
+                net.last_sent = now;
+                let msg = Msg::Progress { race: net.id, typed: self.race.correct_len() as u32, wpm: self.race.wpm(now) as f32, done: None };
+                self.online.send(&msg, false);
+            }
+        }
+
+        // Public lobbies start by themselves once two racers are in.
+        let auto = self.online.is_host()
+            && self.online.visibility() == Visibility::Public
+            && self.online.members().len() >= 2
+            && matches!(self.screen, Screen::Lobby);
+        match (auto, self.auto_start_at) {
+            (false, _) => self.auto_start_at = None,
+            (true, None) => self.auto_start_at = Some(now + AUTO_START),
+            (true, Some(at)) if now >= at => self.host_start(now),
+            _ => {}
+        }
+    }
+
+    fn on_message(&mut self, from: u64, msg: Msg, now: f64) {
+        match msg {
+            Msg::Start { race, mode, text, time_limit } => {
+                if from != self.online.host() {
+                    return;
+                }
+                let mode = GameMode::from_id(&mode).unwrap_or(GameMode::Classic);
+                self.begin_net_race(race, mode, text, time_limit, now);
+            }
+            Msg::Progress { race, typed, wpm, done } => {
+                let Some(net) = &mut self.net else { return };
+                if net.id != race {
+                    return;
+                }
+                if let Some(r) = net.racers.iter_mut().find(|r| r.id == from) {
+                    r.typed = typed;
+                    r.wpm = wpm;
+                    if r.done.is_none() && done.is_some() {
+                        r.done = done;
+                        net.finished.push(from);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Everyone in the online race, best first: finishers in finishing order
+    /// (by wpm in timed races), then the rest by how far they are.
+    fn standings(&self, now: f64) -> Vec<Standing> {
+        let Some(net) = &self.net else { return Vec::new() };
+        let me = self.online.me();
+        let timed = self.race.time_limit().is_some();
+        let you_done = self.race.result().map(|r| Finish { wpm: r.wpm as f32, accuracy: r.accuracy as f32, seconds: r.seconds as f32 });
+        let mut rows: Vec<Standing> = std::iter::once(Standing {
+            id: me,
+            name: self.username.clone(),
+            you: true,
+            typed: self.race.correct_len() as u32,
+            wpm: self.race.wpm(now) as f32,
+            done: you_done,
+            gone: false,
+            order: net.finished.iter().position(|&id| id == me),
+        })
+        .chain(net.racers.iter().map(|r| Standing {
+            id: r.id,
+            name: r.name.clone(),
+            you: false,
+            typed: r.typed,
+            wpm: r.wpm,
+            done: r.done,
+            gone: r.gone,
+            order: net.finished.iter().position(|&id| id == r.id),
+        }))
+        .collect();
+        rows.sort_by(|a, b| {
+            let key = |s: &Standing| match (s.done, s.order) {
+                (Some(f), Some(o)) => (0, if timed { -f.wpm } else { o as f32 }),
+                _ => (1, -(s.typed as f32)),
+            };
+            let (ka, kb) = (key(a), key(b));
+            ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+        });
+        rows
+    }
+
     fn activate_menu(&mut self, item: MenuItem, ctx: &egui::Context, now: f64) {
         match item {
             MenuItem::Singleplayer => self.open_play(Group::Singleplayer, now),
@@ -597,10 +914,7 @@ impl TypeFever {
 
     fn activate_squad(&mut self, item: SquadItem, now: f64) {
         match item {
-            SquadItem::Slot(_) | SquadItem::More => {
-                self.ui_sound(UiSound::Back, 0.9);
-                self.toast("Squads are coming with online play.", now);
-            }
+            SquadItem::Slot(_) | SquadItem::More => self.open_lobby(now),
             SquadItem::Profile => {
                 self.ui_sound(UiSound::Select, 1.0);
                 self.navigate(Screen::Stats, Vec2::X, now);
@@ -680,6 +994,7 @@ impl TypeFever {
                     _ => {}
                 },
                 Screen::Replay => self.replay_nav(n, now),
+                Screen::Lobby => self.lobby_nav(n, now),
                 Screen::Racing | Screen::Settings | Screen::Stats => {}
             }
         }
@@ -772,8 +1087,26 @@ impl TypeFever {
 
     fn race_input(&mut self, ctx: &egui::Context, now: f64) {
         let events = ctx.input(|i| i.events.clone());
+        // Online: keys wait for the countdown, and the clock starts at "go"
+        // for everyone, typing or not.
+        let online = self.net.as_ref().map(|n| n.go_at);
+        if let Some(go_at) = online {
+            if now >= go_at {
+                self.race.start_at(go_at);
+            }
+        }
+        let waiting = online.is_some_and(|go| now < go);
         for event in events {
             match event {
+                egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() => {
+                    // Leaving an online race goes back to the lobby; the others race on.
+                    self.net = None;
+                    self.ui_sound(UiSound::Back, 1.0);
+                    self.navigate(Screen::Lobby, -Vec2::Y, now);
+                    return;
+                }
+                _ if waiting => {}
+                egui::Event::Key { key: egui::Key::Tab, pressed: true, .. } if online.is_some() => {}
                 egui::Event::Key {
                     key,
                     pressed: true,
@@ -805,6 +1138,7 @@ impl TypeFever {
 
         self.race.tick(now);
         if let Some(result) = self.race.result() {
+            let place = self.finish_online(&result, now);
             let xp_before = self.history.xp();
             let mut timestamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -820,6 +1154,7 @@ impl TypeFever {
                 accuracy: result.accuracy,
                 seconds: result.seconds,
                 mode: self.mode.id().to_string(),
+                place,
             });
             self.results_xp = (xp_before, self.history.xp());
             self.results_replay = None;
@@ -843,6 +1178,25 @@ impl TypeFever {
             self.ui_sound(UiSound::Select, 1.12);
             self.navigate(Screen::Results(result), Vec2::Y, now);
         }
+    }
+
+    /// Online: tell the others you finished, and work out your place.
+    fn finish_online(&mut self, result: &RaceResult, now: f64) -> Option<(u8, u8)> {
+        let me = self.online.me();
+        let net = self.net.as_mut()?;
+        let done = Finish { wpm: result.wpm as f32, accuracy: result.accuracy as f32, seconds: result.seconds as f32 };
+        if !net.finished.contains(&me) {
+            net.finished.push(me);
+        }
+        let msg = Msg::Progress { race: net.id, typed: self.race.correct_len() as u32, wpm: done.wpm, done: Some(done) };
+        self.online.send(&msg, true);
+        let place = self.standings(now).iter().position(|s| s.you).unwrap_or(0) + 1;
+        let racers = self.net.as_ref().map_or(1, |n| n.racers.len() + 1);
+        let place = (place.min(255) as u8, racers.min(255) as u8);
+        if let Some(net) = &mut self.net {
+            net.place = Some(place);
+        }
+        Some(place)
     }
 
     // ---- per-frame upkeep --------------------------------------------------
@@ -918,6 +1272,7 @@ impl eframe::App for TypeFever {
             }
         }
         self.sync_settings(&ctx, now, closing);
+        self.net_poll(&ctx, now);
         let settings_nav = self.handle_input(&ctx, now);
         self.paint_background(&ctx, dt);
 
@@ -939,6 +1294,7 @@ impl eframe::App for TypeFever {
                     Screen::Results(_) => centered(ui, CONTENT_WIDTH, |ui| self.results_screen(ui, now)),
                     Screen::Stats => centered(ui, PAGE_WIDTH, |ui| self.stats_screen(ui, &settings_nav, now)),
                     Screen::Replay => centered(ui, CONTENT_WIDTH, |ui| self.replay_screen(ui, now)),
+                    Screen::Lobby => centered(ui, CONTENT_WIDTH, |ui| self.lobby_screen(ui, now)),
                     Screen::Settings => centered(ui, PAGE_WIDTH, |ui| {
                         let pal = self.pal().clone();
                         ui.add_space(12.0);
@@ -970,9 +1326,13 @@ impl eframe::App for TypeFever {
             || now - self.screen_since < TRANSITION_IN + 0.1
             || (matches!(self.screen, Screen::Results(_)) && now - self.screen_since < XP_ANIM + 0.4)
             || (matches!(self.screen, Screen::Replay) && self.replay_view.as_ref().is_some_and(|v| v.playing))
-            || self.toast.is_some();
+            || self.toast.is_some()
+            || (matches!(self.screen, Screen::Racing) && self.net.is_some());
         if animating_ui {
             ctx.request_repaint();
+        } else if self.online.in_lobby() || self.online.busy() {
+            // Keep Steam messages flowing.
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
         } else if self.settings.background.animated && !self.settings.reduce_motion {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         } else {
@@ -1016,6 +1376,15 @@ impl TypeFever {
         self.squad_items = items.clone();
         self.squad_selected = self.squad_selected.min(items.len() - 1);
         let squad_focused = matches!(self.screen, Screen::Home) && self.home_focus == HomeFocus::Squad;
+        // Squad slots show the others in your lobby.
+        let me = self.online.me();
+        let squad: Vec<(String, Option<egui::TextureId>)> = self
+            .online
+            .members()
+            .iter()
+            .filter(|m| m.id != me)
+            .map(|m| (m.name.clone(), self.avatars.get(&m.id).map(|t| t.id())))
+            .collect();
 
         let tile = 52.0;
         let gap = 8.0;
@@ -1078,8 +1447,15 @@ impl TypeFever {
                     };
                     let resp = ui.interact(r, egui::Id::unique(("squad", i)), Sense::click());
                     match item {
-                        SquadItem::Slot(_) => {
-                            widgets::empty_slot(ui.painter(), r, &pal);
+                        SquadItem::Slot(n) => {
+                            match squad.get(*n) {
+                                Some((_, Some(tex))) => widgets::avatar_image(ui.painter(), r, *tex),
+                                Some((name, None)) => {
+                                    let initials: String = name.chars().take(2).collect::<String>().to_uppercase();
+                                    widgets::avatar(ui.painter(), r, &initials, &pal, n + 1);
+                                }
+                                None => widgets::empty_slot(ui.painter(), r, &pal),
+                            }
                             x += tile + gap;
                         }
                         SquadItem::More => {
@@ -1101,9 +1477,14 @@ impl TypeFever {
                     }
                     widgets::focus_ring(ui.painter(), r, 10.0, if selected { 1.0 } else { 0.0 }, &pal);
                     let tip = match item {
-                        SquadItem::Slot(_) | SquadItem::More => "Squads: coming with online play",
-                        SquadItem::Profile => "Your profile and stats",
-                        SquadItem::Settings => "",
+                        SquadItem::Slot(n) => match squad.get(*n) {
+                            Some((name, _)) => format!("{name}, in your lobby"),
+                            None => "Invite friends to your lobby".into(),
+                        },
+                        SquadItem::More if self.online.in_lobby() => format!("Your lobby: {} racers", squad.len() + 1),
+                        SquadItem::More => "Make a lobby and invite friends".into(),
+                        SquadItem::Profile => "Your profile and stats".into(),
+                        SquadItem::Settings => String::new(),
                     };
                     if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         clicked = Some(*item);
@@ -1136,8 +1517,13 @@ impl TypeFever {
         let painter = ui.painter();
         let tile = r.height();
         let av = Rect::from_min_size(r.min, Vec2::splat(tile));
-        let initials: String = self.username.chars().take(2).collect::<String>().to_uppercase();
-        widgets::avatar(painter, av, &initials, pal, 0);
+        match self.avatars.get(&self.online.me()) {
+            Some(tex) => widgets::avatar_image(painter, av, tex.id()),
+            None => {
+                let initials: String = self.username.chars().take(2).collect::<String>().to_uppercase();
+                widgets::avatar(painter, av, &initials, pal, 0);
+            }
+        }
         if !show_name {
             return;
         }
@@ -1456,13 +1842,55 @@ impl TypeFever {
         let progress = ui.ctx().animate_value_with_time(egui::Id::unique("progress"), race.progress_at(now), 0.15);
         let timed = race.time_limit().is_some();
         let look = self.settings.race.clone();
-        if look.progress_bar {
+        if self.net.is_some() {
+            // Online: everyone, best first.
+            let standings = self.standings(now);
+            let total = race.text().len().max(1) as f32;
+            let lead = standings.iter().map(|s| s.typed).max().unwrap_or(0).max(1) as f32;
+            let names: Vec<String> = standings
+                .iter()
+                .map(|s| if s.gone { format!("{} (left)", s.name) } else { s.name.clone() })
+                .collect();
+            // Rows keep a fixed order (you, then join order) so they don't
+            // jump around while you type; places show as racers finish.
+            let join_order = |id: u64| self.net.as_ref().and_then(|n| n.racers.iter().position(|r| r.id == id)).unwrap_or(0);
+            let mut rows: Vec<usize> = (0..standings.len()).collect();
+            rows.sort_by_key(|&i| (!standings[i].you, join_order(standings[i].id)));
+            for i in rows {
+                let s = &standings[i];
+                let share = if timed { s.typed as f32 / lead * race.progress_at(now) } else { s.typed as f32 / total };
+                let shown = if s.you { progress } else { share };
+                let p = ui.ctx().animate_value_with_time(egui::Id::unique(("net_progress", s.id)), shown, 0.15);
+                let wpm = match s.done {
+                    Some(f) => Some(f.wpm as f64),
+                    None if s.you => look.live_stats.then(|| race.wpm(now)),
+                    None => look.live_stats.then_some(s.wpm as f64),
+                };
+                racer_row(
+                    ui,
+                    &pal,
+                    &Racer {
+                        name: &names[i],
+                        seed: (s.id % 3) as usize,
+                        progress: p,
+                        wpm,
+                        you: s.you,
+                        avatar: self.avatars.get(&s.id).map(|t| t.id()),
+                        place: s.done.map(|_| i + 1),
+                    },
+                );
+                ui.add_space(10.0);
+            }
+            ui.add_space(10.0);
+        } else if look.progress_bar {
             let mut racers = vec![Racer {
                 name: &self.username,
                 seed: 0,
                 progress,
                 wpm: look.live_stats.then(|| race.wpm(now)),
                 you: true,
+                avatar: self.avatars.get(&self.online.me()).map(|t| t.id()),
+                place: None,
             }];
             if let Some(g) = &self.ghost {
                 let gt = g.head.now(&g.replay);
@@ -1472,6 +1900,8 @@ impl TypeFever {
                     progress: ui.ctx().animate_value_with_time(egui::Id::unique("ghost_progress"), g.head.race.progress_at(gt), 0.15),
                     wpm: look.live_stats.then(|| g.head.race.wpm(gt)),
                     you: false,
+                    avatar: None,
+                    place: None,
                 });
             }
             for r in &racers {
@@ -1511,7 +1941,12 @@ impl TypeFever {
             }
         });
 
-        if !race.has_started() {
+        let countdown = self.net.as_ref().map(|n| n.go_at - now);
+        if let Some(left) = countdown {
+            if left > -0.7 {
+                paint_countdown(ui.ctx(), &pal, left);
+            }
+        } else if !race.has_started() {
             ui.add_space(12.0);
             ui.label(
                 egui::RichText::new(format!("{}  {}  ·  start typing to begin", self.mode.glyph(), self.mode.label()))
@@ -1520,7 +1955,9 @@ impl TypeFever {
             );
         }
         ui.add_space(24.0);
-        let hints: &[(&str, &str)] = if race.has_started() {
+        let hints: &[(&str, &str)] = if self.net.is_some() {
+            &[("esc", "leave race"), ("ctrl ⌫", "delete word")]
+        } else if race.has_started() {
             &[("tab", "new text"), ("esc", "restart"), ("ctrl ⌫", "delete word")]
         } else {
             &[("tab", "new text"), ("esc", "home")]
@@ -1537,11 +1974,19 @@ impl TypeFever {
         let focus = self.results_focus;
         let (xp_before, xp_after) = self.results_xp;
         let since = now - self.screen_since;
+        let online = self.net.is_some() && self.online.in_lobby();
+        let host = self.online.is_host();
+        let standings = if self.net.is_some() { self.standings(now) } else { Vec::new() };
+        let avatars: HashMap<u64, egui::TextureId> = self.avatars.iter().map(|(k, v)| (*k, v.id())).collect();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(24.0);
             let t = if self.settings.reduce_motion { 1.0 } else { ease_out(((since - 0.3) / (XP_ANIM - 0.3)) as f32) };
             level_card(ui, &pal, xp_before, xp_after, t);
             ui.add_space(20.0);
+            if !standings.is_empty() {
+                standings_card(ui, &pal, &standings, &avatars);
+                ui.add_space(20.0);
+            }
 
             widgets::chip(ui, &pal, mode.glyph(), mode.label());
             ui.add_space(8.0);
@@ -1560,12 +2005,21 @@ impl TypeFever {
                     ui.multiply_opacity(0.35 + 0.4 * unlock);
                     ui.disable();
                 }
-                let buttons = [
-                    (icon::FLAG_CHECKERED, "Next race", "enter"),
-                    (icon::ARROW_COUNTER_CLOCKWISE, "Retry text", "r"),
-                    (icon::PLAY, "Watch replay", "w"),
-                    (icon::HOUSE, "Home", "esc"),
-                ];
+                let buttons = if online {
+                    [
+                        (icon::HANDSHAKE, "Back to lobby", "enter"),
+                        (icon::FLAG_CHECKERED, if host { "Next race" } else { "Next race (host)" }, "r"),
+                        (icon::PLAY, "Watch replay", "w"),
+                        (icon::HOUSE, "Home", "esc"),
+                    ]
+                } else {
+                    [
+                        (icon::FLAG_CHECKERED, "Next race", "enter"),
+                        (icon::ARROW_COUNTER_CLOCKWISE, "Retry text", "r"),
+                        (icon::PLAY, "Watch replay", "w"),
+                        (icon::HOUSE, "Home", "esc"),
+                    ]
+                };
                 for (i, (glyph, label, key)) in buttons.into_iter().enumerate() {
                     let resp = action_button(ui, &pal, glyph, label, key, i == 0);
                     let ft = ui.ctx().animate_bool_with_time(egui::Id::unique(("results_focus", i)), i == focus && unlock >= 1.0, 0.12);
@@ -1576,7 +2030,11 @@ impl TypeFever {
                 }
             });
             ui.add_space(6.0);
-            key_hints(ui, &pal, &[("h l", "choose"), ("enter", "select"), ("r", "retry"), ("w", "replay"), ("esc", "home")]);
+            if online {
+                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "lobby"), ("r", "next race"), ("w", "replay"), ("esc", "home")]);
+            } else {
+                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "select"), ("r", "retry"), ("w", "replay"), ("esc", "home")]);
+            }
 
             ui.add_space(20.0);
             widgets::section_label(ui, &pal, icon::CHART_LINE_UP, "speed over this race");
@@ -1599,6 +2057,308 @@ impl TypeFever {
         });
         if let Some(i) = action {
             self.results_action(i, now);
+        }
+    }
+
+    fn lobby_nav(&mut self, n: Nav, now: f64) {
+        if self.code_entry.is_some() {
+            return;
+        }
+        let in_lobby = self.online.in_lobby();
+        match n {
+            Nav::Back => self.go_home(now),
+            Nav::Activate if in_lobby => self.host_start(now),
+            Nav::Activate if !self.online.busy() => self.open_lobby(now),
+            Nav::Left | Nav::Right if in_lobby => {
+                let i = ONLINE_MODES.iter().position(|m| *m == self.lobby_mode()).unwrap_or(0);
+                let step = if n == Nav::Right { 1 } else { ONLINE_MODES.len() - 1 };
+                self.set_lobby_mode(ONLINE_MODES[(i + step) % ONLINE_MODES.len()], now);
+            }
+            Nav::Shortcut(key, m) if !m.ctrl && !m.alt => match key {
+                egui::Key::I if in_lobby => {
+                    self.ui_sound(UiSound::Select, 1.0);
+                    self.online.invite();
+                }
+                egui::Key::C if in_lobby => self.copy_code(now),
+                egui::Key::P => {
+                    self.ui_sound(UiSound::Select, 1.0);
+                    self.code_entry = Some(String::new());
+                }
+                egui::Key::X if in_lobby => self.leave_lobby(now),
+                _ => {
+                    if let Some(i) = number_index(key).filter(|&i| i < ONLINE_MODES.len() && in_lobby) {
+                        self.set_lobby_mode(ONLINE_MODES[i], now);
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+
+    fn set_lobby_mode(&mut self, mode: GameMode, now: f64) {
+        if !self.online.is_host() {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("Only the host can change the mode.", now);
+            return;
+        }
+        self.ui_sound(UiSound::Move, 1.0);
+        self.online.set_lobby_mode(mode.id());
+    }
+
+    fn copy_code(&mut self, now: f64) {
+        if let Some(code) = self.online.code() {
+            self.copy_text = Some(code);
+            self.ui_sound(UiSound::Select, 1.1);
+            self.toast("Lobby code copied. Friends paste it with p in their lobby screen.", now);
+        }
+    }
+
+    fn lobby_screen(&mut self, ui: &mut egui::Ui, now: f64) {
+        let pal = self.pal().clone();
+        if let Some(text) = self.copy_text.take() {
+            ui.ctx().copy_text(text);
+        }
+        ui.add_space(12.0);
+        let crumbs = [(icon::HOUSE, "Home"), (Group::Multiplayer.glyph(), "Multiplayer"), (icon::HANDSHAKE, "Lobby")];
+        match breadcrumbs(ui, &pal, &crumbs, "home") {
+            Some(0) => self.go_home(now),
+            Some(1) => self.open_play(Group::Multiplayer, now),
+            _ => {}
+        }
+        ui.add_space(20.0);
+
+        #[derive(Clone, Copy)]
+        enum Act {
+            Start,
+            Create,
+            Invite,
+            Copy,
+            Code,
+            Leave,
+            Mode(GameMode),
+        }
+        let mut act = None;
+        let dim = pal.text_dim.color();
+        let in_lobby = self.online.in_lobby();
+        let host = self.online.is_host();
+        let me = self.online.me();
+        let mode = self.lobby_mode();
+
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            widgets::card(&pal).inner_margin(Margin::same(24)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if let Some(why) = self.online.unavailable() {
+                    ui.label(egui::RichText::new(format!("{}  Online play is off", icon::WIFI_SLASH)).size(size::TITLE).strong());
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new(format!("{why}.")).size(size::BODY).color(dim));
+                    return;
+                }
+                if self.online.busy() {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(22.0).color(pal.accent.color()));
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("Connecting to a lobby…").size(size::TITLE).strong());
+                    });
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Quick match joins an open lobby of the same mode, or opens a new one.").size(size::BODY).color(dim));
+                    return;
+                }
+                if !in_lobby {
+                    ui.label(egui::RichText::new(format!("{}  You're not in a lobby", icon::HANDSHAKE)).size(size::TITLE).strong());
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("Make one and invite friends, or join a friend's with their lobby code.")
+                            .size(size::BODY)
+                            .color(dim),
+                    );
+                    ui.add_space(16.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if action_button(ui, &pal, icon::PLUS, "Make a lobby", "enter", true).clicked() {
+                            act = Some(Act::Create);
+                        }
+                        if action_button(ui, &pal, icon::KEY, "Join with code", "p", false).clicked() {
+                            act = Some(Act::Code);
+                        }
+                    });
+                    return;
+                }
+
+                // ---- header
+                let public = self.online.visibility() == Visibility::Public;
+                ui.horizontal(|ui| {
+                    let (title, glyph) = if public { ("Public lobby", icon::GLOBE) } else { ("Your lobby", icon::HANDSHAKE) };
+                    ui.label(egui::RichText::new(format!("{glyph}  {title}")).size(size::TITLE).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let count = format!("{} / {} racers", self.online.members().len(), online::MAX_MEMBERS);
+                        ui.label(egui::RichText::new(count).size(size::SMALL).color(dim));
+                    });
+                });
+                ui.add_space(16.0);
+
+                // ---- mode
+                widgets::section_label(ui, &pal, icon::FLAG_CHECKERED, if host { "mode" } else { "mode (the host picks)" });
+                ui.horizontal_wrapped(|ui| {
+                    for (i, m) in ONLINE_MODES.iter().enumerate() {
+                        let resp = action_button(ui, &pal, m.glyph(), m.label(), NUMBER_KEYS[i], *m == mode);
+                        if resp.clicked() {
+                            act = Some(Act::Mode(*m));
+                        }
+                    }
+                });
+                ui.add_space(16.0);
+
+                // ---- racers
+                widgets::section_label(ui, &pal, icon::USERS_THREE, "racers");
+                let owner = self.online.host();
+                for (i, m) in self.online.members().iter().enumerate() {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::hover());
+                    let painter = ui.painter();
+                    if m.id == me {
+                        painter.rect_filled(rect.expand2(Vec2::new(6.0, 2.0)), 10.0, pal.accent.alpha(0.08));
+                    }
+                    let av = Rect::from_min_size(rect.min + Vec2::new(0.0, 2.0), Vec2::splat(44.0));
+                    match self.avatars.get(&m.id) {
+                        Some(tex) => widgets::avatar_image(painter, av, tex.id()),
+                        None => {
+                            let initials: String = m.name.chars().take(2).collect::<String>().to_uppercase();
+                            widgets::avatar(painter, av, &initials, &pal, i);
+                        }
+                    }
+                    let name = if m.id == me { format!("{} (you)", m.name) } else { m.name.clone() };
+                    let name_rect = painter.text(Pos2::new(av.right() + 14.0, rect.center().y), Align2::LEFT_CENTER, name, FontId::proportional(size::LABEL), pal.text.color());
+                    if m.id == owner {
+                        painter.text(
+                            Pos2::new(name_rect.right() + 10.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            format!("{}  host", icon::CROWN),
+                            FontId::proportional(size::SMALL),
+                            pal.accent.color(),
+                        );
+                    }
+                    if let Some(level) = m.level {
+                        painter.text(rect.right_center() - Vec2::new(4.0, 0.0), Align2::RIGHT_CENTER, format!("Lvl {level}"), FontId::proportional(size::SMALL), dim);
+                    }
+                    ui.add_space(6.0);
+                }
+                if (self.online.members().len() as u32) < online::MAX_MEMBERS && !public {
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::click());
+                    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                    widgets::highlight(ui.painter(), rect.expand2(Vec2::new(6.0, 2.0)), 10.0, hover, 0.0, &pal);
+                    let slot = Rect::from_min_size(rect.min + Vec2::new(0.0, 2.0), Vec2::splat(44.0));
+                    widgets::empty_slot(ui.painter(), slot, &pal);
+                    ui.painter().text(Pos2::new(slot.right() + 14.0, rect.center().y), Align2::LEFT_CENTER, "Invite a friend", FontId::proportional(size::LABEL), dim);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        act = Some(Act::Invite);
+                    }
+                }
+                ui.add_space(16.0);
+
+                // ---- code
+                if !public {
+                    widgets::section_label(ui, &pal, icon::KEY, "lobby code");
+                    ui.horizontal(|ui| {
+                        let code = self.online.code().unwrap_or_default();
+                        let grouped: Vec<String> = code.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect();
+                        ui.label(egui::RichText::new(grouped.join("-")).monospace().size(size::HEADING).color(pal.text.color()));
+                        ui.add_space(12.0);
+                        if action_button(ui, &pal, icon::COPY, "Copy", "c", false).clicked() {
+                            act = Some(Act::Copy);
+                        }
+                    });
+                    ui.label(egui::RichText::new("Friends on your Steam friends list can join with this code.").size(size::SMALL).color(dim));
+                    ui.add_space(16.0);
+                }
+
+                // ---- status and actions
+                let status = match (host, self.auto_start_at) {
+                    (true, Some(at)) => format!("{}  The race starts in {:.0} s", icon::HOURGLASS, (at - now).max(0.0).ceil()),
+                    (true, None) if public => format!("{}  Waiting for another racer to join", icon::HOURGLASS),
+                    (true, None) => format!("{}  Start when everyone's in", icon::FLAG_CHECKERED),
+                    (false, _) if public => format!("{}  The race starts soon", icon::HOURGLASS),
+                    (false, _) => {
+                        let name = self.online.members().iter().find(|m| m.id == owner).map_or("the host", |m| m.name.as_str());
+                        format!("{}  Waiting for {name} to start the race", icon::HOURGLASS)
+                    }
+                };
+                ui.label(egui::RichText::new(status).size(size::BODY).color(dim));
+                ui.add_space(12.0);
+                ui.horizontal_wrapped(|ui| {
+                    if host && action_button(ui, &pal, icon::PLAY, "Start race", "enter", true).clicked() {
+                        act = Some(Act::Start);
+                    }
+                    if !public && action_button(ui, &pal, icon::PAPER_PLANE_TILT, "Invite friends", "i", !host).clicked() {
+                        act = Some(Act::Invite);
+                    }
+                    if action_button(ui, &pal, icon::KEY, "Join with code", "p", false).clicked() {
+                        act = Some(Act::Code);
+                    }
+                    if action_button(ui, &pal, icon::SIGN_OUT, "Leave lobby", "x", false).clicked() {
+                        act = Some(Act::Leave);
+                    }
+                });
+            });
+
+            // ---- code box
+            if let Some(code) = &mut self.code_entry {
+                ui.add_space(16.0);
+                let mut submit = false;
+                let mut cancel = false;
+                widgets::card(&pal).inner_margin(Margin::same(18)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    widgets::section_label(ui, &pal, icon::KEY, "join with a code");
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(code)
+                            .hint_text("Paste or type a lobby code")
+                            .font(FontId::monospace(size::HEADING))
+                            .desired_width(f32::INFINITY),
+                    );
+                    if !edit.has_focus() && !edit.lost_focus() {
+                        edit.request_focus();
+                    }
+                    let (enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                    submit = edit.lost_focus() && enter;
+                    cancel = esc || (edit.lost_focus() && !enter);
+                    ui.add_space(6.0);
+                    key_hints(ui, &pal, &[("enter", "join"), ("esc", "cancel")]);
+                });
+                if submit {
+                    let code = code.clone();
+                    self.code_entry = None;
+                    if self.online.unavailable().is_some() {
+                        self.toast("Online play is off.", now);
+                    } else if self.online.join_code(&code) {
+                        self.ui_sound(UiSound::Select, 1.0);
+                    } else {
+                        self.ui_sound(UiSound::Back, 0.9);
+                        self.toast("That doesn't look like a lobby code.", now);
+                    }
+                } else if cancel {
+                    self.code_entry = None;
+                    self.ui_sound(UiSound::Back, 1.0);
+                }
+            }
+
+            ui.add_space(16.0);
+            if in_lobby {
+                key_hints(ui, &pal, &[("enter", "start"), ("h l", "mode"), ("i", "invite"), ("c", "copy code"), ("p", "join code"), ("x", "leave"), ("esc", "home")]);
+            }
+        });
+
+        match act {
+            Some(Act::Start) => self.host_start(now),
+            Some(Act::Create) => self.open_lobby(now),
+            Some(Act::Invite) => {
+                self.ui_sound(UiSound::Select, 1.0);
+                self.online.invite();
+            }
+            Some(Act::Copy) => self.copy_code(now),
+            Some(Act::Code) => {
+                self.ui_sound(UiSound::Select, 1.0);
+                self.code_entry = Some(String::new());
+            }
+            Some(Act::Leave) => self.leave_lobby(now),
+            Some(Act::Mode(m)) => self.set_lobby_mode(m, now),
+            None => {}
         }
     }
 
@@ -1692,6 +2452,8 @@ impl TypeFever {
                 progress: race.progress_at(rt),
                 wpm: Some(race.wpm(rt)),
                 you: true,
+                avatar: None,
+                place: None,
             },
         );
         ui.add_space(20.0);
@@ -2123,6 +2885,50 @@ fn passage_job(race: &Race, pal: &Palette, size: f32, wrap_width: f32) -> Layout
     job
 }
 
+/// Seconds of "3, 2, 1" before an online race.
+const COUNTDOWN: f64 = 3.0;
+/// Public lobbies start this long after a second racer is in.
+const AUTO_START: f64 = 10.0;
+/// Modes a lobby can race.
+const ONLINE_MODES: [GameMode; 3] = [GameMode::Classic, GameMode::Words, GameMode::Sprint30];
+
+/// An online race in progress, or just finished.
+struct NetRace {
+    id: u32,
+    /// When typing opens, after the countdown.
+    go_at: f64,
+    /// Everyone else, as they were when the race started.
+    racers: Vec<NetRacer>,
+    last_sent: f64,
+    /// Your (place, racers) once you finish.
+    place: Option<(u8, u8)>,
+    /// Ids in the order they finished, you included.
+    finished: Vec<u64>,
+}
+
+struct NetRacer {
+    id: u64,
+    name: String,
+    /// Correct characters so far.
+    typed: u32,
+    wpm: f32,
+    done: Option<Finish>,
+    /// Left the lobby mid-race.
+    gone: bool,
+}
+
+/// One line of the online standings.
+struct Standing {
+    id: u64,
+    name: String,
+    you: bool,
+    typed: u32,
+    wpm: f32,
+    done: Option<Finish>,
+    gone: bool,
+    order: Option<usize>,
+}
+
 struct GhostRun {
     replay: Replay,
     head: Playhead,
@@ -2156,6 +2962,10 @@ struct Racer<'a> {
     /// None hides the number (live stats off).
     wpm: Option<f64>,
     you: bool,
+    /// Steam picture; initials otherwise.
+    avatar: Option<egui::TextureId>,
+    /// Finishing place, online.
+    place: Option<usize>,
 }
 
 /// Avatar, name, progress bar and wpm on the right.
@@ -2163,13 +2973,29 @@ fn racer_row(ui: &mut egui::Ui, pal: &Palette, r: &Racer) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::hover());
     let painter = ui.painter();
     let av = Rect::from_min_size(rect.min, Vec2::splat(rect.height()));
-    let initials: String = r.name.chars().take(2).collect::<String>().to_uppercase();
-    widgets::avatar(painter, av, &initials, pal, r.seed);
+    match r.avatar {
+        Some(tex) => widgets::avatar_image(painter, av, tex),
+        None => {
+            let initials: String = r.name.chars().take(2).collect::<String>().to_uppercase();
+            widgets::avatar(painter, av, &initials, pal, r.seed);
+        }
+    }
     let wpm_w = 92.0;
     let left = av.right() + 16.0;
     let right = rect.right() - wpm_w;
     let name_color = if r.you { pal.text.color() } else { pal.text_dim.color() };
-    painter.text(Pos2::new(left, rect.top() + 12.0), Align2::LEFT_CENTER, r.name, FontId::proportional(size::BODY), name_color);
+    let name = painter.text(Pos2::new(left, rect.top() + 12.0), Align2::LEFT_CENTER, r.name, FontId::proportional(size::BODY), name_color);
+    if let Some(place) = r.place {
+        let color = if place == 1 { pal.accent.color() } else { pal.text_dim.color() };
+        let glyph = if place == 1 { icon::TROPHY } else { icon::FLAG_CHECKERED };
+        painter.text(
+            Pos2::new(name.right() + 10.0, rect.top() + 12.0),
+            Align2::LEFT_CENTER,
+            format!("{glyph} {}", ordinal(place)),
+            FontId::proportional(size::SMALL),
+            color,
+        );
+    }
     // Bar
     let y = rect.bottom() - 14.0;
     let track = Rect::from_x_y_ranges(left..=right, y - 4.0..=y + 4.0);
@@ -2184,6 +3010,74 @@ fn racer_row(ui: &mut egui::Ui, pal: &Palette, r: &Racer) {
         painter.text(Pos2::new(x - 34.0, y - 2.0), Align2::RIGHT_BOTTOM, format!("{wpm:.0}"), FontId::proportional(size::HEADING + 4.0), if r.you { pal.accent.color() } else { pal.text_dim.color() });
         painter.text(Pos2::new(x, y - 4.0), Align2::RIGHT_BOTTOM, "wpm", FontId::proportional(size::CAPTION), pal.text_dim.color());
     }
+}
+
+/// Online results: everyone's place, speed and accuracy, filling in as
+/// racers finish.
+fn standings_card(ui: &mut egui::Ui, pal: &Palette, rows: &[Standing], avatars: &HashMap<u64, egui::TextureId>) {
+    widgets::section_label(ui, pal, icon::TROPHY, "standings");
+    widgets::card(pal).inner_margin(Margin::same(14)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        for (i, s) in rows.iter().enumerate() {
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::hover());
+            let painter = ui.painter();
+            if s.you {
+                painter.rect_filled(rect.expand2(Vec2::new(6.0, 2.0)), 8.0, pal.accent.alpha(0.08));
+            }
+            let done = s.done.is_some();
+            let place = if done { ordinal(i + 1) } else { "–".into() };
+            let place_color = if done && i == 0 { pal.accent.color() } else { pal.text_dim.color() };
+            painter.text(Pos2::new(rect.left() + 4.0, rect.center().y), Align2::LEFT_CENTER, place, FontId::proportional(size::BODY), place_color);
+            let av = Rect::from_min_size(Pos2::new(rect.left() + 48.0, rect.top() + 2.0), Vec2::splat(36.0));
+            match avatars.get(&s.id) {
+                Some(&tex) => widgets::avatar_image(painter, av, tex),
+                None => {
+                    let initials: String = s.name.chars().take(2).collect::<String>().to_uppercase();
+                    widgets::avatar(painter, av, &initials, pal, (s.id % 3) as usize);
+                }
+            }
+            let name = if s.you { format!("{} (you)", s.name) } else { s.name.clone() };
+            painter.text(Pos2::new(av.right() + 12.0, rect.center().y), Align2::LEFT_CENTER, name, FontId::proportional(size::BODY), pal.text.color());
+            let right = match s.done {
+                Some(f) => format!("{:.0} wpm   {:.1}%   {}", f.wpm, f.accuracy * 100.0, format_time(f.seconds as f64)),
+                None if s.gone => "left".into(),
+                None => "still racing…".into(),
+            };
+            let color = if done { pal.text.color() } else { pal.text_dim.color() };
+            painter.text(Pos2::new(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, right, FontId::proportional(size::BODY), color);
+        }
+    });
+}
+
+/// Big "3, 2, 1, go" over the middle of the window. `left` is seconds to go.
+fn paint_countdown(ctx: &egui::Context, pal: &Palette, left: f64) {
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("countdown")));
+    let screen = ctx.content_rect();
+    let (text, frac) = if left > 0.0 {
+        (format!("{}", left.ceil() as u32), (left.fract() as f32).max(0.0))
+    } else {
+        ("Go!".to_string(), (1.0 + left as f32 / 0.7).max(0.0))
+    };
+    // Each number pops in big and settles.
+    let pop = 1.0 + 0.25 * (frac - 0.6).max(0.0) / 0.4;
+    let alpha = if left > 0.0 { 1.0 } else { frac };
+    let center = screen.center() - Vec2::new(0.0, 30.0);
+    let disc = Rect::from_center_size(center, Vec2::splat(150.0 * pop));
+    painter.rect_filled(disc, 75.0 * pop, pal.card.alpha(0.92 * alpha));
+    painter.rect_stroke(disc, 75.0 * pop, Stroke::new(2.0, pal.accent.alpha(0.7 * alpha)), StrokeKind::Inside);
+    painter.text(center, Align2::CENTER_CENTER, text, FontId::proportional(64.0 * pop), pal.accent.alpha(alpha));
+}
+
+/// 1st, 2nd, 3rd, 4th...
+fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
 }
 
 fn format_time(secs: f64) -> String {
@@ -2300,7 +3194,9 @@ fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], selected: us
         let desc = painter.layout(group.description().to_string(), FontId::proportional(size::BODY), pal.text_dim.color(), text_w);
         painter.galley(Pos2::new(tx, ty + 62.0), desc, pal.text_dim.color());
 
-        let footer = if open == 0 {
+        let footer = if group == Group::Friends {
+            "Steam invites · lobby codes".to_string()
+        } else if open == 0 {
             format!("{}  {} modes · coming soon", icon::LOCK_SIMPLE, modes.len())
         } else {
             format!("{} modes · {} ready", modes.len(), open)

@@ -4,6 +4,7 @@ mod fonts;
 mod history;
 mod modes;
 mod nav;
+mod online;
 mod profile;
 mod race;
 mod replay;
