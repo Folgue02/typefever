@@ -99,13 +99,12 @@ impl Race {
 
     /// Ends a timed race whose clock has run out.
     fn check_time(&mut self, now: f64) {
-        if let (Some(limit), Some(start), None) = (self.time_limit, self.started_at, self.finished_at) {
-            if now - start >= limit {
+        if let (Some(limit), Some(start), None) = (self.time_limit, self.started_at, self.finished_at)
+            && now - start >= limit {
                 let end = start + limit;
                 self.finished_at = Some(end);
                 self.push_sample(end);
             }
-        }
     }
 
     pub fn text(&self) -> &[char] {
