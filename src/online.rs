@@ -22,7 +22,7 @@ use steamworks::{
 /// Valve's shared test app. Replace with our own app id once we have one.
 pub const APP_ID: u32 = 480;
 /// Bumped when messages change; players on other versions can't join.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 pub const MAX_MEMBERS: u32 = 8;
 const GAME_TAG: &str = "typefever";
 /// Networking channel for race messages.
@@ -36,7 +36,18 @@ pub enum Msg {
     Hello,
     /// From the host: everyone races `text`, starting after the countdown.
     /// `racers` are who takes part: members in a solo race sit it out.
-    Start { race: u32, mode: String, text: String, time_limit: Option<f64>, racers: Vec<u64> },
+    /// `round` is set for custom match rounds.
+    Start {
+        race: u32,
+        mode: String,
+        text: String,
+        time_limit: Option<f64>,
+        racers: Vec<u64>,
+        #[serde(default)]
+        round: Option<crate::custom::Round>,
+    },
+    /// From the host: how a custom match round went.
+    RoundOver { id: u32, result: crate::custom::RoundResult },
     /// From every racer, a few times a second, and once more on finishing.
     Progress { race: u32, typed: u32, wpm: f32, done: Option<Finish> },
     /// From the leader: `who` has to leave the squad.
@@ -126,6 +137,8 @@ pub struct Online {
     avatar_changed: Vec<u64>,
     /// Debug screenshots: a made-up lobby, no Steam.
     fake: bool,
+    /// Lobby data of the made-up lobby.
+    fake_data: std::collections::HashMap<String, String>,
 }
 
 impl Online {
@@ -189,6 +202,7 @@ impl Online {
             busy: false,
             avatar_changed: Vec::new(),
             fake: false,
+            fake_data: Default::default(),
         }
     }
 
@@ -272,6 +286,24 @@ impl Online {
     pub fn set_lobby_mode(&mut self, mode: &str) {
         if let (Some(s), Some(l), true) = (&self.steam, self.lobby, self.is_host()) {
             s.client.matchmaking().set_lobby_data(l, "mode", mode);
+        }
+    }
+
+    /// A lobby data value (custom match setup and such).
+    pub fn lobby_value(&self, key: &str) -> Option<String> {
+        if self.fake {
+            return self.fake_data.get(key).cloned();
+        }
+        let (s, l) = (self.steam.as_ref()?, self.lobby?);
+        s.client.matchmaking().lobby_data(l, key)
+    }
+
+    /// Host: set a lobby data value for everyone.
+    pub fn set_lobby_value(&mut self, key: &str, value: &str) {
+        if self.fake {
+            self.fake_data.insert(key.into(), value.into());
+        } else if let (Some(s), Some(l), true) = (&self.steam, self.lobby, self.is_host()) {
+            s.client.matchmaking().set_lobby_data(l, key, value);
         }
     }
 
