@@ -198,6 +198,13 @@ pub struct TypeFever {
     auto_start_at: Option<f64>,
     /// Text to put on the clipboard this frame.
     copy_text: Option<String>,
+    /// The invite list on the lobby screen: open, selected row, friends
+    /// (refreshed every few seconds) and who was invited.
+    invite_open: bool,
+    invite_sel: usize,
+    friends: Vec<online::Friend>,
+    friends_at: f64,
+    invited: std::collections::HashSet<u64>,
 
     settings: Settings,
     saved_settings: Settings,
@@ -237,7 +244,7 @@ impl TypeFever {
             Some("play" | "modes" | "multiplayer") => Screen::Play,
             Some("stats" | "compare") => Screen::Stats,
             Some("settings") => Screen::Settings,
-            Some("lobby") => Screen::Lobby,
+            Some("lobby" | "invite") => Screen::Lobby,
             // A made-up result, kept in memory only: nothing is saved.
             Some("results") => Screen::Results(crate::race::RaceResult {
                 wpm: 96.0,
@@ -253,7 +260,7 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online") => Online::fake(&username),
+            Some("lobby" | "online" | "invite") => Online::fake(&username),
             Some(_) => Online::offline("Online play is off on test screens"),
             None if std::env::var_os("TYPEFEVER_NO_STEAM").is_some() => Online::offline("Online play is turned off (TYPEFEVER_NO_STEAM)"),
             None => Online::start(),
@@ -310,6 +317,11 @@ impl TypeFever {
             code_entry: None,
             auto_start_at: None,
             copy_text: None,
+            invite_open: false,
+            invite_sel: 0,
+            friends: Vec::new(),
+            friends_at: f64::NEG_INFINITY,
+            invited: Default::default(),
             saved_settings: settings.clone(),
             settings,
             settings_changed_at: None,
@@ -360,6 +372,10 @@ impl TypeFever {
                     self.race.apply(i);
                 }
                 self.screen = Screen::Racing;
+            }
+            Some("invite") => {
+                self.open_invites(0.0);
+                self.invited.insert(11);
             }
             Some("online") => {
                 self.begin_net_race(1, GameMode::Classic, text, None, -10.0);
@@ -796,8 +812,19 @@ impl TypeFever {
             self.avatars.remove(&id);
             self.avatar_asked.remove(&id);
         }
+        if self.invite_open && now - self.friends_at > 3.0 {
+            self.friends = self.online.friends();
+            self.friends_at = now;
+            self.invite_sel = self.invite_sel.min(self.friends.len().saturating_sub(1));
+        }
+        if !self.online.in_lobby() || !matches!(self.screen, Screen::Lobby) {
+            self.invite_open = false;
+        }
         let mut ids: Vec<u64> = self.online.members().iter().map(|m| m.id).collect();
         ids.push(self.online.me());
+        if self.invite_open {
+            ids.extend(self.friends.iter().take(40).map(|f| f.id));
+        }
         for id in ids {
             if id == 0 || self.avatars.contains_key(&id) || self.avatar_asked.get(&id).is_some_and(|t| now - t < 1.0) {
                 continue;
@@ -2064,6 +2091,27 @@ impl TypeFever {
         if self.code_entry.is_some() {
             return;
         }
+        if self.invite_open {
+            let len = self.friends.len();
+            match n {
+                Nav::Down if len > 0 => {
+                    self.invite_sel = (self.invite_sel + 1) % len;
+                    self.ui_sound(UiSound::Move, 0.97);
+                }
+                Nav::Up if len > 0 => {
+                    self.invite_sel = (self.invite_sel + len - 1) % len;
+                    self.ui_sound(UiSound::Move, 1.03);
+                }
+                Nav::Activate if len > 0 => self.invite_friend(self.invite_sel.min(len - 1), now),
+                Nav::Back | Nav::Shortcut(egui::Key::I, _) => {
+                    self.invite_open = false;
+                    self.ui_sound(UiSound::Back, 1.0);
+                }
+                Nav::Shortcut(egui::Key::S, _) if self.online.overlay() => self.online.invite_dialog(),
+                _ => {}
+            }
+            return;
+        }
         let in_lobby = self.online.in_lobby();
         match n {
             Nav::Back => self.go_home(now),
@@ -2075,10 +2123,7 @@ impl TypeFever {
                 self.set_lobby_mode(ONLINE_MODES[(i + step) % ONLINE_MODES.len()], now);
             }
             Nav::Shortcut(key, m) if !m.ctrl && !m.alt => match key {
-                egui::Key::I if in_lobby => {
-                    self.ui_sound(UiSound::Select, 1.0);
-                    self.online.invite();
-                }
+                egui::Key::I if in_lobby => self.open_invites(now),
                 egui::Key::C if in_lobby => self.copy_code(now),
                 egui::Key::P => {
                     self.ui_sound(UiSound::Select, 1.0);
@@ -2093,6 +2138,34 @@ impl TypeFever {
             },
             _ => {}
         }
+    }
+
+    /// Show the invite list: your Steam friends, sent invites through Steam
+    /// chat. Works without the Steam overlay, unlike Steam's own dialog.
+    fn open_invites(&mut self, now: f64) {
+        if !self.online.in_lobby() {
+            return;
+        }
+        self.ui_sound(UiSound::Select, 1.0);
+        self.invite_open = true;
+        self.invite_sel = 0;
+        self.friends = self.online.friends();
+        self.friends_at = now;
+    }
+
+    fn invite_friend(&mut self, i: usize, now: f64) {
+        let Some(f) = self.friends.get(i) else { return };
+        let (id, name, online) = (f.id, f.name.clone(), f.online);
+        self.invite_sel = i;
+        self.online.invite_friend(id);
+        self.invited.insert(id);
+        self.ui_sound(UiSound::Select, 1.1);
+        let text = if online {
+            format!("Invite sent to {name}. They accept it in Steam chat with typefever open.")
+        } else {
+            format!("Invite sent to {name}. They're offline; it waits in their Steam chat.")
+        };
+        self.toast(&text, now);
     }
 
     fn set_lobby_mode(&mut self, mode: GameMode, now: f64) {
@@ -2136,6 +2209,9 @@ impl TypeFever {
             Code,
             Leave,
             Mode(GameMode),
+            InviteFriend(usize),
+            CloseInvites,
+            SteamDialog,
         }
         let mut act = None;
         let dim = pal.text_dim.color();
@@ -2145,6 +2221,8 @@ impl TypeFever {
         let mode = self.lobby_mode();
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // The invite list takes the lobby card's place while it's open.
+            if !self.invite_open {
             widgets::card(&pal).inner_margin(Margin::same(24)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if let Some(why) = self.online.unavailable() {
@@ -2297,6 +2375,81 @@ impl TypeFever {
                     }
                 });
             });
+            }
+
+            // ---- invite list
+            if self.invite_open {
+                widgets::card(&pal).inner_margin(Margin::same(18)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        widgets::section_label(ui, &pal, icon::PAPER_PLANE_TILT, "invite friends");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if action_button(ui, &pal, icon::X, "Close", "esc", false).clicked() {
+                                act = Some(Act::CloseInvites);
+                            }
+                            if self.online.overlay() && action_button(ui, &pal, icon::STEAM_LOGO, "Steam dialog", "s", false).clicked() {
+                                act = Some(Act::SteamDialog);
+                            }
+                        });
+                    });
+                    if self.friends.is_empty() {
+                        ui.label(egui::RichText::new("No Steam friends yet. Share the lobby code instead.").size(size::BODY).color(dim));
+                    }
+                    let sel = self.invite_sel.min(self.friends.len().saturating_sub(1));
+                    egui::ScrollArea::vertical().id_salt("invite_list").max_height(360.0).show(ui, |ui| {
+                        for (i, f) in self.friends.iter().enumerate() {
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::click());
+                            let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                            let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("invite_sel", f.id)), i == sel, 0.12);
+                            widgets::highlight(ui.painter(), rect, 10.0, hover, t, &pal);
+                            if i == sel {
+                                ui.scroll_to_rect(rect, None);
+                            }
+                            let painter = ui.painter();
+                            let av = Rect::from_min_size(rect.min + Vec2::new(6.0, 4.0), Vec2::splat(36.0));
+                            match self.avatars.get(&f.id) {
+                                Some(tex) => widgets::avatar_image(painter, av, tex.id()),
+                                None => {
+                                    let initials: String = f.name.chars().take(2).collect::<String>().to_uppercase();
+                                    widgets::avatar(painter, av, &initials, &pal, (f.id % 3) as usize);
+                                }
+                            }
+                            if !f.online {
+                                painter.rect_filled(av, 10.0, pal.background.alpha(0.5));
+                            }
+                            let color = if f.online { pal.text.color() } else { dim };
+                            painter.text(Pos2::new(av.right() + 12.0, rect.center().y), Align2::LEFT_CENTER, &f.name, FontId::proportional(size::BODY), color);
+                            let status = if self.invited.contains(&f.id) {
+                                format!("{}  invited", icon::CHECK)
+                            } else if f.in_game {
+                                "in typefever".into()
+                            } else if f.online {
+                                "online".into()
+                            } else {
+                                "offline".into()
+                            };
+                            let status_color = if f.in_game || self.invited.contains(&f.id) { pal.accent.color() } else { dim };
+                            painter.text(rect.right_center() - Vec2::new(12.0, 0.0), Align2::RIGHT_CENTER, status, FontId::proportional(size::SMALL), status_color);
+                            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                act = Some(Act::InviteFriend(i));
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("The invite arrives in their Steam chat. They need typefever open to accept it, or they can paste the lobby code.")
+                            .size(size::SMALL)
+                            .color(dim),
+                    );
+                    ui.add_space(6.0);
+                    let mut hints = vec![("j k", "choose"), ("enter", "invite")];
+                    if self.online.overlay() {
+                        hints.push(("s", "steam dialog"));
+                    }
+                    hints.push(("esc", "close"));
+                    key_hints(ui, &pal, &hints);
+                });
+            }
 
             // ---- code box
             if let Some(code) = &mut self.code_entry {
@@ -2339,7 +2492,7 @@ impl TypeFever {
             }
 
             ui.add_space(16.0);
-            if in_lobby {
+            if in_lobby && !self.invite_open {
                 key_hints(ui, &pal, &[("enter", "start"), ("h l", "mode"), ("i", "invite"), ("c", "copy code"), ("p", "join code"), ("x", "leave"), ("esc", "home")]);
             }
         });
@@ -2347,10 +2500,13 @@ impl TypeFever {
         match act {
             Some(Act::Start) => self.host_start(now),
             Some(Act::Create) => self.open_lobby(now),
-            Some(Act::Invite) => {
-                self.ui_sound(UiSound::Select, 1.0);
-                self.online.invite();
+            Some(Act::Invite) => self.open_invites(now),
+            Some(Act::InviteFriend(i)) => self.invite_friend(i, now),
+            Some(Act::CloseInvites) => {
+                self.invite_open = false;
+                self.ui_sound(UiSound::Back, 1.0);
             }
+            Some(Act::SteamDialog) => self.online.invite_dialog(),
             Some(Act::Copy) => self.copy_code(now),
             Some(Act::Code) => {
                 self.ui_sound(UiSound::Select, 1.0);

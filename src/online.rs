@@ -44,6 +44,16 @@ pub struct Finish {
     pub seconds: f32,
 }
 
+/// Someone on your Steam friends list, for the invite list.
+#[derive(Clone, Debug)]
+pub struct Friend {
+    pub id: u64,
+    pub name: String,
+    pub online: bool,
+    /// Running typefever (or anything else on our app id) right now.
+    pub in_game: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Member {
     pub id: u64,
@@ -340,11 +350,52 @@ impl Online {
         self.owner = 0;
     }
 
-    /// Open Steam's invite dialog. Needs the Steam overlay; the lobby code
-    /// works without it.
-    pub fn invite(&self) {
+    /// Whether Steam's overlay is in the game. Steam only adds it to games
+    /// it launches itself, so it's usually missing during development.
+    pub fn overlay(&self) -> bool {
+        self.steam.as_ref().is_some_and(|s| s.client.utils().is_overlay_enabled())
+    }
+
+    /// Open Steam's own invite dialog (needs the overlay).
+    pub fn invite_dialog(&self) {
         if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
             s.client.friends().activate_invite_dialog(l);
+        }
+    }
+
+    /// Your Steam friends: in-game first, then online, then offline, by name.
+    pub fn friends(&self) -> Vec<Friend> {
+        if self.fake {
+            return ["Aiko", "Bram", "Chidi", "Dana"]
+                .iter()
+                .enumerate()
+                .map(|(i, n)| Friend { id: 10 + i as u64, name: n.to_string(), online: i < 3, in_game: i == 0 })
+                .collect();
+        }
+        let Some(s) = &self.steam else { return Vec::new() };
+        let our_app = s.client.utils().app_id().0;
+        let mut list: Vec<Friend> = s
+            .client
+            .friends()
+            .get_friends(steamworks::FriendFlags::IMMEDIATE)
+            .into_iter()
+            .map(|f| Friend {
+                id: f.id().raw(),
+                name: f.nick_name().unwrap_or_else(|| f.name()),
+                online: !matches!(f.state(), steamworks::FriendState::Offline),
+                in_game: f.game_played().is_some_and(|g| g.game.app_id().0 == our_app),
+            })
+            .filter(|f| !self.members.iter().any(|m| m.id == f.id))
+            .collect();
+        list.sort_by(|a, b| (!a.in_game, !a.online, a.name.to_lowercase()).cmp(&(!b.in_game, !b.online, b.name.to_lowercase())));
+        list
+    }
+
+    /// Send a friend a Steam invite to your lobby. It shows up in their
+    /// Steam chat; accepting joins the lobby if their game is open.
+    pub fn invite_friend(&self, id: u64) {
+        if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
+            s.client.friends().get_friend(SteamId::from_raw(id)).invite_user_to_game(&format!("+connect_lobby {}", l.raw()));
         }
     }
 
@@ -582,6 +633,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert!(entered, "no lobby within 15 s");
+        eprintln!("overlay in game: {}, friends: {}", online.overlay(), online.friends().len());
         assert!(online.is_host());
         assert_eq!(online.members().len(), 1);
         assert_eq!(online.lobby_mode().as_deref(), Some("classic"));

@@ -27,9 +27,15 @@ change `APP_ID` and `steam_appid.txt`, and the rest stays the same.
 2. Send the zip. Each friend needs Steam running and logged in, then unzips the
    folder and runs `typefever`.
 3. Open Multiplayer › Friends to make a lobby, then either:
-   - **Invite friends** (`i`). This opens Steam's invite dialog, which needs
-     the Steam overlay. The overlay often doesn't hook into games that weren't
-     started by Steam, especially on Linux and Wayland.
+   - **Invite friends** (`i`). This opens the in-game list of your Steam
+     friends. Pressing Enter on a friend sends them a Steam invite, which
+     arrives in their Steam chat. Accepting it joins your lobby, but only if
+     their typefever is already open. If it isn't, Steam would try to launch
+     app 480 (Spacewar) instead.
+     Steam's own invite dialog needs the Steam overlay, and Steam only adds
+     the overlay to games it launches itself. Builds started from a terminal
+     or a zip don't have it. The list offers that dialog (`s`) only when the
+     overlay is there.
    - Share the **lobby code** (`c` copies it). Friends press `p` on the lobby
      screen and paste it. This works without the overlay. The lobby is
      friends-only, so they must be on the host's (or a member's) Steam
