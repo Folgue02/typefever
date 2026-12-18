@@ -124,13 +124,16 @@ enum Pending {
     Persona(u64),
 }
 
+/// Peer messages read by the background thread: (from, bytes, when).
+type Inbox = Arc<Mutex<Vec<(u64, Vec<u8>, Instant)>>>;
+
 struct Steam {
     client: Client,
     me: SteamId,
     pending: Arc<Mutex<Vec<Pending>>>,
     _callbacks: Vec<CallbackHandle>,
     /// Messages received by the background thread: (from, bytes, when).
-    inbox: Arc<Mutex<Vec<(u64, Vec<u8>, Instant)>>>,
+    inbox: Inbox,
     /// Tells the background thread to stop.
     stop: Arc<AtomicBool>,
 }
@@ -138,7 +141,7 @@ struct Steam {
 /// Reads peer messages as they arrive, even while the window is hidden and
 /// gets no frames, so their arrival time is known (race countdowns count
 /// from it).
-fn spawn_receiver(client: Client, inbox: Arc<Mutex<Vec<(u64, Vec<u8>, Instant)>>>, stop: Arc<AtomicBool>) {
+fn spawn_receiver(client: Client, inbox: Inbox, stop: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         while !stop.load(Ordering::Relaxed) {
             let got = client.networking_messages().receive_messages_on_channel(CHANNEL, 64);
@@ -219,7 +222,7 @@ impl Online {
         if let Some(id) = args.windows(2).find(|w| w[0] == "+connect_lobby").and_then(|w| w[1].parse().ok()) {
             pending.lock().unwrap().push(Pending::Join(LobbyId::from_raw(id)));
         }
-        let inbox: Arc<Mutex<Vec<(u64, Vec<u8>, Instant)>>> = Arc::default();
+        let inbox: Inbox = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
         spawn_receiver(client.clone(), inbox.clone(), stop.clone());
         let mut online = Self::offline("");
