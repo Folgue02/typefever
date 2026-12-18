@@ -32,6 +32,8 @@ impl TypeFever {
 
     pub(super) fn play_activate(&mut self, entry: Entry, now: f64) {
         match entry {
+            // Casual has no mode to pick: it's voted on in the lobby.
+            Entry::Group(Group::Casual) | Entry::Online(crate::modes::Queue::Casual, _) if !self.in_squad() => self.quick_match(now),
             Entry::Group(g) => {
                 self.ui_sound(UiSound::Select, 1.0);
                 self.play_open(g, now);
@@ -43,7 +45,6 @@ impl TypeFever {
                 self.ui_sound(UiSound::Back, 0.9);
                 self.toast("Quick match is solo for now. Race your squad from Squad race.", now);
             }
-            Entry::Online(crate::modes::Queue::Casual, m) => self.quick_match(m, now),
             Entry::Online(..) => {
                 self.ui_sound(UiSound::Back, 0.9);
                 self.toast(&format!("{}: {}.", entry.label(), entry.locked().unwrap_or("not ready")), now);

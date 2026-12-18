@@ -243,6 +243,7 @@ impl Group {
                 Online(Queue::Casual, GameMode::Classic),
                 Online(Queue::Casual, GameMode::Words),
                 Online(Queue::Casual, GameMode::Sprint30),
+                Online(Queue::Casual, GameMode::Sprint60),
             ],
             Self::Ranked => &[Online(Queue::Ranked, GameMode::Classic), Online(Queue::Ranked, GameMode::Sprint60)],
         }
@@ -287,7 +288,7 @@ impl Group {
             Self::Training => "Key lessons that teach touch typing one key at a time, and drills built from your own mistakes. Training never counts toward rank or personal bests.",
             Self::Multiplayer => "Quick match with anyone online, or ranked races against players of your level. To race friends, invite them to your squad.",
             Self::Squad => "Everyone in your squad races the same text. The leader picks the mode and starts; anyone in a solo race joins the next one.",
-            Self::Casual => "Quick races with anyone online. No rating and no skill matching, just for fun.",
+            Self::Casual => "Jump into a lobby with anyone online. Vote on the mode, race it three rounds, vote again. No rating, just for fun.",
             Self::Ranked => "Race real players of your level and earn a visible rank. Placement races come first so everyone starts in the right place.",
         }
     }
@@ -301,6 +302,7 @@ impl Group {
             ],
             Self::Casual => &[
                 (icon::USERS_THREE, "Joins an open lobby, or opens one"),
+                (icon::CHECK_SQUARE, "Vote on the mode, 3 rounds each"),
                 (icon::SMILEY, "No rating, no skill matching"),
                 (icon::GLOBE, "Needs Steam"),
             ],

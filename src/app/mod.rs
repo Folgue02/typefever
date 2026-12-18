@@ -12,6 +12,7 @@ use egui_phosphor::bold as icon;
 use egui_plot::PlotPoints;
 
 use crate::background;
+use crate::casual;
 use crate::custom;
 use crate::fonts::{self, FontLibrary};
 use crate::history::{History, RaceRecord};
@@ -27,6 +28,7 @@ use crate::sound::{Sfx, UiSound};
 use crate::stats_screen::StatsScreen;
 use crate::widgets::{self, ease_in, ease_out, key_badge, paint_icon, size};
 
+mod casual_lobby;
 mod custom_match;
 mod dev;
 mod home;
@@ -40,6 +42,7 @@ mod stats_page;
 #[cfg(test)]
 mod tests;
 
+use casual_lobby::*;
 use custom_match::*;
 use home::*;
 use kit::*;
@@ -173,6 +176,8 @@ pub struct TypeFever {
     custom_sel: usize,
     /// Team the selection is in (it may be empty).
     custom_team: u8,
+    /// Casual lobby state (votes, rounds, chat).
+    casual: CasualLobby,
     /// Level and progress (in %) last told to the squad.
     level_sent: Option<(u32, u32)>,
     /// Squad dialog over the current screen: open, and the selected row
@@ -234,7 +239,7 @@ impl TypeFever {
             Some("play" | "modes" | "multiplayer") => Screen::Play,
             Some("stats" | "compare") => Screen::Stats,
             Some("settings") => Screen::Settings,
-            Some("lobby" | "invite") => Screen::Lobby,
+            Some("lobby" | "invite" | "casual") => Screen::Lobby,
             Some("squad" | "squad-home") => Screen::Home,
             Some("squad-play" | "squad-multiplayer" | "solo-squad-menu") => Screen::Play,
             Some("custom") => Screen::Custom,
@@ -262,7 +267,7 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-race" | "custom-results") => {
+            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-race" | "custom-results" | "casual" | "casual-results") => {
                 Online::fake(&username)
             }
             Some(_) => Online::offline("Online play is off on test screens"),
@@ -331,6 +336,7 @@ impl TypeFever {
             round_over_at: None,
             custom_sel: 0,
             custom_team: 0,
+            casual: CasualLobby::default(),
             level_sent: None,
             squad_open: false,
             squad_sel: 0,
@@ -495,12 +501,16 @@ impl TypeFever {
                         self.ui_sound(UiSound::Move, 1.0);
                     }
                     Nav::Activate => self.results_action(self.results_focus, now),
-                    Nav::Shortcut(egui::Key::R, _) => self.results_action(1, now),
+                    Nav::Shortcut(egui::Key::R, _) if !self.is_casual() => self.results_action(1, now),
+                    Nav::Shortcut(egui::Key::X, _) if self.is_casual() => self.results_action(1, now),
                     Nav::Shortcut(egui::Key::W, _) => self.results_action(2, now),
+                    // Casual rounds: Esc goes back to the lobby, not out of it.
+                    Nav::Back if self.is_casual() && self.net.as_ref().is_some_and(|n| n.set.is_some()) => self.results_action(0, now),
                     Nav::Back => self.go_home(now),
                     _ => {}
                 },
                 Screen::Replay => self.replay_nav(n, now),
+                Screen::Lobby if self.is_casual() => self.casual_nav(n, now),
                 Screen::Lobby => self.lobby_nav(n, now),
                 Screen::Custom => self.custom_nav(n, now),
                 Screen::Racing | Screen::Settings | Screen::Stats => {}
@@ -620,6 +630,7 @@ impl eframe::App for TypeFever {
                     Screen::Results(_) => centered(ui, PAGE_WIDTH, |ui| self.results_screen(ui, now)),
                     Screen::Stats => centered(ui, PAGE_WIDTH, |ui| self.stats_screen(ui, &settings_nav, now)),
                     Screen::Replay => centered(ui, PAGE_WIDTH, |ui| self.replay_screen(ui, now)),
+                    Screen::Lobby if self.is_casual() => centered(ui, PAGE_WIDTH, |ui| self.casual_screen(ui, now)),
                     Screen::Lobby => centered(ui, PAGE_WIDTH, |ui| self.lobby_screen(ui, now)),
                     Screen::Custom => centered(ui, PAGE_WIDTH, |ui| self.custom_screen(ui, now)),
                     Screen::Settings => centered(ui, PAGE_WIDTH, |ui| {
@@ -715,8 +726,6 @@ fn logo_job(pal: &Palette, size: f32) -> LayoutJob {
 
 /// Seconds of "3, 2, 1" before an online race.
 const COUNTDOWN: f64 = 3.0;
-/// Public lobbies start this long after a second racer is in.
-const AUTO_START: f64 = 10.0;
 /// Modes a lobby can race.
 const ONLINE_MODES: [GameMode; 4] = [GameMode::Classic, GameMode::Words, GameMode::Sprint30, GameMode::Sprint60];
 /// How long to wait for everyone's results before settling your place.

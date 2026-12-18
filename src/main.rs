@@ -7,6 +7,7 @@ mod fonts;
 mod history;
 mod modes;
 mod nav;
+mod casual;
 mod custom;
 mod online;
 mod profile;
