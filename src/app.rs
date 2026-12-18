@@ -35,7 +35,7 @@ const SLIDE: f32 = 48.0;
 const RESULTS_LOCK: f64 = 1.0;
 /// Length of the XP bar filling up on the results screen.
 const XP_ANIM: f64 = 1.6;
-const RESULT_ACTIONS: usize = 4;
+const RESULT_ACTIONS: usize = 3;
 
 // ---- screens & menus -------------------------------------------------------
 
@@ -730,7 +730,7 @@ impl TypeFever {
         self.navigate(Screen::Racing, dir, now);
     }
 
-    /// 0: next race, 1: retry the same text, 2: watch the replay, 3: home.
+    /// 0: next race, 1: retry the same text, 2: watch the replay. (Esc goes home.)
     fn results_action(&mut self, action: usize, now: f64) {
         let in_round = self.net.as_ref().is_some_and(|n| n.round.is_some());
         if in_round && self.online.in_lobby() {
@@ -2503,8 +2503,14 @@ impl TypeFever {
         let mut names: HashMap<u64, String> = self.online.members().iter().map(|m| (m.id, m.name.clone())).collect();
         names.insert(self.online.me(), format!("{} (you)", self.username));
         let avatars: HashMap<u64, egui::TextureId> = self.avatars.iter().map(|(k, v)| (*k, v.id())).collect();
+        // Esc home lives up here, like on every other page, not in the buttons.
+        ui.add_space(12.0);
+        let mut go_home = false;
+        if breadcrumbs(ui, &pal, &[(icon::HOUSE, "Home"), (icon::FLAG_CHECKERED, "Results")], "home") == Some(0) {
+            go_home = true;
+        }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.add_space(24.0);
+            ui.add_space(20.0);
             let t = if self.settings.reduce_motion { 1.0 } else { ease_out(((since - 0.3) / (XP_ANIM - 0.3)) as f32) };
             level_card(ui, &pal, xp_before, xp_after, t);
             ui.add_space(20.0);
@@ -2544,21 +2550,18 @@ impl TypeFever {
                         (icon::SWORD, "Match setup", "enter"),
                         (icon::FLAG_CHECKERED, next, "r"),
                         (icon::PLAY, "Watch replay", "w"),
-                        (icon::HOUSE, "Home", "esc"),
                     ]
                 } else if online {
                     [
                         (icon::HANDSHAKE, if public_lobby { "Back to lobby" } else { "Squad menu" }, "enter"),
                         (icon::FLAG_CHECKERED, if host { "Next race" } else { "Next race (host)" }, "r"),
                         (icon::PLAY, "Watch replay", "w"),
-                        (icon::HOUSE, "Home", "esc"),
                     ]
                 } else {
                     [
                         (icon::FLAG_CHECKERED, "Next race", "enter"),
                         (icon::ARROW_COUNTER_CLOCKWISE, "Retry text", "r"),
                         (icon::PLAY, "Watch replay", "w"),
-                        (icon::HOUSE, "Home", "esc"),
                     ]
                 };
                 for (i, (glyph, label, key)) in buttons.into_iter().enumerate() {
@@ -2572,11 +2575,11 @@ impl TypeFever {
             });
             ui.add_space(6.0);
             if custom.is_some() && online {
-                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "match setup"), ("r", "next round"), ("w", "replay"), ("esc", "home")]);
+                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "match setup"), ("r", "next round"), ("w", "replay")]);
             } else if online {
-                key_hints(ui, &pal, &[("h l", "choose"), ("enter", if public_lobby { "lobby" } else { "squad menu" }), ("r", "next race"), ("w", "replay"), ("esc", "home")]);
+                key_hints(ui, &pal, &[("h l", "choose"), ("enter", if public_lobby { "lobby" } else { "squad menu" }), ("r", "next race"), ("w", "replay")]);
             } else {
-                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "select"), ("r", "retry"), ("w", "replay"), ("esc", "home")]);
+                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "select"), ("r", "retry"), ("w", "replay")]);
             }
 
             ui.add_space(20.0);
@@ -2598,7 +2601,9 @@ impl TypeFever {
                 }
             });
         });
-        if let Some(i) = action {
+        if go_home {
+            self.go_home(now);
+        } else if let Some(i) = action {
             self.results_action(i, now);
         }
     }
