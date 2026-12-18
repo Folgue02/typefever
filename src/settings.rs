@@ -1,0 +1,265 @@
+//! User settings (theme, background, sound, fonts), saved as JSON next to the
+//! race history.
+
+use std::path::PathBuf;
+
+use eframe::egui::Color32;
+use serde::{Deserialize, Serialize};
+
+/// An sRGB color that serializes as `[r, g, b]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rgb(pub [u8; 3]);
+
+impl Rgb {
+    pub const fn hex(v: u32) -> Self {
+        Self([(v >> 16) as u8, (v >> 8) as u8, v as u8])
+    }
+    pub fn color(self) -> Color32 {
+        Color32::from_rgb(self.0[0], self.0[1], self.0[2])
+    }
+    pub fn alpha(self, a: f32) -> Color32 {
+        Color32::from_rgba_unmultiplied(self.0[0], self.0[1], self.0[2], (a.clamp(0.0, 1.0) * 255.0) as u8)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Palette {
+    pub name: String,
+    pub background: Rgb,
+    pub card: Rgb,
+    pub text: Rgb,
+    pub text_dim: Rgb,
+    pub accent: Rgb,
+    pub error: Rgb,
+    /// Gradient stops for the animated background lines.
+    pub lines: [Rgb; 3],
+}
+
+impl Palette {
+    pub fn presets() -> Vec<Palette> {
+        let p = |name: &str, bg, card, accent, lines: [u32; 3]| Palette {
+            name: name.to_string(),
+            background: Rgb::hex(bg),
+            card: Rgb::hex(card),
+            text: Rgb::hex(0xeceef3),
+            text_dim: Rgb::hex(0x6f7585),
+            accent: Rgb::hex(accent),
+            error: Rgb::hex(0xff5c6c),
+            lines: lines.map(Rgb::hex),
+        };
+        vec![
+            p("Nebula", 0x07070d, 0x12121c, 0x8f8cff, [0x3b5bff, 0x9b4dff, 0xff4fa3]),
+            p("Ember", 0x0b0807, 0x18120f, 0xffb454, [0xff3d2e, 0xff8a2b, 0xffd166]),
+            p("Lagoon", 0x050b0e, 0x0e181c, 0x4fe3c1, [0x0077ff, 0x00c2d1, 0x4fffb0]),
+            p("Aurora", 0x06090a, 0x101618, 0x7dffb3, [0x00ff9d, 0x00b3ff, 0xb44dff]),
+            p("Rosé", 0x0d0709, 0x1a1013, 0xff8fb1, [0xff3f7f, 0xff9a8b, 0xc86bff]),
+            p("Graphite", 0x09090a, 0x161618, 0xe6e6e6, [0x5a5a66, 0xa0a0b0, 0xf0f0f5]),
+        ]
+    }
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Palette::presets().remove(0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackgroundSettings {
+    pub animated: bool,
+    /// Multiplier on the animation speed.
+    pub speed: f32,
+    /// 0..1, overall brightness of the lines and glow.
+    pub intensity: f32,
+    /// Dim and slow the background while a race is running.
+    pub calm_while_racing: bool,
+}
+
+impl Default for BackgroundSettings {
+    fn default() -> Self {
+        Self {
+            animated: true,
+            speed: 1.0,
+            intensity: 0.8,
+            calm_while_racing: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ErrorSound {
+    #[serde(alias = "Blip")]
+    Thock,
+    #[serde(alias = "Tick")]
+    Bloop,
+    #[serde(alias = "Thud")]
+    Knock,
+    #[serde(alias = "Glass")]
+    Bell,
+}
+
+impl ErrorSound {
+    pub const ALL: [ErrorSound; 4] = [Self::Thock, Self::Bloop, Self::Knock, Self::Bell];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Thock => "Deep thock",
+            Self::Bloop => "Low bloop",
+            Self::Knock => "Sub knock",
+            Self::Bell => "Muted bell",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundSettings {
+    /// Menu navigation sounds.
+    pub ui_sounds: bool,
+    /// 0..1
+    pub ui_volume: f32,
+    pub error_sound: bool,
+    pub style: ErrorSound,
+    /// 0..1
+    pub volume: f32,
+}
+
+impl Default for SoundSettings {
+    fn default() -> Self {
+        Self {
+            ui_sounds: true,
+            ui_volume: 0.5,
+            error_sound: true,
+            style: ErrorSound::Thock,
+            volume: 0.6,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FontSettings {
+    /// System font family for the passage; `None` uses the built-in font.
+    pub passage: Option<String>,
+    /// System font family for the rest of the UI.
+    pub ui: Option<String>,
+    pub passage_size: f32,
+}
+
+impl Default for FontSettings {
+    fn default() -> Self {
+        Self {
+            passage: None,
+            ui: None,
+            passage_size: 24.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaretStyle {
+    Line,
+    Block,
+    Underline,
+}
+
+impl CaretStyle {
+    pub const ALL: [CaretStyle; 3] = [Self::Line, Self::Block, Self::Underline];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Line => "Line",
+            Self::Block => "Block",
+            Self::Underline => "Underline",
+        }
+    }
+}
+
+/// How the race screen looks: caret and what's shown around the text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RaceLook {
+    pub caret_style: CaretStyle,
+    /// Caret glides between letters instead of jumping.
+    pub smooth_caret: bool,
+    /// Caret blinks while waiting for the first key.
+    pub caret_blink: bool,
+    /// "⎵" under the caret when the next key is a space.
+    pub space_marker: bool,
+    /// WPM, accuracy and time under the text while racing.
+    pub live_stats: bool,
+    /// The progress track above the text.
+    pub progress_bar: bool,
+}
+
+impl Default for RaceLook {
+    fn default() -> Self {
+        Self {
+            caret_style: CaretStyle::Line,
+            smooth_caret: true,
+            caret_blink: true,
+            space_marker: true,
+            live_stats: true,
+            progress_bar: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Turns off screen transitions, shake and background motion.
+    pub reduce_motion: bool,
+    /// Scales the whole interface (egui zoom), 0.75..2.0.
+    pub ui_scale: f32,
+    pub palette: Palette,
+    pub background: BackgroundSettings,
+    pub sound: SoundSettings,
+    pub fonts: FontSettings,
+    pub race: RaceLook,
+    /// Light travelling around the selected item while you rest on it.
+    pub selection_glow: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            reduce_motion: false,
+            ui_scale: 1.0,
+            palette: Palette::default(),
+            background: BackgroundSettings::default(),
+            sound: SoundSettings::default(),
+            fonts: FontSettings::default(),
+            race: RaceLook::default(),
+            selection_glow: true,
+        }
+    }
+}
+
+pub const UI_SCALE_MIN: f32 = 0.75;
+pub const UI_SCALE_MAX: f32 = 2.0;
+
+fn path() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "typefever").map(|d| d.data_dir().join("settings.json"))
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let Some(path) = path() else { return };
+        let result = (|| {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(&path, serde_json::to_string_pretty(self)?)
+        })();
+        if let Err(e) = result {
+            eprintln!("typefever: could not save settings: {e}");
+        }
+    }
+}

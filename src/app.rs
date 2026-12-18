@@ -1,0 +1,2432 @@
+use eframe::egui::{
+    self, Align2, Color32, FontId, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
+    text::CCursor, text::LayoutJob,
+};
+use egui_phosphor::regular as icon;
+use egui_plot::PlotPoints;
+
+use crate::background;
+use crate::fonts::{self, FontLibrary};
+use crate::history::{History, RaceRecord};
+use crate::modes::{Entry, GameMode, Group};
+use crate::nav::{self, Nav};
+use crate::race::{Keystroke, Race, RaceResult, Sample};
+use crate::replay::{Playhead, Replay, ReplayStore};
+use crate::settings::{CaretStyle, FontSettings, Palette, Settings};
+use crate::profile::Profile;
+use crate::settings_screen::SettingsScreen;
+use crate::stats_screen::StatsScreen;
+use crate::sound::{Sfx, UiSound};
+use crate::widgets::{self, ease_in, ease_out, key_badge, paint_icon, size};
+
+const CONTENT_WIDTH: f32 = 780.0;
+/// Max width of menu pages (Play, Stats, Settings), so their breadcrumbs line up.
+const PAGE_WIDTH: f32 = 1240.0;
+/// Below this content width the home screen stacks vertically.
+const STACK_BELOW: f32 = 860.0;
+const TRANSITION_OUT: f64 = 0.12;
+const TRANSITION_IN: f64 = 0.30;
+const SLIDE: f32 = 48.0;
+/// Seconds after a race ends during which the results screen ignores input.
+const RESULTS_LOCK: f64 = 1.0;
+/// Length of the XP bar filling up on the results screen.
+const XP_ANIM: f64 = 1.6;
+const RESULT_ACTIONS: usize = 4;
+
+// ---- screens & menus -------------------------------------------------------
+
+#[derive(Clone)]
+enum Screen {
+    Home,
+    /// Play menu: pick a category, then a mode.
+    Play,
+    Racing,
+    Results(RaceResult),
+    Stats,
+    Settings,
+    /// Watching a recorded race.
+    Replay,
+}
+
+impl Screen {
+    fn is(&self, other: &Screen) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+/// Screen change in progress: the old screen slides out, then `to` slides in.
+struct Transition {
+    to: Screen,
+    started: f64,
+    dir: Vec2,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum MenuItem {
+    Singleplayer,
+    Multiplayer,
+    Stats,
+    Settings,
+    Quit,
+}
+
+impl MenuItem {
+    const ALL: [MenuItem; 5] = [Self::Singleplayer, Self::Multiplayer, Self::Stats, Self::Settings, Self::Quit];
+    fn label(self) -> &'static str {
+        match self {
+            Self::Singleplayer => "Singleplayer",
+            Self::Multiplayer => "Multiplayer",
+            Self::Stats => "Stats",
+            Self::Settings => "Settings",
+            Self::Quit => "Quit",
+        }
+    }
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Singleplayer => "Races, words, sprints, training",
+            Self::Multiplayer => "Casual and ranked races",
+            Self::Stats => "Speed and accuracy over time",
+            Self::Settings => "Look, sound and fonts",
+            Self::Quit => "See you next time",
+        }
+    }
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::Singleplayer => icon::USER,
+            Self::Multiplayer => icon::USERS_THREE,
+            Self::Stats => icon::CHART_LINE_UP,
+            Self::Settings => icon::GEAR_SIX,
+            Self::Quit => icon::SIGN_OUT,
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            Self::Singleplayer => "p",
+            Self::Multiplayer => "m",
+            Self::Stats => "s",
+            Self::Settings => ",",
+            Self::Quit => "q",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum HomeFocus {
+    Menu,
+    Squad,
+}
+
+/// Items of the top-right squad bar, left to right.
+#[derive(Clone, Copy, PartialEq)]
+enum SquadItem {
+    Slot(usize),
+    More,
+    Profile,
+    Settings,
+}
+
+// ---- app -------------------------------------------------------------------
+
+pub struct TypeFever {
+    passages: Vec<String>,
+    passage: usize,
+    race: Race,
+    screen: Screen,
+    transition: Option<Transition>,
+    /// Direction the current screen slid in from.
+    enter_dir: Vec2,
+    /// Time the current screen was entered.
+    screen_since: f64,
+    history: History,
+    /// Time of the last wrong keystroke, for the shake animation.
+    last_error_at: f64,
+    username: String,
+
+    home_focus: HomeFocus,
+    /// Play screen: the menus opened, from Singleplayer / Multiplayer down.
+    play_path: Vec<Group>,
+    /// Selected entry in the deepest open menu.
+    play_selected: usize,
+    /// When the Play screen's level last changed, for its small slide.
+    play_page_since: f64,
+    /// +1 when the last change went deeper, -1 when it went back.
+    play_dir: f32,
+    /// Experience before and after the race shown on the results screen.
+    results_xp: (f64, f64),
+    /// Focused button on the results screen (see `results_action`).
+    results_focus: usize,
+    /// Mode of the current / last race.
+    mode: GameMode,
+    /// Text of the current race, kept for "retry".
+    race_text: String,
+    menu_selected: usize,
+    squad_selected: usize,
+    /// Squad items shown at the current window width.
+    squad_items: Vec<SquadItem>,
+    settings_screen: SettingsScreen,
+    stats_screen: StatsScreen,
+    /// Your profile as the stats page shows it; rebuilt when the page opens.
+    profile: Profile,
+    /// Someone to compare against on the stats page.
+    compare_with: Option<Profile>,
+    replays: ReplayStore,
+    /// The recorded run you're racing against, in a ghost race.
+    ghost: Option<GhostRun>,
+    /// The replay being watched.
+    replay_view: Option<ReplayView>,
+    /// Replay of the race on the results screen, if it was saved.
+    results_replay: Option<u64>,
+    toast: Option<(String, f64)>,
+
+    settings: Settings,
+    saved_settings: Settings,
+    settings_changed_at: Option<f64>,
+    applied_palette: Option<Palette>,
+    applied_fonts: Option<FontSettings>,
+
+    font_library: FontLibrary,
+    sfx: Sfx,
+    bg_phase: f32,
+    bg_calm: f32,
+}
+
+impl TypeFever {
+    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        let passages: Vec<String> = include_str!("../assets/passages.txt")
+            .split("\n\n")
+            .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|p| !p.is_empty())
+            .collect();
+        let passage = rand::random_range(0..passages.len());
+        let settings = Settings::load();
+        let username = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .ok()
+            .filter(|u| !u.is_empty())
+            .map(|u| {
+                let mut c = u.chars();
+                c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or(u)
+            })
+            .unwrap_or_else(|| "Player".into());
+        // Debug builds can start on a given screen, for screenshots and testing:
+        // TYPEFEVER_DEV_SCREEN=race|stats|settings|modes
+        let dev_screen = std::env::var("TYPEFEVER_DEV_SCREEN").ok().filter(|_| cfg!(debug_assertions));
+        let screen = match dev_screen.as_deref() {
+            Some("race") => Screen::Racing,
+            Some("play" | "modes" | "multiplayer") => Screen::Play,
+            Some("stats" | "compare") => Screen::Stats,
+            Some("settings") => Screen::Settings,
+            // A made-up result, kept in memory only: nothing is saved.
+            Some("results") => Screen::Results(crate::race::RaceResult {
+                wpm: 96.0,
+                accuracy: 0.972,
+                seconds: 38.0,
+                errors: 3,
+                samples: Vec::new(),
+                missed: Default::default(),
+                inputs: Vec::new(),
+            }),
+            _ => Screen::Home,
+        };
+        let history = History::load();
+        let results_xp = if dev_screen.as_deref() == Some("results") {
+            let xp = history.xp();
+            (xp - 300.0, xp)
+        } else {
+            (0.0, 0.0)
+        };
+        cc_zoom_setup(&_cc.egui_ctx);
+        let mut app = Self {
+            race: Race::new(&passages[passage]),
+            race_text: passages[passage].clone(),
+            passages,
+            passage,
+            screen,
+            transition: None,
+            enter_dir: Vec2::ZERO,
+            screen_since: 0.0,
+            history,
+            last_error_at: f64::NEG_INFINITY,
+            username,
+            home_focus: HomeFocus::Menu,
+            play_path: match dev_screen.as_deref() {
+                Some("multiplayer") => vec![Group::Multiplayer],
+                Some("play" | "modes") => vec![Group::Singleplayer],
+                _ => Vec::new(),
+            },
+            play_selected: 0,
+            play_dir: 1.0,
+            results_xp,
+            results_focus: 0,
+            play_page_since: 0.0,
+            mode: GameMode::Classic,
+            menu_selected: 0,
+            squad_selected: 0,
+            squad_items: Vec::new(),
+            settings_screen: SettingsScreen::new(),
+            stats_screen: StatsScreen::default(),
+            profile: Profile::default(),
+            compare_with: None,
+            replays: ReplayStore::load(),
+            ghost: None,
+            replay_view: None,
+            results_replay: None,
+            toast: None,
+            saved_settings: settings.clone(),
+            settings,
+            settings_changed_at: None,
+            applied_palette: None,
+            applied_fonts: None,
+            font_library: FontLibrary::load(),
+            sfx: Sfx::new(),
+            bg_phase: rand::random_range(0.0..1000.0),
+            bg_calm: 1.0,
+        };
+        app.dev_setup(dev_screen.as_deref());
+        app
+    }
+
+    /// Debug builds: made-up replays and ghosts for screenshots. Kept in memory
+    /// only; nothing is saved.
+    fn dev_setup(&mut self, screen: Option<&str>) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        let text = self.passages[self.passage].clone();
+        match screen {
+            Some("replay") => {
+                let replay = crate::replay::demo(&text, &self.username, 92.0);
+                let (samples, mistakes) = replay.analyse();
+                self.replay_view = Some(ReplayView {
+                    head: Playhead::new(&replay),
+                    replay,
+                    t: 0.0,
+                    playing: true,
+                    speed: 1.0,
+                    samples,
+                    mistakes,
+                    back: Screen::Stats,
+                    number: Some(21),
+                });
+                self.screen = Screen::Replay;
+            }
+            Some("ghost") => {
+                let replay = crate::replay::demo(&text, "Ghost", 95.0);
+                let you = crate::replay::demo(&text, &self.username, 80.0);
+                self.mode = GameMode::Ghost;
+                self.race_text = text;
+                self.ghost = Some(GhostRun { head: Playhead::new(&replay), replay });
+                self.restart(0.0);
+                // You've typed the first two seconds' worth; the clock keeps running.
+                for &i in you.inputs.iter().filter(|i| i.t() < 2.0) {
+                    self.race.apply(i);
+                }
+                self.screen = Screen::Racing;
+            }
+            _ => {}
+        }
+    }
+
+    fn pal(&self) -> &Palette {
+        &self.settings.palette
+    }
+
+    // ---- navigation --------------------------------------------------------
+
+    /// Go to `to`. `dir` is where the new screen comes from (+x = from the right).
+    fn navigate(&mut self, to: Screen, dir: Vec2, now: f64) {
+        if matches!(to, Screen::Settings) {
+            self.settings_screen.on_open();
+        }
+        // Coming back from a replay keeps the page as it was.
+        if matches!(to, Screen::Stats) && !matches!(self.screen, Screen::Replay) {
+            self.stats_screen.on_open();
+            self.profile = Profile::from_history(&self.username, &self.history);
+        }
+        // Races start instantly so the first keystrokes are never lost.
+        if self.settings.reduce_motion || matches!(to, Screen::Racing) || self.screen.is(&to) {
+            self.set_screen(to, dir, now);
+        } else {
+            self.transition = Some(Transition { to, started: now, dir });
+        }
+    }
+
+    fn set_screen(&mut self, to: Screen, dir: Vec2, now: f64) {
+        self.screen = to;
+        self.enter_dir = dir;
+        self.screen_since = now;
+        self.transition = None;
+    }
+
+    fn go_home(&mut self, now: f64) {
+        self.ui_sound(UiSound::Back, 1.0);
+        self.navigate(Screen::Home, -Vec2::X, now);
+    }
+
+    fn open_settings(&mut self, now: f64) {
+        if !matches!(self.screen, Screen::Settings) {
+            self.ui_sound(UiSound::Select, 1.0);
+            self.navigate(Screen::Settings, Vec2::X, now);
+        }
+    }
+
+    fn random_passage(&mut self) -> usize {
+        if self.passages.len() > 1 {
+            let mut next = self.passage;
+            while next == self.passage {
+                next = rand::random_range(0..self.passages.len());
+            }
+            self.passage = next;
+        }
+        self.passage
+    }
+
+    /// New text for the current mode, then start.
+    fn new_passage(&mut self, now: f64) {
+        if self.mode == GameMode::Ghost {
+            // Your best run so far, which may be the one you just beat.
+            match self.replays.best(&self.history) {
+                Some(ts) => self.start_ghost(ts, now),
+                None => self.toast("Finish a race first, then race its ghost.", now),
+            }
+            return;
+        }
+        self.ghost = None;
+        self.race_text = if self.mode == GameMode::Words {
+            random_words(WORDS_PER_RACE)
+        } else if self.mode.time_limit().is_some() {
+            // Timed modes chain passages so the text never runs out.
+            let parts: Vec<String> = (0..10).map(|_| {
+                let i = self.random_passage();
+                self.passages[i].clone()
+            }).collect();
+            parts.join(" ")
+        } else {
+            let i = self.random_passage();
+            self.passages[i].clone()
+        };
+        self.restart(now);
+    }
+
+    fn start_mode(&mut self, mode: GameMode, now: f64) {
+        if let Some(why) = mode.locked() {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast(&format!("{}: {why}.", mode.label()), now);
+            return;
+        }
+        self.ui_sound(UiSound::Select, 1.0);
+        self.mode = mode;
+        self.new_passage(now);
+    }
+
+    /// Race against the recorded run `timestamp`, on its text and rules.
+    fn start_ghost(&mut self, timestamp: u64, now: f64) {
+        let Some(replay) = self.replays.get(timestamp) else {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("That race has no replay.", now);
+            return;
+        };
+        self.mode = GameMode::Ghost;
+        self.race_text = replay.text.clone();
+        self.ghost = Some(GhostRun { head: Playhead::new(&replay), replay });
+        self.restart(now);
+    }
+
+    /// Watch the recorded race `timestamp`.
+    fn open_replay(&mut self, timestamp: u64, number: Option<usize>, now: f64) {
+        let Some(replay) = self.replays.get(timestamp) else {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("No replay for this race. Races are recorded from now on.", now);
+            return;
+        };
+        self.ui_sound(UiSound::Select, 1.0);
+        let (samples, mistakes) = replay.analyse();
+        self.replay_view = Some(ReplayView {
+            head: Playhead::new(&replay),
+            replay,
+            t: 0.0,
+            playing: true,
+            speed: 1.0,
+            samples,
+            mistakes,
+            back: self.screen.clone(),
+            number,
+        });
+        self.navigate(Screen::Replay, Vec2::X, now);
+    }
+
+    fn close_replay(&mut self, now: f64) {
+        self.ui_sound(UiSound::Back, 1.0);
+        let back = self.replay_view.take().map_or(Screen::Home, |v| v.back);
+        // Back to results without replaying their entrance lock and XP animation.
+        if matches!(back, Screen::Results(_)) {
+            self.set_screen(back, -Vec2::X, now - XP_ANIM - 1.0);
+        } else {
+            self.navigate(back, -Vec2::X, now);
+        }
+    }
+
+    /// Open a sub-menu on the Play screen.
+    fn play_open(&mut self, group: Group, now: f64) {
+        self.play_path.push(group);
+        self.play_selected = 0;
+        self.play_page_since = now;
+        self.play_dir = 1.0;
+    }
+
+    /// Go back to the menu at `depth` (1 = the top Singleplayer / Multiplayer
+    /// menu); 0 leaves to home.
+    fn play_back_to(&mut self, depth: usize, now: f64) {
+        if depth == 0 {
+            self.go_home(now);
+            return;
+        }
+        if depth >= self.play_path.len() {
+            return;
+        }
+        let child = self.play_path[depth];
+        self.play_path.truncate(depth);
+        let parent = self.play_path[depth - 1];
+        self.play_selected = parent.entries().iter().position(|e| *e == Entry::Group(child)).unwrap_or(0);
+        self.play_page_since = now;
+        self.play_dir = -1.0;
+        self.ui_sound(UiSound::Back, 1.0);
+    }
+
+    fn play_activate(&mut self, entry: Entry, now: f64) {
+        match entry {
+            Entry::Group(g) => {
+                self.ui_sound(UiSound::Select, 1.0);
+                self.play_open(g, now);
+            }
+            Entry::Mode(m) => self.start_mode(m, now),
+            Entry::Online(..) => {
+                self.ui_sound(UiSound::Back, 0.9);
+                self.toast(&format!("{}: {}.", entry.label(), entry.locked().unwrap_or("not ready")), now);
+            }
+        }
+    }
+
+    fn open_play(&mut self, root: Group, now: f64) {
+        self.ui_sound(UiSound::Select, 1.0);
+        self.play_path = vec![root];
+        self.play_selected = 0;
+        self.play_page_since = now;
+        self.play_dir = 1.0;
+        self.navigate(Screen::Play, Vec2::X, now);
+    }
+
+    fn change_ui_scale(&mut self, scale: f32, now: f64) {
+        let scale = (scale * 20.0).round() / 20.0;
+        let scale = scale.clamp(crate::settings::UI_SCALE_MIN, crate::settings::UI_SCALE_MAX);
+        if scale != self.settings.ui_scale {
+            self.settings.ui_scale = scale;
+            self.ui_sound(UiSound::Adjust, 1.0);
+        }
+        self.toast(&format!("Interface scale {:.0}%", scale * 100.0), now);
+    }
+
+    fn restart(&mut self, now: f64) {
+        let limit = match &mut self.ghost {
+            Some(g) => {
+                g.head = Playhead::new(&g.replay);
+                g.replay.time_limit
+            }
+            None => self.mode.time_limit(),
+        };
+        self.race = match limit {
+            Some(limit) => Race::timed(&self.race_text, limit),
+            None => Race::new(&self.race_text),
+        };
+        let dir = if matches!(self.screen, Screen::Home) { Vec2::X } else { Vec2::Y };
+        self.navigate(Screen::Racing, dir, now);
+    }
+
+    /// 0: next race, 1: retry the same text, 2: watch the replay, 3: home.
+    fn results_action(&mut self, action: usize, now: f64) {
+        match action {
+            2 => match self.results_replay {
+                Some(ts) => self.open_replay(ts, Some(self.history.records.len()), now),
+                None => {
+                    self.ui_sound(UiSound::Back, 0.9);
+                    self.toast("This race couldn't be recorded.", now);
+                }
+            },
+            0 => {
+                self.ui_sound(UiSound::Select, 1.0);
+                self.new_passage(now);
+            }
+            1 => {
+                self.ui_sound(UiSound::Select, 1.0);
+                self.restart(now);
+            }
+            _ => self.go_home(now),
+        }
+    }
+
+    fn racing_now(&self) -> bool {
+        matches!(self.screen, Screen::Racing) && self.race.has_started() && !self.race.is_finished()
+    }
+
+    fn ui_sound(&mut self, sound: UiSound, pitch: f64) {
+        let s = &self.settings.sound;
+        if s.ui_sounds {
+            self.sfx.ui(sound, s.ui_volume, pitch);
+        }
+    }
+
+    fn toast(&mut self, text: &str, now: f64) {
+        self.toast = Some((text.to_string(), now));
+    }
+
+    fn activate_menu(&mut self, item: MenuItem, ctx: &egui::Context, now: f64) {
+        match item {
+            MenuItem::Singleplayer => self.open_play(Group::Singleplayer, now),
+            MenuItem::Multiplayer => self.open_play(Group::Multiplayer, now),
+            MenuItem::Stats => {
+                self.ui_sound(UiSound::Select, 1.0);
+                self.navigate(Screen::Stats, Vec2::X, now);
+            }
+            MenuItem::Settings => self.open_settings(now),
+            MenuItem::Quit => {
+                self.ui_sound(UiSound::Back, 1.0);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn activate_squad(&mut self, item: SquadItem, now: f64) {
+        match item {
+            SquadItem::Slot(_) | SquadItem::More => {
+                self.ui_sound(UiSound::Back, 0.9);
+                self.toast("Squads are coming with online play.", now);
+            }
+            SquadItem::Profile => {
+                self.ui_sound(UiSound::Select, 1.0);
+                self.navigate(Screen::Stats, Vec2::X, now);
+            }
+            SquadItem::Settings => self.open_settings(now),
+        }
+    }
+
+    // ---- input -------------------------------------------------------------
+
+    fn handle_input(&mut self, ctx: &egui::Context, now: f64) -> Vec<Nav> {
+        // Global shortcuts.
+        let (open_settings, quit, zoom) = ctx.input_mut(|i| {
+            let cmd = egui::Modifiers::COMMAND;
+            let zoom = if i.consume_key(cmd, egui::Key::Plus)
+                || i.consume_key(cmd, egui::Key::Equals)
+                || i.consume_key(cmd | egui::Modifiers::SHIFT, egui::Key::Equals)
+            {
+                Some(1)
+            } else if i.consume_key(cmd, egui::Key::Minus) {
+                Some(-1)
+            } else if i.consume_key(cmd, egui::Key::Num0) {
+                Some(0)
+            } else {
+                None
+            };
+            (
+                i.consume_key(cmd, egui::Key::Comma),
+                i.consume_key(cmd, egui::Key::Q),
+                zoom,
+            )
+        });
+        match zoom {
+            Some(0) => self.change_ui_scale(1.0, now),
+            Some(d) => self.change_ui_scale(self.settings.ui_scale + 0.1 * d as f32, now),
+            None => {}
+        }
+        if quit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if open_settings && !matches!(self.screen, Screen::Racing) {
+            self.open_settings(now);
+        }
+        if self.transition.is_some() {
+            return Vec::new();
+        }
+
+        if matches!(self.screen, Screen::Racing) {
+            self.race_input(ctx, now);
+            return Vec::new();
+        }
+
+        let navs = nav::collect(ctx);
+        if matches!(self.screen, Screen::Settings | Screen::Stats) {
+            // These screens handle their own navigation while drawing.
+            return navs;
+        }
+        for n in navs {
+            match self.screen {
+                Screen::Home => self.home_nav(n, ctx, now),
+                Screen::Play => self.play_nav(n, now),
+                // Ignore input right after a race ends, so keys still being
+                // pressed (a last backspace, a stray enter) don't leave the results.
+                Screen::Results(_) if now - self.screen_since < RESULTS_LOCK => {}
+                Screen::Results(_) => match n {
+                    // Only Esc leaves; backspace is too easy to hit while finishing.
+                    Nav::Back if !ctx.input(|i| i.key_pressed(egui::Key::Escape)) => {}
+                    Nav::Left | Nav::Right => {
+                        let step = if n == Nav::Right { 1 } else { RESULT_ACTIONS - 1 };
+                        self.results_focus = (self.results_focus + step) % RESULT_ACTIONS;
+                        self.ui_sound(UiSound::Move, 1.0);
+                    }
+                    Nav::Activate => self.results_action(self.results_focus, now),
+                    Nav::Shortcut(egui::Key::R, _) => self.results_action(1, now),
+                    Nav::Shortcut(egui::Key::W, _) => self.results_action(2, now),
+                    Nav::Back => self.go_home(now),
+                    _ => {}
+                },
+                Screen::Replay => self.replay_nav(n, now),
+                Screen::Racing | Screen::Settings | Screen::Stats => {}
+            }
+        }
+        Vec::new()
+    }
+
+    fn home_nav(&mut self, n: Nav, ctx: &egui::Context, now: f64) {
+        let menu_len = MenuItem::ALL.len();
+        let squad_len = self.squad_items.len().max(1);
+        match (self.home_focus, n) {
+            (_, Nav::Shortcut(egui::Key::F, _)) => {
+                self.home_focus = if self.home_focus == HomeFocus::Squad { HomeFocus::Menu } else { HomeFocus::Squad };
+                self.squad_selected = self.squad_selected.min(squad_len - 1);
+                self.ui_sound(UiSound::Move, 1.08);
+            }
+            (_, Nav::Shortcut(egui::Key::P | egui::Key::R, _)) => self.activate_menu(MenuItem::Singleplayer, ctx, now),
+            (_, Nav::Shortcut(egui::Key::M, _)) => self.activate_menu(MenuItem::Multiplayer, ctx, now),
+            (_, Nav::Shortcut(egui::Key::S, _)) => self.activate_menu(MenuItem::Stats, ctx, now),
+            (_, Nav::Shortcut(egui::Key::Comma, _)) => self.activate_menu(MenuItem::Settings, ctx, now),
+            (_, Nav::Shortcut(egui::Key::Q, _)) => self.activate_menu(MenuItem::Quit, ctx, now),
+
+            (HomeFocus::Menu, Nav::Down) => {
+                self.menu_selected = (self.menu_selected + 1) % menu_len;
+                self.ui_sound(UiSound::Move, 0.97);
+            }
+            (HomeFocus::Menu, Nav::Up) if self.menu_selected == 0 => {
+                // Moving up from the first item reaches the squad bar above.
+                self.home_focus = HomeFocus::Squad;
+                self.squad_selected = squad_len.saturating_sub(2).min(squad_len - 1);
+                self.ui_sound(UiSound::Move, 1.08);
+            }
+            (HomeFocus::Menu, Nav::Up) => {
+                self.menu_selected -= 1;
+                self.ui_sound(UiSound::Move, 1.03);
+            }
+            (HomeFocus::Menu, Nav::Activate | Nav::Right) => {
+                self.activate_menu(MenuItem::ALL[self.menu_selected], ctx, now);
+            }
+
+            (HomeFocus::Squad, Nav::Left) => {
+                self.squad_selected = self.squad_selected.saturating_sub(1);
+                self.ui_sound(UiSound::Move, 0.97);
+            }
+            (HomeFocus::Squad, Nav::Right) => {
+                self.squad_selected = (self.squad_selected + 1).min(squad_len - 1);
+                self.ui_sound(UiSound::Move, 1.03);
+            }
+            (HomeFocus::Squad, Nav::Activate) => {
+                if let Some(&item) = self.squad_items.get(self.squad_selected) {
+                    self.activate_squad(item, now);
+                }
+            }
+            (HomeFocus::Squad, Nav::Down | Nav::Back) => {
+                self.home_focus = HomeFocus::Menu;
+                self.ui_sound(UiSound::Move, 0.95);
+            }
+            _ => {}
+        }
+    }
+
+    fn play_nav(&mut self, n: Nav, now: f64) {
+        let Some(&group) = self.play_path.last() else {
+            self.go_home(now);
+            return;
+        };
+        let entries = group.entries();
+        let len = entries.len();
+        let tiles = shows_tiles(group);
+        let (next, prev) = if tiles { (Nav::Right, Nav::Left) } else { (Nav::Down, Nav::Up) };
+        match n {
+            _ if n == next || (tiles && n == Nav::Down) => {
+                self.play_selected = (self.play_selected + 1) % len;
+                self.ui_sound(UiSound::Move, 0.97);
+            }
+            _ if n == prev || (tiles && n == Nav::Up) => {
+                self.play_selected = (self.play_selected + len - 1) % len;
+                self.ui_sound(UiSound::Move, 1.03);
+            }
+            Nav::Activate | Nav::Right => self.play_activate(entries[self.play_selected.min(len - 1)], now),
+            Nav::Back | Nav::Left => self.play_back_to(self.play_path.len() - 1, now),
+            Nav::Shortcut(key, m) if !m.ctrl && !m.alt => {
+                if let Some(i) = number_index(key).filter(|&i| i < len) {
+                    self.play_selected = i;
+                    self.play_activate(entries[i], now);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn race_input(&mut self, ctx: &egui::Context, now: f64) {
+        let events = ctx.input(|i| i.events.clone());
+        for event in events {
+            match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => match key {
+                    egui::Key::Tab => self.new_passage(now),
+                    // First Esc resets the race, a second one goes home.
+                    egui::Key::Escape if self.race.has_started() => self.restart(now),
+                    egui::Key::Escape => self.go_home(now),
+                    egui::Key::Backspace if modifiers.ctrl || modifiers.alt => self.race.delete_word(now),
+                    egui::Key::Backspace => self.race.backspace(now),
+                    _ => {}
+                },
+                egui::Event::Text(text) => {
+                    for c in text.chars() {
+                        if self.race.type_char(c, now) == Keystroke::Wrong {
+                            self.last_error_at = now;
+                            let s = &self.settings.sound;
+                            if s.error_sound {
+                                self.sfx.error(s.style, s.volume);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        self.race.tick(now);
+        if let Some(result) = self.race.result() {
+            let xp_before = self.history.xp();
+            let mut timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            // Replays are named by timestamp, so two races can't share one.
+            if let Some(last) = self.history.records.last() {
+                timestamp = timestamp.max(last.timestamp + 1);
+            }
+            self.history.push(RaceRecord {
+                timestamp,
+                passage: self.passage,
+                wpm: result.wpm,
+                accuracy: result.accuracy,
+                seconds: result.seconds,
+                mode: self.mode.id().to_string(),
+            });
+            self.results_xp = (xp_before, self.history.xp());
+            self.results_replay = None;
+            if !result.inputs.is_empty() {
+                let replay = Replay {
+                    version: crate::replay::VERSION,
+                    timestamp,
+                    mode: self.mode.id().to_string(),
+                    name: self.username.clone(),
+                    text: self.race_text.clone(),
+                    time_limit: self.race.time_limit(),
+                    wpm: result.wpm,
+                    accuracy: result.accuracy,
+                    seconds: result.seconds,
+                    inputs: result.inputs.clone(),
+                };
+                self.replays.save(&replay, &self.history);
+                self.results_replay = self.replays.has(timestamp).then_some(timestamp);
+            }
+            self.results_focus = 0;
+            self.ui_sound(UiSound::Select, 1.12);
+            self.navigate(Screen::Results(result), Vec2::Y, now);
+        }
+    }
+
+    // ---- per-frame upkeep --------------------------------------------------
+
+    /// Apply palette / font changes and save settings shortly after edits.
+    fn sync_settings(&mut self, ctx: &egui::Context, now: f64, closing: bool) {
+        if self.applied_palette.as_ref() != Some(&self.settings.palette) {
+            apply_style(ctx, &self.settings.palette);
+            self.applied_palette = Some(self.settings.palette.clone());
+        }
+        if (ctx.zoom_factor() - self.settings.ui_scale).abs() > 1e-3 {
+            ctx.set_zoom_factor(self.settings.ui_scale);
+        }
+        if self.applied_fonts.as_ref() != Some(&self.settings.fonts) {
+            fonts::apply(ctx, Some(&self.font_library), &self.settings.fonts);
+            self.applied_fonts = Some(self.settings.fonts.clone());
+        }
+        if self.settings != self.saved_settings {
+            let since = *self.settings_changed_at.get_or_insert(now);
+            if closing || now - since > 0.6 {
+                self.settings.save();
+                self.saved_settings = self.settings.clone();
+                self.settings_changed_at = None;
+            }
+        }
+    }
+
+    fn paint_background(&mut self, ctx: &egui::Context, dt: f32) {
+        let bg = &self.settings.background;
+        let calm_target = if bg.calm_while_racing && self.racing_now() { 0.35 } else { 1.0 };
+        self.bg_calm += (calm_target - self.bg_calm) * (1.0 - (-dt * 1.5).exp());
+        if bg.animated && !self.settings.reduce_motion {
+            self.bg_phase += dt * bg.speed * (0.3 + 0.7 * self.bg_calm);
+        }
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        background::paint(
+            &painter,
+            ctx.content_rect(),
+            &background::Params {
+                palette: &self.settings.palette,
+                phase: self.bg_phase,
+                intensity: bg.intensity * self.bg_calm,
+            },
+        );
+    }
+
+    /// Offset and opacity of the screen being drawn this frame.
+    fn screen_motion(&self, now: f64) -> (Vec2, f32) {
+        if self.settings.reduce_motion {
+            return (Vec2::ZERO, 1.0);
+        }
+        if let Some(tr) = &self.transition {
+            let p = ((now - tr.started) / TRANSITION_OUT) as f32;
+            return (-tr.dir * ease_in(p) * SLIDE, 1.0 - ease_in(p));
+        }
+        let p = ((now - self.screen_since) / TRANSITION_IN) as f32;
+        let e = ease_out(p);
+        (self.enter_dir * (1.0 - e) * SLIDE, e)
+    }
+}
+
+impl eframe::App for TypeFever {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        widgets::set_glow(ui.ctx(), self.settings.selection_glow && !self.settings.reduce_motion);
+        let ctx = ui.ctx().clone();
+        let (now, dt, closing) =
+            ui.input(|i| (i.time, i.stable_dt.min(0.1), i.viewport().close_requested()));
+
+        if let Some(tr) = &self.transition {
+            if now - tr.started >= TRANSITION_OUT {
+                let tr = self.transition.take().unwrap();
+                self.set_screen(tr.to, tr.dir, now);
+            }
+        }
+        self.sync_settings(&ctx, now, closing);
+        let settings_nav = self.handle_input(&ctx, now);
+        self.paint_background(&ctx, dt);
+
+        egui::Panel::top("top_bar")
+            .frame(egui::Frame::new().inner_margin(Margin { left: 24, right: 20, top: 14, bottom: 4 }))
+            .show_separator_line(false)
+            .show(ui, |ui| self.top_bar(ui, now));
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().inner_margin(Margin { left: 24, right: 24, top: 8, bottom: 16 }))
+            .show(ui, |ui| {
+                let (offset, alpha) = self.screen_motion(now);
+                ui.multiply_opacity(alpha);
+                let rect = ui.available_rect_before_wrap().translate(offset);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| match self.screen {
+                    Screen::Home => self.home_screen(ui, now),
+                    Screen::Play => centered(ui, PAGE_WIDTH, |ui| self.play_screen(ui, now)),
+                    Screen::Racing => centered(ui, CONTENT_WIDTH, |ui| self.race_screen(ui, now)),
+                    Screen::Results(_) => centered(ui, CONTENT_WIDTH, |ui| self.results_screen(ui, now)),
+                    Screen::Stats => centered(ui, PAGE_WIDTH, |ui| self.stats_screen(ui, &settings_nav, now)),
+                    Screen::Replay => centered(ui, CONTENT_WIDTH, |ui| self.replay_screen(ui, now)),
+                    Screen::Settings => centered(ui, PAGE_WIDTH, |ui| {
+                        let pal = self.pal().clone();
+                        ui.add_space(12.0);
+                        if breadcrumbs(ui, &pal, &[(icon::HOUSE, "Home"), (icon::GEAR_SIX, "Settings")], "back") == Some(0) {
+                            self.go_home(now);
+                        }
+                        ui.add_space(20.0);
+                        let out = self.settings_screen.ui(ui, &mut self.settings, &self.font_library, &settings_nav);
+                        for s in out.sounds {
+                            self.ui_sound(s, 1.0);
+                        }
+                        if out.preview_error {
+                            let s = &self.settings.sound;
+                            self.sfx.error(s.style, s.volume.max(0.3));
+                        }
+                        if out.back {
+                            self.go_home(now);
+                        }
+                    }),
+                });
+            });
+
+        self.paint_toast(&ctx, now);
+
+        // Typing and transitions need every frame; the slow background alone
+        // looks the same at ~30 fps and costs far less CPU.
+        let animating_ui = self.racing_now()
+            || self.transition.is_some()
+            || now - self.screen_since < TRANSITION_IN + 0.1
+            || (matches!(self.screen, Screen::Results(_)) && now - self.screen_since < XP_ANIM + 0.4)
+            || (matches!(self.screen, Screen::Replay) && self.replay_view.as_ref().is_some_and(|v| v.playing))
+            || self.toast.is_some();
+        if animating_ui {
+            ctx.request_repaint();
+        } else if self.settings.background.animated && !self.settings.reduce_motion {
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+    }
+}
+
+/// Lays out `add` in a column of at most `max_width`, centered.
+fn centered(ui: &mut egui::Ui, max_width: f32, add: impl FnOnce(&mut egui::Ui)) {
+    let width = ui.available_width().min(max_width);
+    let side = ((ui.available_width() - width) / 2.0).max(0.0);
+    ui.horizontal_top(|ui| {
+        ui.add_space(side);
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            add(ui);
+        });
+    });
+}
+
+// ---- top bar & squad -------------------------------------------------------
+
+impl TypeFever {
+    fn top_bar(&mut self, ui: &mut egui::Ui, now: f64) {
+        let pal = self.pal().clone();
+        // Calm the top bar down while typing.
+        let calm = ui.ctx().animate_bool_with_time(egui::Id::unique("bar_calm"), self.racing_now(), 0.4);
+        ui.multiply_opacity(1.0 - 0.65 * calm);
+
+        let width = ui.available_width();
+        // Fewer squad slots as the window narrows.
+        let slots = if width >= 1100.0 { 3 } else if width >= 860.0 { 2 } else if width >= 640.0 { 1 } else { 0 };
+        let show_name = width >= 520.0;
+        let mut items: Vec<SquadItem> = (0..slots).map(SquadItem::Slot).collect();
+        if width >= 420.0 {
+            items.push(SquadItem::More);
+        }
+        items.push(SquadItem::Profile);
+        items.push(SquadItem::Settings);
+        self.squad_items = items.clone();
+        self.squad_selected = self.squad_selected.min(items.len() - 1);
+        let squad_focused = matches!(self.screen, Screen::Home) && self.home_focus == HomeFocus::Squad;
+
+        let tile = 52.0;
+        let gap = 8.0;
+        let profile_w = if show_name { tile + 150.0 + tile } else { tile };
+        let squad_w: f32 = items
+            .iter()
+            .map(|i| match i {
+                SquadItem::Profile => profile_w + 16.0,
+                SquadItem::Settings => 0.0,
+                _ => tile + gap,
+            })
+            .sum::<f32>()
+            + 20.0;
+
+        ui.horizontal(|ui| {
+            // Logo (click to go home).
+            let galley = ui.painter().layout_job(logo_job(&pal, 24.0));
+            let (rect, resp) = ui.allocate_exact_size(galley.size() + Vec2::new(0.0, 18.0), Sense::click());
+            ui.painter().galley(rect.min + Vec2::new(0.0, 18.0), galley, pal.text.color());
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !matches!(self.screen, Screen::Home) {
+                self.go_home(now);
+            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                let mut clicked = None;
+
+                // Settings box, separate from the squad group.
+                let (gear_rect, gear) = ui.allocate_exact_size(Vec2::splat(tile + 12.0), Sense::click());
+                let gear_sel = squad_focused && self.squad_selected == items.len() - 1;
+                let hover = gear.hovered();
+                ui.painter().rect(
+                    gear_rect,
+                    14.0,
+                    pal.card.alpha(if hover { 0.95 } else { 0.8 }),
+                    Stroke::new(1.0, pal.text.alpha(0.06)),
+                    StrokeKind::Inside,
+                );
+                let spin = ui.ctx().animate_bool_with_time(egui::Id::unique("gear_hover"), hover || gear_sel, 0.25);
+                let gear_galley = ui.painter().layout_no_wrap(icon::GEAR_SIX.to_string(), FontId::proportional(24.0), pal.text.color());
+                let shape = egui::epaint::TextShape::new(gear_rect.center() - gear_galley.size() / 2.0, gear_galley, pal.text.color())
+                    .with_angle_and_anchor(spin * std::f32::consts::FRAC_PI_4, Align2::CENTER_CENTER);
+                ui.painter().add(shape);
+                widgets::focus_ring(ui.painter(), gear_rect, 14.0, if gear_sel { 1.0 } else { 0.0 }, &pal);
+                if gear.on_hover_text("Settings (ctrl+,)").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    clicked = Some(SquadItem::Settings);
+                }
+                ui.add_space(10.0);
+
+                // Squad group card.
+                let (group, _) = ui.allocate_exact_size(Vec2::new(squad_w, tile + 12.0), Sense::hover());
+                ui.painter().rect(group, 16.0, pal.card.alpha(0.8), Stroke::new(1.0, pal.text.alpha(0.06)), StrokeKind::Inside);
+                let mut x = group.left() + 10.0;
+                let y = group.top() + 6.0;
+                for (i, item) in items.iter().enumerate() {
+                    let selected = squad_focused && i == self.squad_selected;
+                    let r = match item {
+                        SquadItem::Settings => continue,
+                        SquadItem::Profile => Rect::from_min_size(Pos2::new(x + 8.0, y), Vec2::new(profile_w, tile)),
+                        _ => Rect::from_min_size(Pos2::new(x, y), Vec2::splat(tile)),
+                    };
+                    let resp = ui.interact(r, egui::Id::unique(("squad", i)), Sense::click());
+                    match item {
+                        SquadItem::Slot(_) => {
+                            widgets::empty_slot(ui.painter(), r, &pal);
+                            x += tile + gap;
+                        }
+                        SquadItem::More => {
+                            ui.painter().rect(r, 10.0, pal.background.alpha(0.4), Stroke::new(1.0, pal.text_dim.alpha(0.35)), StrokeKind::Inside);
+                            ui.painter().text(r.center() - Vec2::new(0.0, 8.0), Align2::CENTER_CENTER, icon::USERS_THREE, FontId::proportional(20.0), pal.text_dim.color());
+                            ui.painter().text(r.center() + Vec2::new(0.0, 13.0), Align2::CENTER_CENTER, "squad", FontId::proportional(10.0), pal.text_dim.color());
+                            x += tile + gap;
+                            // Divider before the profile.
+                            ui.painter().line_segment(
+                                [Pos2::new(x + 3.0, group.top() + 12.0), Pos2::new(x + 3.0, group.bottom() - 12.0)],
+                                Stroke::new(1.0, pal.text_dim.alpha(0.3)),
+                            );
+                        }
+                        SquadItem::Profile => {
+                            self.paint_profile(ui, r, &pal, show_name);
+                            x += profile_w + 16.0;
+                        }
+                        SquadItem::Settings => {}
+                    }
+                    widgets::focus_ring(ui.painter(), r, 10.0, if selected { 1.0 } else { 0.0 }, &pal);
+                    let tip = match item {
+                        SquadItem::Slot(_) | SquadItem::More => "Squads: coming with online play",
+                        SquadItem::Profile => "Your profile and stats",
+                        SquadItem::Settings => "",
+                    };
+                    if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        clicked = Some(*item);
+                    }
+                }
+                if let Some(item) = clicked {
+                    self.activate_squad(item, now);
+                }
+
+                // Keyboard hint under the squad bar.
+                if matches!(self.screen, Screen::Home) && width >= 520.0 {
+                    let hint = if squad_focused { "h l  move   enter  open   esc  back" } else { "focus squad" };
+                    let hint_key = "f";
+                    let pos = Pos2::new(group.left() + 10.0, group.bottom() + 12.0);
+                    let badge = key_badge(ui.painter(), pos, Align2::LEFT_CENTER, hint_key, &pal);
+                    ui.painter().text(
+                        Pos2::new(badge.right() + 8.0, pos.y),
+                        Align2::LEFT_CENTER,
+                        hint,
+                        FontId::proportional(size::CAPTION),
+                        pal.text_dim.color(),
+                    );
+                }
+            });
+        });
+        ui.add_space(18.0);
+    }
+
+    fn paint_profile(&self, ui: &egui::Ui, r: Rect, pal: &Palette, show_name: bool) {
+        let painter = ui.painter();
+        let tile = r.height();
+        let av = Rect::from_min_size(r.min, Vec2::splat(tile));
+        let initials: String = self.username.chars().take(2).collect::<String>().to_uppercase();
+        widgets::avatar(painter, av, &initials, pal, 0);
+        if !show_name {
+            return;
+        }
+        let (level, progress) = self.history.level();
+        let tx = av.right() + 12.0;
+        painter.text(Pos2::new(tx, r.top() + 15.0), Align2::LEFT_CENTER, &self.username, FontId::proportional(size::LABEL), pal.text.color());
+        painter.text(
+            Pos2::new(tx, r.top() + 35.0),
+            Align2::LEFT_CENTER,
+            format!("Lvl {level}"),
+            FontId::proportional(12.0),
+            pal.text_dim.color(),
+        );
+        // XP bar to the next level.
+        let bar = Rect::from_min_size(Pos2::new(tx + 46.0, r.top() + 33.0), Vec2::new(80.0, 4.0));
+        painter.rect_filled(bar, 2.0, pal.text_dim.alpha(0.25));
+        painter.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * progress, 4.0)), 2.0, pal.accent.color());
+        // Rank badge (no ranked play yet).
+        let rank = Rect::from_min_size(Pos2::new(r.right() - tile, r.top()), Vec2::splat(tile));
+        painter.rect(rank, 10.0, pal.background.alpha(0.4), Stroke::new(1.0, pal.text_dim.alpha(0.35)), StrokeKind::Inside);
+        painter.text(rank.center() - Vec2::new(0.0, 7.0), Align2::CENTER_CENTER, icon::TROPHY, FontId::proportional(18.0), pal.text_dim.color());
+        painter.text(rank.center() + Vec2::new(0.0, 13.0), Align2::CENTER_CENTER, "unranked", FontId::proportional(9.0), pal.text_dim.color());
+    }
+
+    fn paint_toast(&mut self, ctx: &egui::Context, now: f64) {
+        let Some((text, since)) = &self.toast else { return };
+        let age = (now - since) as f32;
+        if age > 2.6 {
+            self.toast = None;
+            return;
+        }
+        let alpha = (age / 0.2).min(1.0) * ((2.6 - age) / 0.4).min(1.0);
+        let pal = self.pal();
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("toast")));
+        let screen = ctx.content_rect();
+        let label = format!("{}  {text}", icon::INFO);
+        let galley = painter.layout_no_wrap(label, FontId::proportional(size::BODY), pal.text.alpha(alpha));
+        let size = galley.size() + Vec2::new(28.0, 16.0);
+        let rect = Rect::from_center_size(Pos2::new(screen.center().x, screen.bottom() - 40.0 + 10.0 * (1.0 - alpha)), size);
+        painter.rect(rect, 12.0, pal.card.alpha(0.95 * alpha), Stroke::new(1.0, pal.accent.alpha(0.5 * alpha)), StrokeKind::Inside);
+        painter.galley(rect.min + Vec2::new(14.0, 8.0), galley, pal.text.color());
+    }
+}
+
+// ---- screens ---------------------------------------------------------------
+
+impl TypeFever {
+    fn home_screen(&mut self, ui: &mut egui::Ui, now: f64) {
+        let pal = self.pal().clone();
+        let avail = ui.available_size();
+        let stacked = avail.x < STACK_BELOW;
+        let menu_focused = self.home_focus == HomeFocus::Menu;
+        let mut clicked = None;
+        let mut hovered: Option<usize> = None;
+        let mut hover_sound = false;
+        let menu_selected = self.menu_selected;
+
+        let mut left = |ui: &mut egui::Ui| {
+            for (i, item) in MenuItem::ALL.into_iter().enumerate() {
+                let resp = list_row(ui, &pal, item.glyph(), item.label(), item.hint(), Some(item.key()), None, menu_focused && i == menu_selected);
+                if widgets::hover_started(ui.ctx(), &resp) {
+                    hovered = Some(i);
+                    hover_sound = true;
+                }
+                if resp.clicked() {
+                    clicked = Some(item);
+                }
+                ui.add_space(6.0);
+            }
+        };
+
+        if stacked {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space((avail.y * 0.04).min(30.0));
+                centered(ui, 560.0, |ui| {
+                    widgets::card(&pal).inner_margin(Margin::same(14)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        left(ui);
+                    });
+                    ui.add_space(16.0);
+                    home_panel(ui, &pal, 360.0);
+                });
+            });
+        } else {
+            let top = (avail.y * 0.14).clamp(12.0, 140.0);
+            let height = (avail.y - top - 24.0).clamp(440.0, 640.0);
+            ui.add_space(top);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(Vec2::new(340.0, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    widgets::card(&pal).inner_margin(Margin::same(14)).show(ui, |ui| {
+                        ui.set_min_size(Vec2::new(ui.available_width(), height - 28.0));
+                        left(ui);
+                    });
+                });
+                ui.add_space(28.0);
+                let w = ui.available_width();
+                ui.allocate_ui_with_layout(Vec2::new(w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    home_panel(ui, &pal, height);
+                });
+            });
+        }
+
+        if hover_sound {
+            self.ui_sound(UiSound::Hover, 1.0);
+        }
+        if let Some(i) = hovered {
+            self.home_focus = HomeFocus::Menu;
+            self.menu_selected = i;
+        }
+        if let Some(item) = clicked {
+            self.activate_menu(item, ui.ctx(), now);
+        }
+    }
+
+    /// Play: breadcrumbs on top, then the open menu: big tiles when it only
+    /// holds sub-menus, otherwise a list with the highlighted entry's details.
+    fn play_screen(&mut self, ui: &mut egui::Ui, now: f64) {
+        let pal = self.pal().clone();
+        let Some(&group) = self.play_path.last() else { return };
+        let page_t = if self.settings.reduce_motion { 1.0 } else { ease_out(((now - self.play_page_since) / TRANSITION_IN) as f32) };
+        let page_dir = self.play_dir;
+
+        // ---- breadcrumbs
+        ui.add_space(12.0);
+        let mut crumbs = vec![(icon::HOUSE, "Home")];
+        crumbs.extend(self.play_path.iter().map(|g| (g.glyph(), g.label())));
+        let back_hint = match self.play_path.len() {
+            1 => "home".to_string(),
+            n => self.play_path[n - 2].label().to_lowercase(),
+        };
+        let crumb_clicked = breadcrumbs(ui, &pal, &crumbs, &back_hint);
+        ui.add_space(20.0);
+
+        // ---- body, sliding in from the side it came from
+        ui.multiply_opacity(page_t);
+        let body = ui.available_rect_before_wrap().translate(Vec2::new(page_dir * (1.0 - page_t) * 28.0, 0.0));
+        let entries = group.entries();
+        let selected = self.play_selected.min(entries.len() - 1);
+        let mut hovered = None;
+        let mut activate = None;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+            if shows_tiles(group) {
+                let (h, c) = group_tiles(ui, &pal, entries, selected);
+                hovered = h;
+                activate = c;
+                return;
+            }
+            let avail = ui.available_size();
+            let stacked = avail.x < STACK_BELOW;
+            let height = (avail.y - 16.0).clamp(420.0, 720.0);
+            let mut list = |ui: &mut egui::Ui| {
+                for (i, entry) in entries.iter().enumerate() {
+                    let trailing = match entry {
+                        Entry::Group(_) => Some(icon::CARET_RIGHT),
+                        _ => entry.locked().map(|_| icon::LOCK_SIMPLE),
+                    };
+                    let resp = list_row(ui, &pal, entry.glyph(), entry.label(), entry.hint(), Some(NUMBER_KEYS[i]), trailing, i == selected);
+                    if widgets::hover_started(ui.ctx(), &resp) {
+                        hovered = Some(i);
+                    }
+                    if resp.clicked() {
+                        activate = Some(i);
+                    }
+                    ui.add_space(6.0);
+                }
+            };
+            let mut start_clicked = false;
+            if stacked {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    widgets::card(&pal).inner_margin(Margin::same(14)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        list(ui);
+                    });
+                    ui.add_space(16.0);
+                    start_clicked = entry_panel(ui, &pal, entries[selected], &self.history, 420.0);
+                });
+            } else {
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(Vec2::new(380.0, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        widgets::card(&pal).inner_margin(Margin::same(14)).show(ui, |ui| {
+                            ui.set_min_size(Vec2::new(ui.available_width(), height - 28.0));
+                            list(ui);
+                        });
+                    });
+                    ui.add_space(24.0);
+                    let w = ui.available_width();
+                    ui.allocate_ui_with_layout(Vec2::new(w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        start_clicked = entry_panel(ui, &pal, entries[selected], &self.history, height);
+                    });
+                });
+            }
+            if start_clicked {
+                activate = Some(selected);
+            }
+        });
+
+        if let Some(i) = hovered {
+            self.ui_sound(UiSound::Hover, 1.0);
+            self.play_selected = i;
+        }
+        if let Some(i) = activate {
+            self.play_selected = i;
+            self.play_activate(entries[i], now);
+        }
+        if let Some(depth) = crumb_clicked {
+            self.play_back_to(depth, now);
+        }
+    }
+
+    /// The text card: typed text, caret, space marker, and the ghost's caret.
+    fn passage_card(&self, ui: &mut egui::Ui, pal: &Palette, race: &Race, now: f64, ghost_at: Option<usize>, shake: f32) {
+        let pal = pal.clone();
+        let timed = race.time_limit().is_some();
+        let look = &self.settings.race;
+        let narrow = ui.available_width() < 520.0;
+        widgets::card(&pal)
+            .fill(pal.card.alpha(0.9))
+            .inner_margin(Margin::same(if narrow { 16 } else { 28 }))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let job = passage_job(race, &pal, self.settings.fonts.passage_size, ui.available_width());
+                let galley = ui.painter().layout_job(job);
+                // After a space at a wrap, the caret belongs at the start of the next line.
+                let cursor = galley.pos_from_cursor(next_row_cursor(race.typed_len()));
+                let ctx = ui.ctx().clone();
+
+                // Timed modes have a long text: show three lines that follow the caret.
+                let line_h = (self.settings.fonts.passage_size * 1.6).round();
+                let (view_h, scroll) = if timed {
+                    let line = (cursor.min.y / line_h).floor();
+                    let target = ((line - 1.0).max(0.0) * line_h).min((galley.size().y - 3.0 * line_h).max(0.0));
+                    (3.0 * line_h, ctx.animate_value_with_time(egui::Id::unique("passage_scroll"), target, 0.18))
+                } else {
+                    (galley.size().y, 0.0)
+                };
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(galley.size().x, view_h), Sense::hover());
+                let origin = rect.min + Vec2::new(shake, -scroll);
+                let painter = ui.painter().with_clip_rect(rect.expand2(Vec2::new(8.0, 0.0)));
+                let glide = if look.smooth_caret && !self.settings.reduce_motion { 0.07 } else { 0.0 };
+                let cx = ctx.animate_value_with_time(egui::Id::unique("caret_x"), cursor.min.x, glide);
+                let cy = ctx.animate_value_with_time(egui::Id::unique("caret_y"), cursor.min.y, glide);
+                let blink_on = race.has_started() || !look.caret_blink || (now * 2.0).fract() < 0.5;
+                // Width of the letter under the caret, for block and underline carets.
+                let next_glyph = galley.pos_from_cursor(CCursor::new(race.typed_len() + 1));
+                let glyph_w = if (next_glyph.min.y - cursor.min.y).abs() < 1.0 && next_glyph.min.x > cursor.min.x {
+                    next_glyph.min.x - cursor.min.x
+                } else {
+                    self.settings.fonts.passage_size * 0.5
+                };
+                let caret_w = ctx.animate_value_with_time(egui::Id::unique("caret_w"), glyph_w, glide);
+                // A space you still have to type is invisible, and at the end of
+                // a line it looks like the next word comes straight away. Mark it
+                // with a small "⎵" so it's clear a space is next.
+                if look.space_marker && !race.is_finished() && race.text().get(race.typed_len()) == Some(&' ') {
+                    // Mid-line the marker fills the space itself; at the end of a
+                    // line there's room, so it can be a bit wider.
+                    let next = galley.pos_from_cursor(CCursor::new(race.typed_len() + 1));
+                    // The space at a wrap stays on its row, so look at the letter after it.
+                    let after = galley.pos_from_cursor(CCursor::new(race.typed_len() + 2));
+                    let line_end = after.min.y > cursor.min.y + 1.0;
+                    let w = if line_end { self.settings.fonts.passage_size * 0.5 } else { (next.min.x - cursor.min.x - 4.0).max(4.0) };
+                    let base = origin.y + cursor.max.y - cursor.height() * 0.2;
+                    let l = origin.x + cursor.min.x + if line_end { 4.0 } else { 2.0 };
+                    let r = l + w;
+                    let tick = cursor.height() * 0.14;
+                    let stroke = Stroke::new(2.0, pal.accent.alpha(0.85));
+                    painter.line(vec![Pos2::new(l, base - tick), Pos2::new(l, base), Pos2::new(r, base), Pos2::new(r, base - tick)], stroke);
+                }
+                if blink_on && !race.is_finished() {
+                    let h = cursor.height();
+                    match look.caret_style {
+                        CaretStyle::Line => {
+                            let caret = Rect::from_min_size(origin + Vec2::new(cx - 1.0, cy + 3.0), Vec2::new(2.5, h - 6.0));
+                            painter.rect_filled(caret, 1.0, pal.accent.color());
+                        }
+                        CaretStyle::Block => {
+                            // Drawn under the text, so the letter stays readable.
+                            let caret = Rect::from_min_size(origin + Vec2::new(cx, cy + 3.0), Vec2::new(caret_w, h - 6.0));
+                            painter.rect_filled(caret, 3.0, pal.accent.alpha(0.35));
+                        }
+                        CaretStyle::Underline => {
+                            let caret = Rect::from_min_size(origin + Vec2::new(cx, cy + h * 0.82), Vec2::new(caret_w, 3.0));
+                            painter.rect_filled(caret, 1.5, pal.accent.color());
+                        }
+                    }
+                }
+                // The ghost: a faint dashed caret wherever it has got to.
+                if let Some(at) = ghost_at.filter(|&a| a < race.text().len() && race.has_started()) {
+                    let g = galley.pos_from_cursor(next_row_cursor(at));
+                    let gx = ctx.animate_value_with_time(egui::Id::unique("ghost_x"), g.min.x, glide);
+                    let gy = ctx.animate_value_with_time(egui::Id::unique("ghost_y"), g.min.y, glide);
+                    let top = origin + Vec2::new(gx - 1.0, gy + 3.0);
+                    let h = g.height() - 6.0;
+                    let dash: f32 = 5.0;
+                    let mut y = 0.0;
+                    while y < h {
+                        let seg = Rect::from_min_size(top + Vec2::new(0.0, y), Vec2::new(2.0, dash.min(h - y)));
+                        painter.rect_filled(seg, 1.0, pal.accent.alpha(0.5));
+                        y += dash * 1.8;
+                    }
+                }
+                painter.galley(origin, galley, pal.text.color());
+            });
+    }
+
+    fn race_screen(&mut self, ui: &mut egui::Ui, now: f64) {
+        let pal = self.pal().clone();
+        // The ghost runs on your race's clock: it starts with your first key.
+        let ghost_t = if self.race.has_started() { self.race.elapsed(now) } else { -1.0 };
+        if let Some(g) = &mut self.ghost {
+            g.head.seek(&g.replay, ghost_t);
+        }
+        let race = &self.race;
+        ui.add_space(24.0);
+
+        let progress = ui.ctx().animate_value_with_time(egui::Id::unique("progress"), race.progress_at(now), 0.15);
+        let timed = race.time_limit().is_some();
+        let look = self.settings.race.clone();
+        if look.progress_bar {
+            let mut racers = vec![Racer {
+                name: &self.username,
+                seed: 0,
+                progress,
+                wpm: look.live_stats.then(|| race.wpm(now)),
+                you: true,
+            }];
+            if let Some(g) = &self.ghost {
+                let gt = g.head.now(&g.replay);
+                racers.push(Racer {
+                    name: "Ghost",
+                    seed: 1,
+                    progress: ui.ctx().animate_value_with_time(egui::Id::unique("ghost_progress"), g.head.race.progress_at(gt), 0.15),
+                    wpm: look.live_stats.then(|| g.head.race.wpm(gt)),
+                    you: false,
+                });
+            }
+            for r in &racers {
+                racer_row(ui, &pal, r);
+                ui.add_space(10.0);
+            }
+            ui.add_space(10.0);
+        } else {
+            ui.add_space(42.0);
+        }
+
+        let since_err = (now - self.last_error_at) as f32;
+        let shake = if since_err < 0.2 && !self.settings.reduce_motion {
+            (since_err * 90.0).sin() * 5.0 * (1.0 - since_err / 0.2)
+        } else {
+            0.0
+        };
+        let ghost_at = self.ghost.as_ref().map(|g| g.head.race.typed_len());
+        self.passage_card(ui, &pal, race, now, ghost_at, shake);
+
+        ui.add_space(24.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 40.0;
+            if look.live_stats {
+                // With racer rows, wpm sits at the end of your row instead.
+                if !look.progress_bar {
+                    widgets::big_stat(ui, &pal, "wpm", &format!("{:.0}", race.wpm(now)), pal.accent.color());
+                }
+                widgets::big_stat(ui, &pal, "accuracy", &format!("{:.0}%", race.accuracy() * 100.0), pal.text.color());
+            } else if !timed {
+                return;
+            }
+            // Timed modes keep their clock even with live stats off.
+            match race.remaining(now) {
+                Some(left) => widgets::big_stat(ui, &pal, "time left", &format_time(left.ceil()), pal.text.color()),
+                None => widgets::big_stat(ui, &pal, "time", &format_time(race.elapsed(now)), pal.text.color()),
+            }
+        });
+
+        if !race.has_started() {
+            ui.add_space(12.0);
+            ui.label(
+                egui::RichText::new(format!("{}  {}  ·  start typing to begin", self.mode.glyph(), self.mode.label()))
+                    .color(pal.text_dim.color())
+                    .size(size::BODY),
+            );
+        }
+        ui.add_space(24.0);
+        let hints: &[(&str, &str)] = if race.has_started() {
+            &[("tab", "new text"), ("esc", "restart"), ("ctrl ⌫", "delete word")]
+        } else {
+            &[("tab", "new text"), ("esc", "home")]
+        };
+        key_hints(ui, &pal, hints);
+    }
+
+    fn results_screen(&mut self, ui: &mut egui::Ui, now: f64) {
+        let pal = self.pal().clone();
+        let Screen::Results(result) = &self.screen else { return };
+        let text = pal.text.color();
+        let mut action = None;
+        let mode = self.mode;
+        let focus = self.results_focus;
+        let (xp_before, xp_after) = self.results_xp;
+        let since = now - self.screen_since;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(24.0);
+            let t = if self.settings.reduce_motion { 1.0 } else { ease_out(((since - 0.3) / (XP_ANIM - 0.3)) as f32) };
+            level_card(ui, &pal, xp_before, xp_after, t);
+            ui.add_space(20.0);
+
+            widgets::chip(ui, &pal, mode.glyph(), mode.label());
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 40.0;
+                widgets::big_stat(ui, &pal, "wpm", &format!("{:.0}", result.wpm), pal.accent.color());
+                widgets::big_stat(ui, &pal, "accuracy", &format!("{:.1}%", result.accuracy * 100.0), text);
+                widgets::big_stat(ui, &pal, "time", &format_time(result.seconds), text);
+                widgets::big_stat(ui, &pal, "errors", &result.errors.to_string(), text);
+            });
+
+            ui.add_space(16.0);
+            let unlock = (since / RESULTS_LOCK).clamp(0.0, 1.0) as f32;
+            ui.horizontal_wrapped(|ui| {
+                if unlock < 1.0 {
+                    ui.multiply_opacity(0.35 + 0.4 * unlock);
+                    ui.disable();
+                }
+                let buttons = [
+                    (icon::FLAG_CHECKERED, "Next race", "enter"),
+                    (icon::ARROW_COUNTER_CLOCKWISE, "Retry text", "r"),
+                    (icon::PLAY, "Watch replay", "w"),
+                    (icon::HOUSE, "Home", "esc"),
+                ];
+                for (i, (glyph, label, key)) in buttons.into_iter().enumerate() {
+                    let resp = action_button(ui, &pal, glyph, label, key, i == 0);
+                    let ft = ui.ctx().animate_bool_with_time(egui::Id::unique(("results_focus", i)), i == focus && unlock >= 1.0, 0.12);
+                    widgets::focus_ring(ui.painter(), resp.rect, 10.0, ft, &pal);
+                    if resp.clicked() {
+                        action = Some(i);
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            key_hints(ui, &pal, &[("h l", "choose"), ("enter", "select"), ("r", "retry"), ("w", "replay"), ("esc", "home")]);
+
+            ui.add_space(20.0);
+            widgets::section_label(ui, &pal, icon::CHART_LINE_UP, "speed over this race");
+            let points: PlotPoints = result.samples.iter().map(|s| [s.t, s.wpm]).collect();
+            widgets::chart(ui, &pal, "race_plot", points, "seconds");
+
+            ui.add_space(20.0);
+            widgets::section_label(ui, &pal, icon::TARGET, "most missed keys");
+            let mut missed: Vec<_> = result.missed.iter().collect();
+            missed.sort_by(|a, b| b.1.cmp(a.1));
+            ui.horizontal_wrapped(|ui| {
+                if missed.is_empty() {
+                    ui.label(egui::RichText::new(format!("{}  none, flawless!", icon::SPARKLE)).color(pal.text_dim.color()));
+                }
+                for (c, n) in missed.into_iter().take(8) {
+                    let key = if *c == ' ' { "space".to_string() } else { c.to_string() };
+                    widgets::chip(ui, &pal, "", &format!("{key}  ×{n}"));
+                }
+            });
+        });
+        if let Some(i) = action {
+            self.results_action(i, now);
+        }
+    }
+
+    fn replay_nav(&mut self, n: Nav, now: f64) {
+        let Some(v) = &mut self.replay_view else { return };
+        let end = v.replay.seconds;
+        let mut sound = Some(UiSound::Move);
+        match n {
+            Nav::Activate => {
+                if !v.playing && v.t >= end {
+                    v.t = 0.0;
+                }
+                v.playing = !v.playing;
+            }
+            Nav::Left => v.t = (v.t - 2.0).max(0.0),
+            Nav::Right => v.t = (v.t + 2.0).min(end),
+            // Jump between mistakes.
+            Nav::BigLeft => v.t = v.mistakes.iter().rev().find(|&&m| m < v.t - 0.3).map_or(0.0, |m| (m - 0.6).max(0.0)),
+            Nav::BigRight => {
+                if let Some(m) = v.mistakes.iter().find(|&&m| m > v.t + 0.7) {
+                    v.t = (m - 0.6).max(0.0);
+                }
+            }
+            Nav::Up | Nav::Down => {
+                let i = SPEEDS.iter().position(|&s| s == v.speed).unwrap_or(1);
+                let i = if n == Nav::Up { (i + 1).min(SPEEDS.len() - 1) } else { i.saturating_sub(1) };
+                v.speed = SPEEDS[i];
+            }
+            Nav::Shortcut(egui::Key::Num0 | egui::Key::Home, _) => v.t = 0.0,
+            Nav::Shortcut(egui::Key::G, _) => {
+                let ts = v.replay.timestamp;
+                self.replay_view = None;
+                self.ui_sound(UiSound::Select, 1.0);
+                self.start_ghost(ts, now);
+                return;
+            }
+            Nav::Back => {
+                self.close_replay(now);
+                return;
+            }
+            _ => sound = None,
+        }
+        if let Some(s) = sound {
+            self.ui_sound(s, 1.0);
+        }
+    }
+
+    fn replay_screen(&mut self, ui: &mut egui::Ui, now: f64) {
+        let pal = self.pal().clone();
+        let Some(mut v) = self.replay_view.take() else { return };
+        let end = v.replay.seconds;
+        if v.playing {
+            v.t += f64::from(ui.input(|i| i.stable_dt).min(0.1)) * v.speed;
+            if v.t >= end {
+                v.t = end;
+                v.playing = false;
+            }
+        }
+        v.head.seek(&v.replay, v.t);
+        let rt = v.head.now(&v.replay);
+
+        ui.add_space(12.0);
+        let mode = GameMode::from_id(&v.replay.mode);
+        let title = match v.number {
+            Some(n) => format!("Replay #{n}"),
+            None => "Replay".to_string(),
+        };
+        let from_results = matches!(v.back, Screen::Results(_));
+        let crumbs = if from_results {
+            vec![(icon::HOUSE, "Home"), (icon::FLAG_CHECKERED, "Results"), (icon::PLAY, title.as_str())]
+        } else {
+            vec![(icon::HOUSE, "Home"), (icon::CHART_LINE_UP, "Stats"), (icon::PLAY, title.as_str())]
+        };
+        let mut close = false;
+        let mut home = false;
+        match breadcrumbs(ui, &pal, &crumbs, "back") {
+            Some(0) => home = true,
+            Some(1) => close = true,
+            _ => {}
+        }
+        ui.add_space(16.0);
+
+        let race = &v.head.race;
+        let look = &self.settings.race;
+        racer_row(
+            ui,
+            &pal,
+            &Racer {
+                name: &v.replay.name,
+                seed: 0,
+                progress: race.progress_at(rt),
+                wpm: Some(race.wpm(rt)),
+                you: true,
+            },
+        );
+        ui.add_space(20.0);
+        let _ = look;
+        self.passage_card(ui, &pal, race, rt, None, 0.0);
+        ui.add_space(18.0);
+
+        // ---- timeline
+        let mut seek = None;
+        let mut toggle = false;
+        let mut speed = None;
+        widgets::card(&pal).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let glyph = if v.playing { icon::PAUSE } else { icon::PLAY };
+                let (b, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+                let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                ui.painter().rect_filled(b, 10.0, pal.accent.alpha(0.15 + 0.1 * hover));
+                paint_icon(ui.painter(), b, glyph, 18.0, pal.accent.color());
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    toggle = true;
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(format!("{}  /  {}", format_time(v.t), format_time(end)))
+                        .size(size::BODY)
+                        .color(pal.text.color()),
+                );
+                if let Some(m) = mode {
+                    ui.add_space(12.0);
+                    ui.label(egui::RichText::new(format!("{}  {}", m.glyph(), m.label())).size(size::SMALL).color(pal.text_dim.color()));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    for &sp in SPEEDS.iter().rev() {
+                        let on = sp == v.speed;
+                        let label = if sp.fract() == 0.0 { format!("{sp:.0}×") } else { format!("{sp}×") };
+                        let galley = ui.painter().layout_no_wrap(label, FontId::proportional(size::SMALL), pal.text.color());
+                        let (r, resp) = ui.allocate_exact_size(galley.size() + Vec2::new(16.0, 10.0), Sense::click());
+                        let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                        ui.painter().rect_filled(r, 7.0, if on { pal.accent.alpha(0.22) } else { pal.text.alpha(0.04 * hover) });
+                        let c = if on { pal.accent.color() } else { pal.text_dim.color() };
+                        ui.painter().galley(r.center() - galley.size() / 2.0, galley, c);
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            speed = Some(sp);
+                        }
+                    }
+                });
+            });
+            ui.add_space(10.0);
+
+            // WPM over time, mistakes underneath, and the playhead.
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 70.0), Sense::click_and_drag());
+            let painter = ui.painter();
+            let plot = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.bottom() - 12.0));
+            painter.rect_filled(plot, 8.0, pal.text.alpha(0.03));
+            let x_at = |t: f64| plot.left() + plot.width() * (t / end.max(0.01)).clamp(0.0, 1.0) as f32;
+            let max_wpm = v.samples.iter().map(|s| s.wpm).fold(10.0, f64::max) * 1.15;
+            let y_at = |w: f64| plot.bottom() - plot.height() * (w / max_wpm) as f32;
+            let pts: Vec<Pos2> = std::iter::once(Pos2::new(plot.left(), plot.bottom()))
+                .chain(v.samples.iter().map(|s| Pos2::new(x_at(s.t), y_at(s.wpm))))
+                .collect();
+            let px = x_at(v.t);
+            // Played part bright, the rest dim.
+            painter.with_clip_rect(Rect::from_x_y_ranges(plot.left()..=px, rect.y_range())).line(pts.clone(), Stroke::new(2.0, pal.accent.color()));
+            painter.with_clip_rect(Rect::from_x_y_ranges(px..=plot.right(), rect.y_range())).line(pts, Stroke::new(2.0, pal.text_dim.alpha(0.4)));
+            for &m in &v.mistakes {
+                let x = x_at(m);
+                painter.rect_filled(Rect::from_x_y_ranges(x - 1.5..=x + 1.5, rect.bottom() - 8.0..=rect.bottom()), 1.0, pal.error.alpha(0.85));
+            }
+            painter.line_segment([Pos2::new(px, plot.top()), Pos2::new(px, rect.bottom())], Stroke::new(2.0, pal.text.color()));
+            painter.circle_filled(Pos2::new(px, plot.top()), 5.0, pal.text.color());
+            if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.is_pointer_button_down_on()) {
+                seek = Some(f64::from((p.x - plot.left()) / plot.width()).clamp(0.0, 1.0) * end);
+            }
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        });
+        ui.add_space(8.0);
+        key_hints(
+            ui,
+            &pal,
+            &[("space", "play / pause"), ("h l", "2 s"), ("H L", "mistakes"), ("j k", "speed"), ("g", "race this ghost"), ("esc", "back")],
+        );
+
+        if toggle {
+            if !v.playing && v.t >= end {
+                v.t = 0.0;
+            }
+            v.playing = !v.playing;
+        }
+        if let Some(t) = seek {
+            v.t = t;
+        }
+        if let Some(sp) = speed {
+            v.speed = sp;
+        }
+        self.replay_view = Some(v);
+        if home {
+            self.replay_view = None;
+            self.go_home(now);
+        } else if close {
+            self.close_replay(now);
+        }
+    }
+
+    fn stats_screen(&mut self, ui: &mut egui::Ui, nav: &[Nav], now: f64) {
+        let pal = self.pal().clone();
+        if self.profile.name.is_empty() {
+            self.profile = Profile::from_history(&self.username, &self.history);
+            // Debug only: TYPEFEVER_DEV_SCREEN=compare shows the comparison view
+            // against a made-up rival.
+            if cfg!(debug_assertions) && std::env::var("TYPEFEVER_DEV_SCREEN").as_deref() == Ok("compare") {
+                self.compare_with = Some(crate::profile::dev_rival(&self.profile));
+            }
+        }
+        ui.add_space(12.0);
+        let mut crumbs = vec![(icon::HOUSE, "Home"), (icon::CHART_LINE_UP, "Stats")];
+        if let Some(o) = &self.compare_with {
+            crumbs.push((icon::USER, o.name.as_str()));
+        }
+        if breadcrumbs(ui, &pal, &crumbs, "home") == Some(0) {
+            self.go_home(now);
+        }
+        ui.add_space(20.0);
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let out = self.stats_screen.ui(ui, &pal, &self.profile, self.compare_with.as_ref(), self.replays.timestamps(), nav, now_unix);
+        for s in out.sounds {
+            self.ui_sound(s, 1.0);
+        }
+        if let Some(t) = out.toast {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast(&t, now);
+        }
+        if out.export {
+            self.export_history(now);
+        }
+        if let Some((ts, number)) = out.replay {
+            self.open_replay(ts, Some(number), now);
+        }
+        if let Some(ts) = out.ghost {
+            if self.replays.has(ts) {
+                self.ui_sound(UiSound::Select, 1.0);
+            }
+            self.start_ghost(ts, now);
+        }
+        if out.back {
+            self.go_home(now);
+        }
+    }
+
+    /// Writes the race history as CSV to the Downloads folder (or the data folder).
+    fn export_history(&mut self, now: f64) {
+        let dir = directories::UserDirs::new()
+            .and_then(|u| u.download_dir().map(|d| d.to_path_buf()))
+            .or_else(|| directories::ProjectDirs::from("", "", "typefever").map(|d| d.data_dir().to_path_buf()));
+        let Some(dir) = dir else {
+            self.toast("Couldn't find a folder to save to.", now);
+            return;
+        };
+        let path = dir.join("typefever-history.csv");
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, Profile::history_csv(&self.history))) {
+            Ok(()) => {
+                self.ui_sound(UiSound::Select, 1.0);
+                self.toast(&format!("Saved to {}", path.display()), now);
+            }
+            Err(e) => self.toast(&format!("Couldn't save the history: {e}"), now),
+        }
+    }
+}
+
+// ---- helpers ---------------------------------------------------------------
+
+/// Big panel on the home screen. Leaderboards, news etc. will live here.
+fn home_panel(ui: &mut egui::Ui, pal: &Palette, height: f32) {
+    widgets::card(pal).inner_margin(Margin::same(24)).show(ui, |ui| {
+        ui.set_min_size(Vec2::new(ui.available_width(), height - 48.0));
+        let r = ui.max_rect();
+        let painter = ui.painter();
+        painter.text(r.center() - Vec2::new(0.0, 22.0), Align2::CENTER_CENTER, icon::NEWSPAPER, FontId::proportional(40.0), pal.text_dim.alpha(0.5));
+        painter.text(
+            r.center() + Vec2::new(0.0, 22.0),
+            Align2::CENTER_CENTER,
+            "Leaderboards and news will live here",
+            FontId::proportional(size::BODY),
+            pal.text_dim.color(),
+        );
+    });
+}
+
+fn apply_style(ctx: &egui::Context, pal: &Palette) {
+    ctx.global_style_mut(|style| {
+        let mut v = egui::Visuals::dark();
+        v.panel_fill = Color32::TRANSPARENT;
+        v.window_fill = pal.card.color();
+        v.extreme_bg_color = pal.background.color();
+        v.faint_bg_color = pal.card.color();
+        v.override_text_color = Some(pal.text.color());
+        v.hyperlink_color = pal.accent.color();
+        v.selection.bg_fill = pal.accent.alpha(0.45);
+        v.selection.stroke = Stroke::new(1.0, pal.accent.color());
+        v.slider_trailing_fill = true;
+        let lift = |c: Color32, a: f32| c.lerp_to_gamma(pal.text.color(), a);
+        v.widgets.inactive.bg_fill = lift(pal.card.color(), 0.06);
+        v.widgets.inactive.weak_bg_fill = lift(pal.card.color(), 0.06);
+        v.widgets.hovered.bg_fill = lift(pal.card.color(), 0.12);
+        v.widgets.hovered.weak_bg_fill = lift(pal.card.color(), 0.12);
+        v.widgets.active.bg_fill = pal.accent.alpha(0.6);
+        v.widgets.active.weak_bg_fill = pal.accent.alpha(0.6);
+        style.visuals = v;
+    });
+}
+
+fn logo_job(pal: &Palette, size: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let fmt = |color| egui::TextFormat {
+        font_id: FontId::proportional(size),
+        color,
+        ..Default::default()
+    };
+    job.append("type", 0.0, fmt(pal.text.color()));
+    job.append("fever", 0.0, fmt(pal.accent.color()));
+    job
+}
+
+/// A row in the home card: icon box, label, one-line hint and key badge.
+/// `lock` shows a small icon in place of the badge for items that can't be used yet.
+#[allow(clippy::too_many_arguments)]
+fn list_row(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    glyph: &str,
+    label: &str,
+    hint: &str,
+    key: Option<&str>,
+    lock: Option<&str>,
+    selected: bool,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::ROW), Sense::click());
+    let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("list_row", label)), selected, 0.15);
+    let hover = ui.ctx().animate_bool_with_time(egui::Id::unique(("list_row_hover", label)), resp.hovered(), 0.1);
+    let painter = ui.painter();
+    widgets::highlight(painter, rect, size::RADIUS, hover, t, pal);
+    let dim = if lock.is_some() { 0.55 } else { 1.0 };
+    let icon_box = Rect::from_center_size(Pos2::new(rect.left() + 30.0, rect.center().y), Vec2::splat(36.0));
+    painter.rect_filled(icon_box, 10.0, pal.accent.alpha((0.10 + 0.12 * t) * dim));
+    let icon_color = pal.accent.color().lerp_to_gamma(pal.text.color(), 0.2 * (1.0 - t)).gamma_multiply(dim);
+    paint_icon(painter, icon_box, glyph, size::ICON, icon_color);
+
+    // Right side: key badge, then (if locked) a lock icon before it.
+    let mut right = rect.right() - 12.0;
+    if let Some(k) = key {
+        let badge = key_badge(painter, Pos2::new(right, rect.center().y), Align2::RIGHT_CENTER, k, pal);
+        right = badge.left() - 8.0;
+    }
+    if let Some(l) = lock {
+        let r = Rect::from_min_max(Pos2::new(right - 18.0, rect.top()), Pos2::new(right, rect.bottom()));
+        paint_icon(painter, r, l, size::BODY, pal.text_dim.color());
+        right = r.left() - 6.0;
+    }
+
+    let x = icon_box.right() + 14.0 + 4.0 * t;
+    let text_w = right - x - 6.0;
+    let label_g = widgets::elided(painter, label, FontId::proportional(size::LABEL), pal.text.color().gamma_multiply(dim.max(0.75)), text_w);
+    let hint_g = widgets::elided(painter, hint, FontId::proportional(size::SMALL), pal.text_dim.color(), text_w);
+    painter.galley(Pos2::new(x, rect.top() + 19.0 - label_g.size().y / 2.0), label_g, pal.text.color());
+    painter.galley(Pos2::new(x, rect.top() + 38.0 - hint_g.size().y / 2.0), hint_g, pal.text_dim.color());
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Right-hand panel describing the highlighted Play entry: what it is, its
+/// rules, your stats for it, and a Start (or Open) button.
+fn entry_panel(ui: &mut egui::Ui, pal: &Palette, entry: Entry, history: &History, height: f32) -> bool {
+    let mut start = false;
+    widgets::card(pal).inner_margin(Margin::same(24)).show(ui, |ui| {
+        ui.set_min_size(Vec2::new(ui.available_width(), height - 48.0));
+
+        // Header: big icon, name, status.
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
+            ui.painter().rect_filled(r, 14.0, pal.accent.alpha(0.16));
+            paint_icon(ui.painter(), r, entry.glyph(), 28.0, pal.accent.color());
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(entry.label()).size(size::TITLE).strong());
+                match entry.locked() {
+                    Some(why) => ui.label(egui::RichText::new(format!("{}  {why}", icon::LOCK_SIMPLE)).size(size::SMALL).color(pal.text_dim.color())),
+                    None => ui.label(egui::RichText::new(entry.hint()).size(size::SMALL).color(pal.text_dim.color())),
+                };
+            });
+        });
+        ui.add_space(14.0);
+        ui.label(egui::RichText::new(entry.description()).size(size::BODY).color(pal.text.color()));
+        ui.add_space(12.0);
+        for (glyph, text) in entry.rules() {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(*glyph).size(size::BODY).color(pal.accent.color()));
+                ui.label(egui::RichText::new(*text).size(size::SMALL).color(pal.text_dim.color()));
+            });
+        }
+
+        match entry {
+            Entry::Group(g) => {
+                ui.add_space(18.0);
+                widgets::section_label(ui, pal, icon::LIST, "inside");
+                for e in g.entries() {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(e.glyph()).size(size::BODY).color(pal.accent.color()));
+                        ui.label(egui::RichText::new(e.label()).size(size::BODY));
+                        if e.locked().is_some() {
+                            ui.label(egui::RichText::new(icon::LOCK_SIMPLE).size(size::SMALL).color(pal.text_dim.color()));
+                        }
+                    });
+                }
+                ui.add_space(14.0);
+                if action_button(ui, pal, icon::CARET_RIGHT, "Open", "enter", true).clicked() {
+                    start = true;
+                }
+            }
+            Entry::Mode(mode) if mode.locked().is_none() => {
+                ui.add_space(18.0);
+                mode_stats(ui, pal, mode, history);
+                ui.add_space(14.0);
+                if action_button(ui, pal, icon::PLAY, "Start", "enter", true).clicked() {
+                    start = true;
+                }
+            }
+            _ => {}
+        }
+    });
+    start
+}
+
+/// Your best, recent average and accuracy in one mode, with a small chart.
+fn mode_stats(ui: &mut egui::Ui, pal: &Palette, mode: GameMode, history: &History) {
+    let records: Vec<_> = history.of_mode(mode.id()).collect();
+    if records.is_empty() {
+        widgets::section_label(ui, pal, icon::CHART_LINE_UP, "your stats");
+        ui.label(
+            egui::RichText::new("No races in this mode yet. Your best and average will show up here.")
+                .size(size::SMALL)
+                .color(pal.text_dim.color()),
+        );
+        return;
+    }
+    let best = records.iter().map(|r| r.wpm).fold(0.0, f64::max);
+    let last: Vec<_> = records.iter().rev().take(10).collect();
+    let avg = last.iter().map(|r| r.wpm).sum::<f64>() / last.len() as f64;
+    let acc = last.iter().map(|r| r.accuracy).sum::<f64>() / last.len() as f64;
+    let n = records.len();
+    widgets::section_label(ui, pal, icon::CHART_LINE_UP, &format!("your stats  ·  {n} race{}", if n == 1 { "" } else { "s" }));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(28.0, 8.0);
+        widgets::big_stat(ui, pal, "best", &format!("{best:.0}"), pal.accent.color());
+        widgets::big_stat(ui, pal, "last 10 avg", &format!("{avg:.0}"), pal.text.color());
+        widgets::big_stat(ui, pal, "accuracy", &format!("{:.1}%", acc * 100.0), pal.text.color());
+    });
+    if records.len() > 1 && ui.available_height() > 190.0 {
+        ui.add_space(8.0);
+        let start = records.len().saturating_sub(30);
+        let points: PlotPoints = records[start..]
+            .iter()
+            .enumerate()
+            .map(|(i, r)| [(start + i + 1) as f64, r.wpm])
+            .collect();
+        widgets::chart(ui, pal, &format!("mode_chart_{}", mode.id()), points, "race #");
+    }
+}
+
+/// Button with an icon, a label and its keyboard shortcut.
+fn action_button(ui: &mut egui::Ui, pal: &Palette, glyph: &str, label: &str, key: &str, primary: bool) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(format!("{glyph}  {label}"), FontId::proportional(size::BODY + 1.0), pal.text.color());
+    let key_w = key.chars().count() as f32 * 7.0 + 14.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + key_w + 36.0, size::ROW_SMALL), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() && ui.is_enabled(), 0.1);
+    let fill = if primary {
+        pal.accent.alpha(0.22 + 0.15 * hover)
+    } else {
+        pal.card.color().lerp_to_gamma(pal.text.color(), 0.06 + 0.08 * hover)
+    };
+    let stroke = if primary { Stroke::new(1.0, pal.accent.alpha(0.6)) } else { Stroke::new(1.0, pal.text.alpha(0.06)) };
+    ui.painter().rect(rect, 10.0, fill, stroke, StrokeKind::Inside);
+    widgets::focus_ring(ui.painter(), rect, 10.0, hover, pal);
+    ui.painter().galley(Pos2::new(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0), galley, pal.text.color());
+    key_badge(ui.painter(), Pos2::new(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, key, pal);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn key_hints(ui: &mut egui::Ui, pal: &Palette, hints: &[(&str, &str)]) {
+    ui.horizontal_wrapped(|ui| {
+        for (key, what) in hints {
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(key.chars().count() as f32 * 7.0 + 14.0, 20.0), Sense::hover());
+            key_badge(ui.painter(), rect.left_center(), Align2::LEFT_CENTER, key, pal);
+            ui.label(egui::RichText::new(*what).size(size::CAPTION).color(pal.text_dim.color()));
+            ui.add_space(14.0);
+        }
+    });
+}
+
+fn passage_job(race: &Race, pal: &Palette, size: f32, wrap_width: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+    let font = FontId::new(size, fonts::passage_family());
+    let correct = race.correct_len();
+    let typed = race.typed_len();
+    for (i, c) in race.text().iter().enumerate() {
+        let (color, background) = if i < correct {
+            (pal.text.color(), Color32::TRANSPARENT)
+        } else if i < typed {
+            (pal.error.color(), pal.error.alpha(0.25))
+        } else {
+            (pal.text_dim.color(), Color32::TRANSPARENT)
+        };
+        job.append(
+            &c.to_string(),
+            0.0,
+            egui::TextFormat {
+                font_id: font.clone(),
+                color,
+                background,
+                line_height: Some((size * 1.6).round()),
+                ..Default::default()
+            },
+        );
+    }
+    job
+}
+
+struct GhostRun {
+    replay: Replay,
+    head: Playhead,
+}
+
+struct ReplayView {
+    replay: Replay,
+    head: Playhead,
+    /// Seconds into the replay.
+    t: f64,
+    playing: bool,
+    speed: f64,
+    samples: Vec<Sample>,
+    /// Times of wrong keys.
+    mistakes: Vec<f64>,
+    /// Where Esc goes back to.
+    back: Screen,
+    /// Race number shown in the breadcrumbs.
+    number: Option<usize>,
+}
+
+/// Playback speeds, slowest first.
+const SPEEDS: [f64; 5] = [0.5, 1.0, 1.5, 2.0, 4.0];
+
+/// One racer above the text: you, a ghost, or another player.
+struct Racer<'a> {
+    name: &'a str,
+    /// Picks the avatar colors.
+    seed: usize,
+    progress: f32,
+    /// None hides the number (live stats off).
+    wpm: Option<f64>,
+    you: bool,
+}
+
+/// Avatar, name, progress bar and wpm on the right.
+fn racer_row(ui: &mut egui::Ui, pal: &Palette, r: &Racer) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::hover());
+    let painter = ui.painter();
+    let av = Rect::from_min_size(rect.min, Vec2::splat(rect.height()));
+    let initials: String = r.name.chars().take(2).collect::<String>().to_uppercase();
+    widgets::avatar(painter, av, &initials, pal, r.seed);
+    let wpm_w = 92.0;
+    let left = av.right() + 16.0;
+    let right = rect.right() - wpm_w;
+    let name_color = if r.you { pal.text.color() } else { pal.text_dim.color() };
+    painter.text(Pos2::new(left, rect.top() + 12.0), Align2::LEFT_CENTER, r.name, FontId::proportional(size::BODY), name_color);
+    // Bar
+    let y = rect.bottom() - 14.0;
+    let track = Rect::from_x_y_ranges(left..=right, y - 4.0..=y + 4.0);
+    painter.rect_filled(track, 4.0, pal.text.alpha(0.07));
+    let fill = if r.you { pal.accent.color() } else { pal.accent.alpha(0.4) };
+    let w = track.width() * r.progress.clamp(0.0, 1.0);
+    if w > 0.5 {
+        painter.rect_filled(Rect::from_min_size(track.min, Vec2::new(w.max(8.0), track.height())), 4.0, fill);
+    }
+    if let Some(wpm) = r.wpm {
+        let x = rect.right();
+        painter.text(Pos2::new(x - 34.0, y - 2.0), Align2::RIGHT_BOTTOM, format!("{wpm:.0}"), FontId::proportional(size::HEADING + 4.0), if r.you { pal.accent.color() } else { pal.text_dim.color() });
+        painter.text(Pos2::new(x, y - 4.0), Align2::RIGHT_BOTTOM, "wpm", FontId::proportional(size::CAPTION), pal.text_dim.color());
+    }
+}
+
+fn format_time(secs: f64) -> String {
+    let s = secs.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// 0-based index for the number keys 1..9.
+fn number_index(key: egui::Key) -> Option<usize> {
+    use egui::Key::*;
+    [Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9].iter().position(|k| *k == key)
+}
+
+/// We handle ctrl +/-/0 ourselves so the scale is saved with the settings.
+fn cc_zoom_setup(ctx: &egui::Context) {
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+}
+
+const NUMBER_KEYS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+/// Large breadcrumb trail above a screen's content. Earlier crumbs are
+/// clickable; returns the index of the one clicked.
+fn breadcrumbs(ui: &mut egui::Ui, pal: &Palette, crumbs: &[(&str, &str)], back_hint: &str) -> Option<usize> {
+    let mut clicked = None;
+    let last = crumbs.len() - 1;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for (i, (glyph, label)) in crumbs.iter().enumerate() {
+            if i > 0 {
+                ui.label(egui::RichText::new(icon::CARET_RIGHT).size(size::CRUMB * 0.7).color(pal.text_dim.alpha(0.6)));
+            }
+            if i == last {
+                ui.label(egui::RichText::new(*glyph).size(size::CRUMB).color(pal.accent.color()));
+                ui.label(egui::RichText::new(*label).size(size::CRUMB).strong().color(pal.text.color()));
+            } else {
+                let text = format!("{glyph} {label}");
+                let galley = ui.painter().layout_no_wrap(text, FontId::proportional(size::CRUMB), pal.text_dim.color());
+                let (rect, resp) = ui.allocate_exact_size(galley.size() + Vec2::new(16.0, 10.0), Sense::click());
+                let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                widgets::highlight(ui.painter(), rect, size::RADIUS, hover, 0.0, pal);
+                let color = pal.text_dim.color().lerp_to_gamma(pal.text.color(), hover);
+                ui.painter().galley(rect.min + Vec2::new(8.0, 5.0), galley, color);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    clicked = Some(i);
+                }
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new(back_hint).size(size::CAPTION).color(pal.text_dim.color()));
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(34.0, 20.0), Sense::hover());
+            key_badge(ui.painter(), rect.right_center(), Align2::RIGHT_CENTER, "esc", pal);
+        });
+    });
+    clicked
+}
+
+/// Whether a Play menu shows big tiles (it only holds sub-menus) instead of a list.
+fn shows_tiles(group: Group) -> bool {
+    group.entries().iter().all(|e| matches!(e, Entry::Group(_)))
+}
+
+/// Sub-menus as big side-by-side tiles. Returns (newly hovered, clicked) indices.
+fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], selected: usize) -> (Option<usize>, Option<usize>) {
+    let mut hovered = None;
+    let mut clicked = None;
+    let n = entries.len();
+    let avail = ui.available_size();
+    let gap = 20.0;
+    let wide = avail.x >= 720.0;
+    let (w, h) = if wide {
+        ((avail.x - gap * (n as f32 - 1.0)) / n as f32, (avail.y - 24.0).clamp(240.0, 420.0))
+    } else {
+        (avail.x, 170.0)
+    };
+    let origin = ui.available_rect_before_wrap().min;
+    for (i, entry) in entries.iter().enumerate() {
+        let Entry::Group(group) = *entry else { continue };
+        let min = if wide {
+            origin + Vec2::new(i as f32 * (w + gap), 0.0)
+        } else {
+            origin + Vec2::new(0.0, i as f32 * (h + gap * 0.6))
+        };
+        let rect = Rect::from_min_size(min, Vec2::new(w, h));
+        let resp = ui.interact(rect, egui::Id::unique(("play_tile", group.label())), Sense::click());
+        if widgets::hover_started(ui.ctx(), &resp) {
+            hovered = Some(i);
+        }
+        if resp.clicked() {
+            clicked = Some(i);
+        }
+        let ctx = ui.ctx();
+        let t = ctx.animate_bool_with_time(egui::Id::unique(("play_tile_sel", group.label())), i == selected, 0.15);
+        let hover = ctx.animate_bool_with_time(egui::Id::unique(("play_tile_hover", group.label())), resp.hovered(), 0.1);
+        let painter = ui.painter();
+        painter.rect(rect, size::CARD_RADIUS as f32, pal.card.alpha(0.85), Stroke::new(1.0, pal.text.alpha(0.06)), StrokeKind::Inside);
+        widgets::highlight(painter, rect, size::CARD_RADIUS as f32, hover, t, pal);
+
+        let modes = group.entries();
+        let open = modes.iter().filter(|m| m.locked().is_none()).count();
+        let pad = if wide { 28.0 } else { 18.0 };
+        let icon_size = if wide { 72.0 } else { 52.0 };
+        let icon_rect = Rect::from_min_size(rect.min + Vec2::splat(pad), Vec2::splat(icon_size));
+        painter.rect_filled(icon_rect, 16.0, pal.accent.alpha(0.12 + 0.10 * t));
+        paint_icon(painter, icon_rect, group.glyph(), icon_size * 0.5, pal.accent.color());
+        key_badge(painter, Pos2::new(rect.right() - pad, rect.top() + pad + 10.0), Align2::RIGHT_CENTER, NUMBER_KEYS[i], pal);
+
+        let (tx, ty, text_w) = if wide {
+            (rect.left() + pad, icon_rect.bottom() + 22.0, w - 2.0 * pad)
+        } else {
+            (icon_rect.right() + 18.0, rect.top() + pad, w - icon_size - 3.0 * pad - 30.0)
+        };
+        painter.text(Pos2::new(tx, ty), Align2::LEFT_TOP, group.label(), FontId::proportional(size::TITLE + 4.0), pal.text.color());
+        painter.text(Pos2::new(tx, ty + 34.0), Align2::LEFT_TOP, group.hint(), FontId::proportional(size::BODY), pal.accent.color().lerp_to_gamma(pal.text.color(), 0.3));
+        let desc = painter.layout(group.description().to_string(), FontId::proportional(size::BODY), pal.text_dim.color(), text_w);
+        painter.galley(Pos2::new(tx, ty + 62.0), desc, pal.text_dim.color());
+
+        let footer = if open == 0 {
+            format!("{}  {} modes · coming soon", icon::LOCK_SIMPLE, modes.len())
+        } else {
+            format!("{} modes · {} ready", modes.len(), open)
+        };
+        painter.text(Pos2::new(tx, rect.bottom() - pad), Align2::LEFT_BOTTOM, footer, FontId::proportional(size::SMALL), pal.text_dim.color());
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    let total = if wide { Vec2::new(avail.x, h) } else { Vec2::new(avail.x, n as f32 * (h + gap * 0.6)) };
+    ui.allocate_space(total);
+    ui.add_space(16.0);
+    let jump = format!("1-{n}");
+    key_hints(ui, pal, &[("h l", "choose"), ("enter", "open"), (jump.as_str(), "jump"), ("esc", "back")]);
+    (hovered, clicked)
+}
+
+/// Level and XP bar at the top of the results screen. The bar fills from the
+/// experience before the race to after it as `t` goes 0..1, rolling over on a
+/// level up.
+fn level_card(ui: &mut egui::Ui, pal: &Palette, before: f64, after: f64, t: f32) {
+    use crate::history::{level_of, xp_for_level};
+    let shown = before + (after - before) * t as f64;
+    let (level, frac) = level_of(shown);
+    let (start_level, _) = level_of(before);
+    let leveled = level > start_level;
+    let gained = (after - before).round().max(0.0);
+    widgets::card(pal).inner_margin(Margin::symmetric(20, 16)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            // Level badge
+            let (badge, _) = ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
+            let pop = if leveled { 1.0 + 0.08 * (1.0 - t) } else { 1.0 };
+            let b = Rect::from_center_size(badge.center(), badge.size() * pop);
+            ui.painter().rect_filled(b, 14.0, pal.accent.alpha(if leveled { 0.35 } else { 0.18 }));
+            ui.painter().text(b.center(), Align2::CENTER_CENTER, level.to_string(), FontId::proportional(size::TITLE), pal.text.color());
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    let title = if leveled { format!("{}  Level up! Level {level}", icon::ARROW_FAT_UP) } else { format!("Level {level}") };
+                    ui.label(egui::RichText::new(title).size(size::HEADING).strong().color(if leveled { pal.accent.color() } else { pal.text.color() }));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("+{:.0} XP", gained * t as f64))
+                                .size(size::HEADING)
+                                .strong()
+                                .color(pal.accent.color()),
+                        );
+                    });
+                });
+                ui.add_space(8.0);
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 14.0), Sense::hover());
+                let painter = ui.painter();
+                let radius = 4.0;
+                // Paints the part of the rounded track between fractions a..b, so
+                // only the track's own ends are rounded and segments butt cleanly.
+                let segment = |a: f32, b: f32, color: Color32| {
+                    if b > a {
+                        let clip = Rect::from_x_y_ranges(bar.left() + bar.width() * a..=bar.left() + bar.width() * b, bar.y_range());
+                        painter.with_clip_rect(clip).rect_filled(bar, radius, color);
+                    }
+                };
+                painter.rect_filled(bar, radius, pal.text.alpha(0.07));
+                // XP you had before the race (none if this race leveled you up).
+                let base = if level == start_level { level_of(before).1 } else { 0.0 };
+                let (end_level, end_frac) = level_of(after);
+                let target = if end_level == level { end_frac } else { 1.0 };
+                // Where this race lands, faintly, so you see the goal while it fills.
+                segment(base, target, pal.accent.alpha(0.18));
+                // What you had: neutral. What this race added: accent.
+                segment(0.0, base, pal.text.alpha(0.75));
+                segment(base, frac, pal.accent.color());
+                // Bright leading edge while it fills.
+                if t < 1.0 && frac > base {
+                    let x = bar.left() + bar.width() * frac;
+                    painter.rect_filled(Rect::from_x_y_ranges(x - 2.0..=x, bar.y_range()), 0.0, pal.text.color().gamma_multiply(0.9));
+                }
+                // Notch where the old XP ends.
+                if base > 0.0 && base < 1.0 {
+                    let x = bar.left() + bar.width() * base;
+                    painter.rect_filled(Rect::from_x_y_ranges(x - 1.0..=x + 1.0, bar.y_range()), 0.0, pal.background.color());
+                }
+                ui.add_space(6.0);
+                let need = xp_for_level(level);
+                let had_xp = base as f64 * need;
+                ui.horizontal(|ui| {
+                    let legend = |ui: &mut egui::Ui, color: Color32, text: String| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 10.0), Sense::hover());
+                        ui.painter().rect_filled(r, 2.0, color);
+                        ui.label(egui::RichText::new(text).size(size::CAPTION).color(pal.text_dim.color()));
+                        ui.add_space(10.0);
+                    };
+                    if base > 0.0 {
+                        legend(ui, pal.text.alpha(0.75), format!("{had_xp:.0} earned"));
+                    }
+                    legend(ui, pal.accent.color(), format!("+{:.0} this race", gained * t as f64));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{:.0} / {:.0} XP to level {}", frac as f64 * need, need, level + 1))
+                                .size(size::CAPTION)
+                                .color(pal.text_dim.color()),
+                        );
+                    });
+                });
+            });
+        });
+    });
+}
+
+/// Words in one Random words race.
+const WORDS_PER_RACE: usize = 50;
+
+/// `n` common words in random order, never the same word twice in a row.
+fn random_words(n: usize) -> String {
+    let list: Vec<&str> = include_str!("../assets/words.txt").split_whitespace().collect();
+    let mut out: Vec<&str> = Vec::with_capacity(n);
+    while out.len() < n {
+        let w = list[rand::random_range(0..list.len())];
+        if out.last() != Some(&w) {
+            out.push(w);
+        }
+    }
+    out.join(" ")
+}
+
+/// Cursor at a char index that sits on the next row when it falls on a wrap.
+fn next_row_cursor(index: usize) -> CCursor {
+    let mut c = CCursor::new(index);
+    c.prefer_next_row = true;
+    c
+}

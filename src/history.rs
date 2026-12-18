@@ -1,0 +1,85 @@
+//! Local race history, stored as JSON in the platform data directory
+//! (e.g. `~/.local/share/typefever/history.json` on Linux).
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RaceRecord {
+    /// Unix timestamp (seconds).
+    pub timestamp: u64,
+    pub passage: usize,
+    pub wpm: f64,
+    pub accuracy: f64,
+    pub seconds: f64,
+    /// Game mode id, e.g. "classic" or "sprint30". Older records are classic.
+    #[serde(default = "classic")]
+    pub mode: String,
+}
+
+fn classic() -> String {
+    "classic".into()
+}
+
+#[derive(Debug, Default)]
+pub struct History {
+    pub records: Vec<RaceRecord>,
+    path: Option<PathBuf>,
+}
+
+impl History {
+    pub fn load() -> Self {
+        let path = directories::ProjectDirs::from("", "", "typefever")
+            .map(|d| d.data_dir().join("history.json"));
+        let records = path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        Self { records, path }
+    }
+
+    pub fn push(&mut self, record: RaceRecord) {
+        self.records.push(record);
+        if let Err(e) = self.save() {
+            eprintln!("typefever: could not save history: {e}");
+        }
+    }
+
+    fn save(&self) -> std::io::Result<()> {
+        let Some(path) = &self.path else { return Ok(()) };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let json = serde_json::to_string_pretty(&self.records)?;
+        std::fs::write(path, json)
+    }
+
+    /// Experience: roughly the number of correct characters ever typed.
+    pub fn xp(&self) -> f64 {
+        self.records.iter().map(|r| r.wpm * r.seconds / 12.0).sum()
+    }
+
+    /// (level, progress to the next level 0..1)
+    pub fn level(&self) -> (u32, f32) {
+        level_of(self.xp())
+    }
+
+    /// Records of one game mode, oldest first.
+    pub fn of_mode<'a>(&'a self, mode: &'a str) -> impl Iterator<Item = &'a RaceRecord> + 'a {
+        self.records.iter().filter(move |r| r.mode == mode)
+    }
+}
+
+/// (level, progress to the next level 0..1) for an amount of experience.
+pub fn level_of(xp: f64) -> (u32, f32) {
+    let x = (xp.max(0.0) / 150.0).sqrt();
+    (x.floor() as u32 + 1, x.fract() as f32)
+}
+
+/// Experience needed to go from `level` to the next one.
+pub fn xp_for_level(level: u32) -> f64 {
+    let l = level as f64;
+    150.0 * (l * l - (l - 1.0) * (l - 1.0))
+}

@@ -1,0 +1,43 @@
+# License policy for typefever: a closed-source commercial game.
+# Run with: cargo deny check licenses
+#
+# Only permissive licenses are allowed. Strong copyleft (GPL, AGPL, LGPL for
+# static Rust crates, SSPL, ...) fails the check. MPL-2.0 is allowed: it is
+# file-level copyleft, so it only obliges us to publish changes we make to
+# MPL-licensed files themselves, never our own code.
+
+[graph]
+all-features = false
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unlicense",
+    "Unicode-3.0",
+    "BSL-1.0",
+    # Fonts bundled inside egui (epaint_default_fonts); both allow embedding in commercial software.
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    # File-level copyleft only (used by option-ext and triple_buffer), see above.
+    "MPL-2.0",
+]
+
+[licenses.private]
+# Our own crate has no license field; don't flag it.
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
