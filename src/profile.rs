@@ -151,6 +151,8 @@ impl Profile {
         let counted: Vec<&RaceRecord> = records
             .iter()
             .filter(|r| !GameMode::from_id(&r.mode).is_some_and(|m| m.is_training()))
+            // Custom match rounds earn XP, not bests.
+            .filter(|r| r.mode != "custom")
             .collect();
         let modes = GameMode::ALL
             .into_iter()
@@ -176,7 +178,7 @@ impl Profile {
                 timestamp: r.timestamp,
             })
             .collect();
-        let best = records.iter().map(|r| r.wpm).fold(0.0, f64::max);
+        let best = counted.iter().map(|r| r.wpm).fold(0.0, f64::max);
         let earned = |k: BadgeKind| match k {
             BadgeKind::Century => best >= 100.0,
             BadgeKind::Flawless => records.iter().any(|r| r.accuracy >= 0.9999),

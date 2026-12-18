@@ -275,6 +275,14 @@ impl Race {
         });
     }
 
+    /// Ends the race now (a custom match round's cutoff).
+    pub fn cut(&mut self, now: f64) {
+        if self.has_started() && !self.is_finished() {
+            self.finished_at = Some(now);
+            self.push_sample(now);
+        }
+    }
+
     pub fn result(&self) -> Option<RaceResult> {
         let end = self.finished_at?;
         Some(RaceResult {

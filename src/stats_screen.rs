@@ -52,6 +52,7 @@ fn filters(p: &Profile) -> Vec<String> {
 fn mode_label(id: &str) -> &'static str {
     match id {
         "all" => "All modes",
+        "custom" => "Custom match",
         id => GameMode::from_id(id).map_or("Other", |m| m.label()),
     }
 }
@@ -59,6 +60,7 @@ fn mode_label(id: &str) -> &'static str {
 fn mode_glyph(id: &str) -> &'static str {
     match id {
         "all" => icon::SQUARES_FOUR,
+        "custom" => icon::SWORD,
         id => GameMode::from_id(id).map_or(icon::QUESTION, |m| m.glyph()),
     }
 }

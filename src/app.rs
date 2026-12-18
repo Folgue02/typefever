@@ -8,6 +8,7 @@ use egui_phosphor::regular as icon;
 use egui_plot::PlotPoints;
 
 use crate::background;
+use crate::custom;
 use crate::fonts::{self, FontLibrary};
 use crate::history::{History, RaceRecord};
 use crate::modes::{Entry, GameMode, Group};
@@ -51,6 +52,8 @@ enum Screen {
     Replay,
     /// Your online lobby (squad): who's in, the mode, invites.
     Lobby,
+    /// Custom match setup: teams, mode and rounds.
+    Custom,
 }
 
 impl Screen {
@@ -204,6 +207,12 @@ pub struct TypeFever {
     copy_text: Option<String>,
     /// Told the squad you're in a solo race.
     solo_busy: bool,
+    /// The custom match being played, with its rounds so far.
+    custom_match: Option<custom::Match>,
+    /// When the last round's result came in (the scoreboard break).
+    round_over_at: Option<f64>,
+    /// Selected player on the custom match screen.
+    custom_sel: usize,
     /// Level and progress (in %) last told to the squad.
     level_sent: Option<(u32, u32)>,
     /// Squad dialog over the current screen: open, and the selected row
@@ -265,6 +274,16 @@ impl TypeFever {
             Some("lobby" | "invite") => Screen::Lobby,
             Some("squad" | "squad-home") => Screen::Home,
             Some("squad-play") => Screen::Play,
+            Some("custom") => Screen::Custom,
+            Some("custom-results") => Screen::Results(crate::race::RaceResult {
+                wpm: 104.0,
+                accuracy: 0.968,
+                seconds: 36.0,
+                errors: 2,
+                samples: Vec::new(),
+                missed: Default::default(),
+                inputs: Vec::new(),
+            }),
             // A made-up result, kept in memory only: nothing is saved.
             Some("results") => Screen::Results(crate::race::RaceResult {
                 wpm: 96.0,
@@ -280,7 +299,9 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play") => Online::fake(&username),
+            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "custom" | "custom-race" | "custom-results") => {
+                Online::fake(&username)
+            }
             Some(_) => Online::offline("Online play is off on test screens"),
             None if std::env::var_os("TYPEFEVER_NO_STEAM").is_some() => Online::offline("Online play is turned off (TYPEFEVER_NO_STEAM)"),
             None => Online::start(),
@@ -339,6 +360,9 @@ impl TypeFever {
             auto_start_at: None,
             copy_text: None,
             solo_busy: false,
+            custom_match: None,
+            round_over_at: None,
+            custom_sel: 0,
             level_sent: None,
             squad_open: false,
             squad_sel: 0,
@@ -410,8 +434,48 @@ impl TypeFever {
                 self.squad_open = true;
                 self.squad_sel = 1;
             }
+            Some("custom") => {
+                let mut setup = custom::Setup::default();
+                setup.place(&[1, 2, 3, 4], 3, 0);
+                self.save_setup(&setup);
+                self.custom_sel = 1;
+            }
+            Some(which @ ("custom-race" | "custom-results")) => {
+                let teams = vec![(1, 0), (3, 0), (2, 1), (4, 1)];
+                let m = custom::Match { id: 9, mode: "classic".into(), rounds: 3, teams: teams.clone(), results: Vec::new() };
+                let mut m = m;
+                m.results.push(custom::RoundResult::new(1, &teams, vec![(1, 98.0), (3, 71.0), (2, 92.0), (4, 81.0)]));
+                self.custom_match = Some(m);
+                let round = custom::Round { id: 9, round: 2, rounds: 3, teams: teams.clone() };
+                self.begin_net_race(2, GameMode::Classic, text, None, &[1, 2, 3, 4], Some(round), -40.0);
+                let peers = [(2, Some(31.0), 101.0), (3, None, 66.0), (4, Some(39.0), 85.0)];
+                if let Some(net) = &mut self.net {
+                    for (id, done, wpm) in peers {
+                        if let Some(r) = net.racers.iter_mut().find(|r| r.id == id) {
+                            r.wpm = wpm;
+                            r.typed = 200;
+                            r.done = done.map(|seconds| Finish { wpm, accuracy: 0.96, seconds });
+                        }
+                    }
+                }
+                if which == "custom-results" {
+                    let result = custom::RoundResult::new(2, &teams, vec![(1, 104.0), (3, 66.0), (2, 101.0), (4, 85.0)]);
+                    self.apply_round(9, result, -2.0);
+                    self.screen = Screen::Results(crate::race::RaceResult {
+                        wpm: 104.0,
+                        accuracy: 0.968,
+                        seconds: 36.0,
+                        errors: 2,
+                        samples: Vec::new(),
+                        missed: Default::default(),
+                        inputs: Vec::new(),
+                    });
+                } else {
+                    self.screen = Screen::Racing;
+                }
+            }
             Some("online") => {
-                self.begin_net_race(1, GameMode::Classic, text, None, &[1, 2, 3, 4], -10.0);
+                self.begin_net_race(1, GameMode::Classic, text, None, &[1, 2, 3, 4], None, -10.0);
                 let peers = [(2, 210, 96.0), (3, 120, 71.0), (4, 160, 84.0)];
                 if let Some(net) = &mut self.net {
                     for (id, typed, wpm) in peers {
@@ -612,10 +676,7 @@ impl TypeFever {
             }
             Entry::Mode(m) => self.start_mode(m, now),
             Entry::Squad(m) => self.squad_start(m, now),
-            Entry::Custom => {
-                self.ui_sound(UiSound::Back, 0.9);
-                self.toast("Custom match: coming next.", now);
-            }
+            Entry::Custom => self.open_custom(now),
             Entry::Online(crate::modes::Queue::Casual, _) if self.in_squad() => {
                 self.ui_sound(UiSound::Back, 0.9);
                 self.toast("Quick match is solo for now. Race your squad from Squad race.", now);
@@ -665,6 +726,32 @@ impl TypeFever {
 
     /// 0: next race, 1: retry the same text, 2: watch the replay, 3: home.
     fn results_action(&mut self, action: usize, now: f64) {
+        let in_round = self.net.as_ref().is_some_and(|n| n.round.is_some());
+        if in_round && self.online.in_lobby() {
+            match action {
+                0 => {
+                    self.ui_sound(UiSound::Select, 1.0);
+                    self.custom_sel = 0;
+                    self.navigate(Screen::Custom, -Vec2::X, now);
+                    return;
+                }
+                1 => {
+                    if self.leader_check(now) {
+                        let m = self.custom_match.as_ref();
+                        if m.is_some_and(|m| m.is_over()) {
+                            self.custom_start(now);
+                        } else if self.round_over_at.is_some() {
+                            self.start_round(now);
+                        } else {
+                            self.ui_sound(UiSound::Back, 0.9);
+                            self.toast("This round isn't over yet.", now);
+                        }
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         if self.net.is_some() && self.online.in_lobby() {
             match action {
                 0 => {
@@ -786,17 +873,253 @@ impl TypeFever {
         let time_limit = mode.time_limit();
         let racers: Vec<u64> = self.online.members().iter().filter(|m| !m.busy).map(|m| m.id).collect();
         let skipped = self.online.members().len() - racers.len();
-        self.online.send(&Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit, racers: racers.clone() }, true);
+        self.online.send(&Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit, racers: racers.clone(), round: None }, true);
         self.online.set_racing(true);
-        self.begin_net_race(race, mode, text, time_limit, &racers, now);
+        self.begin_net_race(race, mode, text, time_limit, &racers, None, now);
         if skipped > 0 {
             let who = if skipped == 1 { "1 racer is" } else { "some racers are" };
             self.toast(&format!("{who} in a solo race and will join the next one."), now);
         }
     }
 
+    // ---- custom matches ----------------------------------------------------
+
+    fn open_custom(&mut self, now: f64) {
+        if !self.in_squad() {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("Custom matches need a squad. Invite friends first.", now);
+            return;
+        }
+        self.ui_sound(UiSound::Select, 1.0);
+        self.custom_sel = 0;
+        self.navigate(Screen::Custom, Vec2::X, now);
+    }
+
+    /// The leader's setup, shared as lobby data.
+    fn custom_setup(&self) -> custom::Setup {
+        self.online.lobby_value("custom").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+    }
+
+    fn save_setup(&mut self, setup: &custom::Setup) {
+        if let Ok(v) = serde_json::to_string(setup) {
+            self.online.set_lobby_value("custom", &v);
+        }
+    }
+
+    /// Members with their team, Team A first.
+    fn custom_rows(&self, setup: &custom::Setup) -> Vec<(online::Member, u8)> {
+        let members = self.squad_members();
+        let ids: Vec<u64> = members.iter().map(|m| m.id).collect();
+        let teams = setup.teams_for(&ids);
+        let mut rows: Vec<(online::Member, u8)> = members.into_iter().zip(teams.into_iter().map(|t| t.1)).collect();
+        rows.sort_by_key(|(_, t)| *t);
+        rows
+    }
+
+    fn leader_name(&self) -> String {
+        self.online.members().iter().find(|m| m.id == self.online.host()).map_or_else(|| "the leader".into(), |m| m.name.clone())
+    }
+
+    /// Leader only; otherwise says who decides.
+    fn leader_check(&mut self, now: f64) -> bool {
+        if self.online.is_host() {
+            return true;
+        }
+        let leader = self.leader_name();
+        self.ui_sound(UiSound::Back, 0.9);
+        self.toast(&format!("{leader} sets up the match."), now);
+        false
+    }
+
+    fn custom_edit(&mut self, now: f64, change: impl FnOnce(&mut custom::Setup, &[u64])) {
+        if !self.leader_check(now) {
+            return;
+        }
+        let ids: Vec<u64> = self.squad_members().iter().map(|m| m.id).collect();
+        let mut setup = self.custom_setup();
+        change(&mut setup, &ids);
+        self.save_setup(&setup);
+        self.ui_sound(UiSound::Move, 1.0);
+    }
+
+    fn custom_nav(&mut self, n: Nav, now: f64) {
+        let setup = self.custom_setup();
+        let rows = self.custom_rows(&setup);
+        let len = rows.len().max(1);
+        self.custom_sel = self.custom_sel.min(len - 1);
+        let selected = rows.get(self.custom_sel).map(|(m, _)| m.id);
+        match n {
+            Nav::Back => {
+                self.ui_sound(UiSound::Back, 1.0);
+                self.play_path = vec![Group::Squad];
+                self.play_selected = Group::Squad.entries().len() - 1;
+                self.play_page_since = now;
+                self.navigate(Screen::Play, -Vec2::X, now);
+            }
+            Nav::Up | Nav::Down => {
+                let step = if n == Nav::Down { 1 } else { len - 1 };
+                self.custom_sel = (self.custom_sel + step) % len;
+                self.ui_sound(UiSound::Move, 1.0);
+            }
+            Nav::Left | Nav::Right => {
+                let team = if n == Nav::Left { 0 } else { 1 };
+                if let Some(id) = selected {
+                    self.custom_edit(now, |s, ids| s.place(ids, id, team));
+                    // Keep the same player selected after the move.
+                    let rows = self.custom_rows(&self.custom_setup());
+                    self.custom_sel = rows.iter().position(|(m, _)| m.id == id).unwrap_or(0);
+                }
+            }
+            Nav::Activate => self.custom_start(now),
+            Nav::Shortcut(key, m) if !m.ctrl && !m.alt => match key {
+                egui::Key::M => self.custom_edit(now, |s, _| {
+                    let i = ONLINE_MODES.iter().position(|m| m.id() == s.mode).unwrap_or(0);
+                    s.mode = ONLINE_MODES[(i + 1) % ONLINE_MODES.len()].id().to_string();
+                }),
+                egui::Key::R => self.custom_edit(now, |s, _| {
+                    let i = custom::ROUNDS.iter().position(|&r| r == s.rounds).unwrap_or(0);
+                    s.rounds = custom::ROUNDS[(i + 1) % custom::ROUNDS.len()];
+                }),
+                egui::Key::S => {
+                    let seed: u64 = rand::random();
+                    self.custom_edit(now, |s, ids| s.shuffle(ids, seed));
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// Leader: start a new match with the current setup.
+    fn custom_start(&mut self, now: f64) {
+        if !self.leader_check(now) {
+            return;
+        }
+        let setup = self.custom_setup();
+        let all: Vec<u64> = self.online.members().iter().map(|m| m.id).collect();
+        let free: Vec<u64> = self.online.members().iter().filter(|m| !m.busy).map(|m| m.id).collect();
+        let teams: Vec<(u64, u8)> = setup.teams_for(&all).into_iter().filter(|(id, _)| free.contains(id)).collect();
+        if !teams.iter().any(|t| t.1 == 0) || !teams.iter().any(|t| t.1 == 1) {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("Both teams need someone who isn't in a solo race.", now);
+            return;
+        }
+        self.custom_match = Some(custom::Match { id: rand::random(), mode: setup.mode, rounds: setup.rounds, teams, results: Vec::new() });
+        self.start_round(now);
+    }
+
+    /// Leader: start the match's next round.
+    fn start_round(&mut self, now: f64) {
+        let Some(m) = &self.custom_match else { return };
+        let Some(n) = m.next_round() else { return };
+        let mode = GameMode::from_id(&m.mode).unwrap_or(GameMode::Classic);
+        let round = custom::Round { id: m.id, round: n, rounds: m.rounds, teams: m.teams.clone() };
+        let members: Vec<u64> = self.online.members().iter().map(|m| m.id).collect();
+        let racers: Vec<u64> = round.teams.iter().map(|t| t.0).filter(|id| members.contains(id)).collect();
+        let text = self.text_for(mode);
+        let race: u32 = rand::random();
+        let time_limit = mode.time_limit();
+        let msg = Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit, racers: racers.clone(), round: Some(round.clone()) };
+        self.online.send(&msg, true);
+        self.online.set_racing(true);
+        self.squad_open = false;
+        self.begin_net_race(race, mode, text, time_limit, &racers, Some(round), now);
+    }
+
+    /// When this custom round ends for you: 50 s after the first finisher.
+    fn round_end(&self) -> Option<f64> {
+        let net = self.net.as_ref()?;
+        net.round.as_ref()?;
+        let mine = self.race.is_finished().then(|| self.race.elapsed(0.0));
+        let first = net.racers.iter().filter_map(|r| r.done.map(|f| f.seconds as f64)).chain(mine).reduce(f64::min);
+        Some(custom::round_end(net.go_at, first))
+    }
+
+    /// A round's result, from the leader (or worked out here as the leader).
+    fn apply_round(&mut self, id: u32, result: custom::RoundResult, now: f64) {
+        let Some(m) = &mut self.custom_match else { return };
+        if m.id != id || m.results.len() + 1 != result.round as usize {
+            return;
+        }
+        let mine = m.team_of(self.online.me());
+        let won = result.winner.is_some() && result.winner == mine;
+        m.results.push(result);
+        let over = m.is_over();
+        self.round_over_at = Some(now);
+        self.ui_sound(UiSound::Select, if won { 1.25 } else { 0.95 });
+        if over && self.online.is_host() {
+            self.online.set_racing(false);
+        }
+    }
+
+    /// Leader: score the round once everyone's in or the cutoff has passed,
+    /// and start the next one after the scoreboard break.
+    fn custom_upkeep(&mut self, now: f64) {
+        if !self.online.is_host() {
+            return;
+        }
+        let pending = match (&self.net, &self.custom_match) {
+            (Some(net), Some(m)) => net.round.as_ref().filter(|r| r.id == m.id && m.results.len() + 1 == r.round as usize).cloned(),
+            _ => None,
+        };
+        if let (Some(round), Some(net)) = (pending, &self.net) {
+            let all_in = net.racers.iter().all(|r| r.done.is_some() || r.gone);
+            let end = self.round_end().unwrap_or(now);
+            if self.race.is_finished() && (all_in || now > end + PLACE_WAIT) {
+                let mut wpm = vec![(self.online.me(), self.race.wpm(now) as f32)];
+                wpm.extend(net.racers.iter().filter(|r| !r.gone).map(|r| (r.id, r.done.map_or(r.wpm, |f| f.wpm))));
+                let result = custom::RoundResult::new(round.round, &round.teams, wpm);
+                self.online.send(&Msg::RoundOver { id: round.id, result: result.clone() }, true);
+                self.apply_round(round.id, result, now);
+            }
+        }
+        let next = self.custom_match.as_ref().is_some_and(|m| !m.is_over());
+        if next && self.round_over_at.is_some_and(|at| now - at >= custom::BREAK) {
+            self.start_round(now);
+        }
+    }
+
+    /// One line on where the match stands.
+    fn match_status(&self, m: &custom::Match, round: u8, now: f64) -> String {
+        let scored = m.results.len() >= round as usize;
+        if !scored {
+            let first_done = self.net.as_ref().is_some_and(|n| n.racers.iter().any(|r| r.done.is_some())) || self.race.is_finished();
+            return match self.round_end().filter(|_| first_done) {
+                Some(end) if end > now => format!("Waiting for everyone to finish · round ends in {:.0} s", (end - now).ceil()),
+                _ => "Waiting for the round's results…".into(),
+            };
+        }
+        if m.is_over() {
+            let [a, b] = m.score();
+            return match m.winner() {
+                Some(t) if a == b => format!("{} wins the match on total speed", custom::TEAMS[t as usize]),
+                Some(t) => format!("{} wins the match {}–{}", custom::TEAMS[t as usize], a.max(b), a.min(b)),
+                None => "The match is a draw".into(),
+            };
+        }
+        let last = m.results.last();
+        let took = match last.and_then(|r| r.winner) {
+            Some(t) => format!("{} takes round {round}", custom::TEAMS[t as usize]),
+            None => format!("Round {round} is a draw"),
+        };
+        match self.round_over_at {
+            Some(at) => format!("{took} · next round in {:.0} s", (custom::BREAK - (now - at)).max(0.0).ceil()),
+            None => took,
+        }
+    }
+
     /// Everyone's race starts here, after the countdown.
-    fn begin_net_race(&mut self, id: u32, mode: GameMode, text: String, time_limit: Option<f64>, racers: &[u64], now: f64) {
+    #[allow(clippy::too_many_arguments)]
+    fn begin_net_race(&mut self, id: u32, mode: GameMode, text: String, time_limit: Option<f64>, racers: &[u64], round: Option<custom::Round>, now: f64) {
+        // A custom round: join (or start following) its match.
+        match &round {
+            Some(r) if self.custom_match.as_ref().is_none_or(|m| m.id != r.id) => {
+                self.custom_match = Some(custom::Match::from_round(r, mode.id()));
+            }
+            Some(_) => {}
+            None => self.custom_match = None,
+        }
+        self.round_over_at = None;
         self.ghost = None;
         self.replay_view = None;
         self.auto_start_at = None;
@@ -814,7 +1137,7 @@ impl TypeFever {
             .filter(|m| m.id != me && racers.contains(&m.id))
             .map(|m| NetRacer { id: m.id, name: m.name.clone(), typed: 0, wpm: 0.0, done: None, gone: false })
             .collect();
-        self.net = Some(NetRace { id, go_at: now + COUNTDOWN, racers, last_sent: f64::NEG_INFINITY, place: None, unsettled: None, finished: Vec::new() });
+        self.net = Some(NetRace { id, go_at: now + COUNTDOWN, racers, last_sent: f64::NEG_INFINITY, place: None, unsettled: None, finished: Vec::new(), round });
         self.ui_sound(UiSound::Select, 1.1);
         self.set_screen(Screen::Racing, Vec2::Y, now);
     }
@@ -950,6 +1273,8 @@ impl TypeFever {
             }
         }
 
+        self.custom_upkeep(now);
+
         // Public lobbies start by themselves once two racers are in.
         let auto = self.online.is_host()
             && self.online.visibility() == Visibility::Public
@@ -965,7 +1290,7 @@ impl TypeFever {
 
     fn on_message(&mut self, from: u64, msg: Msg, now: f64) {
         match msg {
-            Msg::Start { race, mode, text, time_limit, racers } => {
+            Msg::Start { race, mode, text, time_limit, racers, round } => {
                 if from != self.online.host() {
                     return;
                 }
@@ -976,7 +1301,12 @@ impl TypeFever {
                 }
                 let mode = GameMode::from_id(&mode).unwrap_or(GameMode::Classic);
                 self.squad_open = false;
-                self.begin_net_race(race, mode, text, time_limit, &racers, now);
+                self.begin_net_race(race, mode, text, time_limit, &racers, round, now);
+            }
+            Msg::RoundOver { id, result } => {
+                if from == self.online.host() {
+                    self.apply_round(id, result, now);
+                }
             }
             Msg::Hello => {}
             Msg::Kick { who } => {
@@ -1169,6 +1499,7 @@ impl TypeFever {
                 },
                 Screen::Replay => self.replay_nav(n, now),
                 Screen::Lobby => self.lobby_nav(n, now),
+                Screen::Custom => self.custom_nav(n, now),
                 Screen::Racing | Screen::Settings | Screen::Stats => {}
             }
         }
@@ -1275,6 +1606,13 @@ impl TypeFever {
         let waiting = online.is_some_and(|go| now < go);
         for event in events {
             match event {
+                egui::Event::Key { key: egui::Key::Escape, pressed: true, .. }
+                    if online.is_some() && self.online.is_host() && self.net.as_ref().is_some_and(|n| n.round.is_some()) =>
+                {
+                    // The leader keeps the match going.
+                    self.ui_sound(UiSound::Back, 0.9);
+                    self.toast("You lead this match. The round ends 50 s after the first finisher.", now);
+                }
                 egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() => {
                     // Leaving an online race; the others race on.
                     self.net = None;
@@ -1313,9 +1651,15 @@ impl TypeFever {
             }
         }
 
+        if let Some(end) = self.round_end().filter(|&end| now >= end) {
+            self.race.cut(end);
+        }
         self.race.tick(now);
         if let Some(result) = self.race.result() {
+            let in_round = self.net.as_ref().is_some_and(|n| n.round.is_some());
             let place = self.finish_online(&result, now);
+            // Custom rounds earn XP but no places or bests.
+            let place = if in_round { None } else { place };
             let xp_before = self.history.xp();
             let mut timestamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1330,10 +1674,10 @@ impl TypeFever {
                 wpm: result.wpm,
                 accuracy: result.accuracy,
                 seconds: result.seconds,
-                mode: self.mode.id().to_string(),
+                mode: if in_round { "custom".into() } else { self.mode.id().to_string() },
                 place,
             });
-            if let Some(net) = &mut self.net {
+            if let Some(net) = self.net.as_mut().filter(|_| !in_round) {
                 net.unsettled = Some((now, timestamp));
             }
             self.results_xp = (xp_before, self.history.xp());
@@ -1475,6 +1819,7 @@ impl eframe::App for TypeFever {
                     Screen::Stats => centered(ui, PAGE_WIDTH, |ui| self.stats_screen(ui, &settings_nav, now)),
                     Screen::Replay => centered(ui, CONTENT_WIDTH, |ui| self.replay_screen(ui, now)),
                     Screen::Lobby => centered(ui, CONTENT_WIDTH, |ui| self.lobby_screen(ui, now)),
+                    Screen::Custom => centered(ui, CONTENT_WIDTH, |ui| self.custom_screen(ui, now)),
                     Screen::Settings => centered(ui, PAGE_WIDTH, |ui| {
                         let pal = self.pal().clone();
                         ui.add_space(12.0);
@@ -1991,14 +2336,31 @@ impl TypeFever {
         let progress = ui.ctx().animate_value_with_time(egui::Id::unique("progress"), race.progress_at(now), 0.15);
         let timed = race.time_limit().is_some();
         let look = self.settings.race.clone();
+        if let (Some(round), Some(m)) = (self.net.as_ref().and_then(|n| n.round.as_ref()), &self.custom_match) {
+            let score = m.score();
+            let mut line = format!("{}  Round {} of {}   ·   {} {} – {} {}", icon::SWORD, round.round, round.rounds, custom::TEAMS[0], score[0], score[1], custom::TEAMS[1]);
+            let first_done = self.net.as_ref().is_some_and(|n| n.racers.iter().any(|r| r.done.is_some())) || race.is_finished();
+            if let Some(end) = self.round_end().filter(|_| first_done) {
+                line += &format!("   ·   round ends in {:.0} s", (end - now).max(0.0).ceil());
+            }
+            ui.label(egui::RichText::new(line).size(size::BODY).color(pal.text_dim.color()));
+            ui.add_space(14.0);
+        }
         if self.net.is_some() {
             // Online: everyone, best first.
             let standings = self.standings(now);
             let total = race.text().len().max(1) as f32;
             let lead = standings.iter().map(|s| s.typed).max().unwrap_or(0).max(1) as f32;
+            let team = |id: u64| self.custom_match.as_ref().filter(|_| self.net.as_ref().is_some_and(|n| n.round.is_some())).and_then(|m| m.team_of(id));
             let names: Vec<String> = standings
                 .iter()
-                .map(|s| if s.gone { format!("{} (left)", s.name) } else { s.name.clone() })
+                .map(|s| {
+                    let name = if s.gone { format!("{} (left)", s.name) } else { s.name.clone() };
+                    match team(s.id) {
+                        Some(t) => format!("{name}  ·  {}", custom::TEAMS[t as usize]),
+                        None => name,
+                    }
+                })
                 .collect();
             // Rows keep a fixed order (you, then join order) so they don't
             // jump around while you type; places show as racers finish.
@@ -2127,13 +2489,23 @@ impl TypeFever {
         let host = self.online.is_host();
         let public_lobby = self.online.visibility() == Visibility::Public;
         let standings = if self.net.is_some() { self.standings(now) } else { Vec::new() };
+        // A custom match round: the scoreboard instead of the standings.
+        let round = self.net.as_ref().and_then(|n| n.round.clone());
+        let custom = round.as_ref().and(self.custom_match.clone());
+        let match_status = custom.as_ref().map(|m| self.match_status(m, round.as_ref().map_or(1, |r| r.round), now));
+        let mut names: HashMap<u64, String> = self.online.members().iter().map(|m| (m.id, m.name.clone())).collect();
+        names.insert(self.online.me(), format!("{} (you)", self.username));
         let avatars: HashMap<u64, egui::TextureId> = self.avatars.iter().map(|(k, v)| (*k, v.id())).collect();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(24.0);
             let t = if self.settings.reduce_motion { 1.0 } else { ease_out(((since - 0.3) / (XP_ANIM - 0.3)) as f32) };
             level_card(ui, &pal, xp_before, xp_after, t);
             ui.add_space(20.0);
-            if !standings.is_empty() {
+            if let (Some(m), Some(status)) = (&custom, &match_status) {
+                let round_no = round.as_ref().map_or(1, |r| r.round);
+                match_card(ui, &pal, m, round_no, &names, &standings, status);
+                ui.add_space(20.0);
+            } else if !standings.is_empty() {
                 standings_card(ui, &pal, &standings, &avatars);
                 ui.add_space(20.0);
             }
@@ -2155,7 +2527,19 @@ impl TypeFever {
                     ui.multiply_opacity(0.35 + 0.4 * unlock);
                     ui.disable();
                 }
-                let buttons = if online {
+                let buttons = if let Some(m) = custom.as_ref().filter(|_| online) {
+                    let next = match (host, m.is_over()) {
+                        (true, true) => "Rematch",
+                        (true, false) => "Next round now",
+                        (false, _) => "Next round (leader)",
+                    };
+                    [
+                        (icon::SWORD, "Match setup", "enter"),
+                        (icon::FLAG_CHECKERED, next, "r"),
+                        (icon::PLAY, "Watch replay", "w"),
+                        (icon::HOUSE, "Home", "esc"),
+                    ]
+                } else if online {
                     [
                         (icon::HANDSHAKE, if public_lobby { "Back to lobby" } else { "Squad menu" }, "enter"),
                         (icon::FLAG_CHECKERED, if host { "Next race" } else { "Next race (host)" }, "r"),
@@ -2180,7 +2564,9 @@ impl TypeFever {
                 }
             });
             ui.add_space(6.0);
-            if online {
+            if custom.is_some() && online {
+                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "match setup"), ("r", "next round"), ("w", "replay"), ("esc", "home")]);
+            } else if online {
                 key_hints(ui, &pal, &[("h l", "choose"), ("enter", if public_lobby { "lobby" } else { "squad menu" }), ("r", "next race"), ("w", "replay"), ("esc", "home")]);
             } else {
                 key_hints(ui, &pal, &[("h l", "choose"), ("enter", "select"), ("r", "retry"), ("w", "replay"), ("esc", "home")]);
@@ -2289,6 +2675,165 @@ impl TypeFever {
             self.copy_text = Some(code);
             self.ui_sound(UiSound::Select, 1.1);
             self.toast("Lobby code copied. Friends paste it with p in their lobby screen.", now);
+        }
+    }
+
+    /// Custom match setup: two teams side by side, then mode and rounds.
+    fn custom_screen(&mut self, ui: &mut egui::Ui, now: f64) {
+        let pal = self.pal().clone();
+        ui.add_space(12.0);
+        let crumbs = [(icon::HOUSE, "Home"), (Group::Squad.glyph(), "Squad race"), (icon::SWORD, "Custom match")];
+        match breadcrumbs(ui, &pal, &crumbs, "back") {
+            Some(0) => self.go_home(now),
+            Some(1) => self.custom_nav(Nav::Back, now),
+            _ => {}
+        }
+        ui.add_space(20.0);
+
+        enum Act {
+            Select(usize),
+            Team(u64, u8),
+            Mode(GameMode),
+            Rounds(u8),
+            Nav(Nav),
+        }
+        let mut act = None;
+        let setup = self.custom_setup();
+        let rows = self.custom_rows(&setup);
+        let sel = self.custom_sel.min(rows.len().saturating_sub(1));
+        let leader = self.online.is_host();
+        let me = self.online.me();
+        let owner = self.online.host();
+        let dim = pal.text_dim.color();
+        let biggest = (0..2u8).map(|t| rows.iter().filter(|r| r.1 == t).count()).max().unwrap_or(0).max(1);
+
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // ---- teams
+            ui.columns(2, |cols| {
+                for (team, ui) in cols.iter_mut().enumerate() {
+                    let team = team as u8;
+                    widgets::card(&pal).inner_margin(Margin::same(14)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let players: Vec<(usize, &(online::Member, u8))> = rows.iter().enumerate().filter(|(_, r)| r.1 == team).collect();
+                        ui.horizontal(|ui| {
+                            let glyph = if team == 0 { icon::SHIELD } else { icon::SWORD };
+                            ui.label(egui::RichText::new(format!("{glyph}  {}", custom::TEAMS[team as usize])).size(size::TITLE).strong());
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let n = players.len();
+                                ui.label(egui::RichText::new(if n == 1 { "1 player".into() } else { format!("{n} players") }).size(size::SMALL).color(dim));
+                            });
+                        });
+                        ui.add_space(10.0);
+                        for (i, (m, _)) in &players {
+                            let selected = *i == sel;
+                            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::click());
+                            let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                            let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("custom_sel", m.id)), selected, 0.12);
+                            widgets::highlight(ui.painter(), rect, 12.0, hover, t, &pal);
+                            let painter = ui.painter();
+                            let av = Rect::from_min_size(rect.min + Vec2::new(12.0, 8.0), Vec2::splat(40.0));
+                            match self.avatars.get(&m.id) {
+                                Some(tex) => widgets::avatar_image(painter, av, tex.id()),
+                                None => {
+                                    let initials: String = m.name.chars().take(2).collect::<String>().to_uppercase();
+                                    widgets::avatar(painter, av, &initials, &pal, (m.id % 3) as usize);
+                                }
+                            }
+                            let (level, progress) = if m.id == me { self.history.level() } else { (m.level.unwrap_or(1), m.progress) };
+                            widgets::level_ring(painter, av, level, progress, &pal);
+                            let name = if m.id == me { format!("{} (you)", m.name) } else { m.name.clone() };
+                            let mut x = painter.text(Pos2::new(av.right() + 20.0, rect.center().y), Align2::LEFT_CENTER, name, FontId::proportional(size::LABEL), pal.text.color()).right() + 10.0;
+                            if m.id == owner {
+                                x = painter.text(Pos2::new(x, rect.center().y), Align2::LEFT_CENTER, icon::CROWN, FontId::proportional(size::SMALL), pal.accent.color()).right() + 10.0;
+                            }
+                            if m.busy {
+                                painter.text(Pos2::new(x, rect.center().y), Align2::LEFT_CENTER, format!("{}  in a solo race", icon::HOURGLASS), FontId::proportional(size::SMALL), dim);
+                            }
+                            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                act = Some(if selected && leader { Act::Team(m.id, 1 - team) } else { Act::Select(*i) });
+                            }
+                            ui.add_space(4.0);
+                        }
+                        // Even card heights.
+                        let missing = biggest - players.len();
+                        if players.is_empty() {
+                            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::hover());
+                            ui.painter().text(rect.left_center() + Vec2::new(12.0, 0.0), Align2::LEFT_CENTER, "No one yet", FontId::proportional(size::BODY), dim);
+                            ui.add_space(4.0 + (missing.saturating_sub(1)) as f32 * 60.0);
+                        } else {
+                            ui.add_space(missing as f32 * 60.0);
+                        }
+                    });
+                }
+            });
+            ui.add_space(16.0);
+
+            // ---- mode and rounds
+            widgets::card(&pal).inner_margin(Margin::same(18)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                widgets::section_label(ui, &pal, icon::FLAG_CHECKERED, if leader { "mode" } else { "mode (the leader picks)" });
+                ui.horizontal_wrapped(|ui| {
+                    for m in ONLINE_MODES {
+                        if action_button(ui, &pal, m.glyph(), m.label(), "", m.id() == setup.mode).clicked() {
+                            act = Some(Act::Mode(m));
+                        }
+                    }
+                });
+                ui.add_space(14.0);
+                widgets::section_label(ui, &pal, icon::TROPHY, "rounds");
+                ui.horizontal_wrapped(|ui| {
+                    for n in custom::ROUNDS {
+                        let label = if n == 1 { "1 round".to_string() } else { format!("Best of {n}") };
+                        if action_button(ui, &pal, icon::FLAG_CHECKERED, &label, "", n == setup.rounds).clicked() {
+                            act = Some(Act::Rounds(n));
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Everyone types the same text each round. The team with the higher average speed takes it; a round ends 50 s after its first finisher.")
+                        .size(size::SMALL)
+                        .color(dim),
+                );
+                ui.add_space(16.0);
+                if leader {
+                    if action_button(ui, &pal, icon::PLAY, "Start match", "enter", true).clicked() {
+                        act = Some(Act::Nav(Nav::Activate));
+                    }
+                } else {
+                    let leader = self.leader_name();
+                    ui.label(egui::RichText::new(format!("{}  Waiting for {leader} to start the match", icon::HOURGLASS)).size(size::BODY).color(dim));
+                }
+            });
+            ui.add_space(12.0);
+            let mut legend: Vec<(&str, &str, &str, Option<Nav>)> = vec![("j k", icon::ARROWS_DOWN_UP, "move", None)];
+            if leader {
+                legend.push(("h l", icon::ARROWS_LEFT_RIGHT, "switch team", None));
+                legend.push(("s", icon::SHUFFLE, "shuffle", Some(Nav::Shortcut(egui::Key::S, egui::Modifiers::NONE))));
+                legend.push(("m", icon::FLAG_CHECKERED, "mode", Some(Nav::Shortcut(egui::Key::M, egui::Modifiers::NONE))));
+                legend.push(("r", icon::TROPHY, "rounds", Some(Nav::Shortcut(egui::Key::R, egui::Modifiers::NONE))));
+            }
+            legend.push(("esc", icon::ARROW_LEFT, "back", Some(Nav::Back)));
+            let items: Vec<(&str, &str, &str)> = legend.iter().map(|(k, g, l, _)| (*k, *g, *l)).collect();
+            if let Some(n) = icon_legend(ui, &pal, &items).and_then(|i| legend[i].3) {
+                act = Some(Act::Nav(n));
+            }
+        });
+
+        match act {
+            Some(Act::Select(i)) => {
+                self.custom_sel = i;
+                self.ui_sound(UiSound::Move, 1.0);
+            }
+            Some(Act::Team(id, team)) => {
+                self.custom_edit(now, |s, ids| s.place(ids, id, team));
+                let rows = self.custom_rows(&self.custom_setup());
+                self.custom_sel = rows.iter().position(|(m, _)| m.id == id).unwrap_or(0);
+            }
+            Some(Act::Mode(m)) => self.custom_edit(now, |s, _| s.mode = m.id().to_string()),
+            Some(Act::Rounds(n)) => self.custom_edit(now, |s, _| s.rounds = n),
+            Some(Act::Nav(n)) => self.custom_nav(n, now),
+            None => {}
         }
     }
 
@@ -3422,7 +3967,7 @@ fn action_button(ui: &mut egui::Ui, pal: &Palette, glyph: &str, label: &str, key
     let galley = ui
         .painter()
         .layout_no_wrap(format!("{glyph}  {label}"), FontId::proportional(size::BODY + 1.0), pal.text.color());
-    let key_w = key.chars().count() as f32 * 7.0 + 14.0;
+    let key_w = if key.is_empty() { -8.0 } else { key.chars().count() as f32 * 7.0 + 14.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + key_w + 36.0, size::ROW_SMALL), Sense::click());
     let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() && ui.is_enabled(), 0.1);
     let fill = if primary {
@@ -3434,7 +3979,9 @@ fn action_button(ui: &mut egui::Ui, pal: &Palette, glyph: &str, label: &str, key
     ui.painter().rect(rect, 10.0, fill, stroke, StrokeKind::Inside);
     widgets::focus_ring(ui.painter(), rect, 10.0, hover, pal);
     ui.painter().galley(Pos2::new(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0), galley, pal.text.color());
-    key_badge(ui.painter(), Pos2::new(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, key, pal);
+    if !key.is_empty() {
+        key_badge(ui.painter(), Pos2::new(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, key, pal);
+    }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -3522,6 +4069,8 @@ struct NetRace {
     unsettled: Option<(f64, u64)>,
     /// Ids in the order they finished, you included.
     finished: Vec<u64>,
+    /// Set for a custom match round.
+    round: Option<custom::Round>,
 }
 
 struct NetRacer {
@@ -3681,6 +4230,86 @@ fn standings_card(ui: &mut egui::Ui, pal: &Palette, rows: &[Standing], avatars: 
             let color = if done { pal.text.color() } else { pal.text_dim.color() };
             painter.text(Pos2::new(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, right, FontId::proportional(size::BODY), color);
         }
+    });
+}
+
+/// Custom match scoreboard: the score, each team's players this round, the
+/// rounds so far and where the match stands.
+fn match_card(ui: &mut egui::Ui, pal: &Palette, m: &custom::Match, round: u8, names: &HashMap<u64, String>, live: &[Standing], status: &str) {
+    let dim = pal.text_dim.color();
+    widgets::section_label(ui, pal, icon::SWORD, &format!("custom match · round {round} of {}", m.rounds));
+    widgets::card(pal).inner_margin(Margin::same(18)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let score = m.score();
+        let winner = m.winner();
+        // Score line.
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::hover());
+        let painter = ui.painter();
+        let c = rect.center();
+        painter.text(c, Align2::CENTER_CENTER, format!("{}  –  {}", score[0], score[1]), FontId::proportional(size::DISPLAY), pal.text.color());
+        for t in 0..2usize {
+            let won = winner == Some(t as u8);
+            let color = if won { pal.accent.color() } else { pal.text.color() };
+            let label = if won { format!("{}  {}", icon::TROPHY, custom::TEAMS[t]) } else { custom::TEAMS[t].to_string() };
+            let (pos, align) = if t == 0 { (rect.left_center(), Align2::LEFT_CENTER) } else { (rect.right_center(), Align2::RIGHT_CENTER) };
+            painter.text(pos, align, label, FontId::proportional(size::TITLE), color);
+        }
+        ui.add_space(10.0);
+
+        // This round, per team.
+        let result = m.results.get(round as usize - 1);
+        ui.spacing_mut().item_spacing.x = 48.0;
+        ui.columns(2, |cols| {
+            for (t, ui) in cols.iter_mut().enumerate() {
+                for &(id, _) in m.teams.iter().filter(|(_, team)| *team as usize == t) {
+                    let name = names.get(&id).cloned().unwrap_or_else(|| "Player".into());
+                    let speed = match result {
+                        Some(r) => r.wpm.iter().find(|(p, _)| *p == id).map_or("left".into(), |(_, w)| format!("{w:.0} wpm")),
+                        None => match live.iter().find(|s| s.id == id) {
+                            Some(s) if s.gone => "left".into(),
+                            Some(s) => match s.done {
+                                Some(f) => format!("{:.0} wpm", f.wpm),
+                                None => format!("{:.0} wpm…", s.wpm),
+                            },
+                            None => "–".into(),
+                        },
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(name).size(size::BODY).color(pal.text.color()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new(speed).size(size::BODY).color(dim));
+                        });
+                    });
+                }
+                if let Some(r) = result {
+                    ui.add_space(4.0);
+                    let color = if r.winner == Some(t as u8) { pal.accent.color() } else { pal.text.color() };
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("team average").size(size::SMALL).color(dim));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new(format!("{:.1} wpm", r.avg[t])).size(size::LABEL).strong().color(color));
+                        });
+                    });
+                }
+            }
+        });
+
+        // Rounds so far.
+        if !m.results.is_empty() {
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                for r in &m.results {
+                    let who = match r.winner {
+                        Some(0) => "A",
+                        Some(_) => "B",
+                        None => "draw",
+                    };
+                    widgets::chip(ui, pal, icon::FLAG_CHECKERED, &format!("R{}  {:.0} · {:.0}  {who}", r.round, r.avg[0], r.avg[1]));
+                }
+            });
+        }
+        ui.add_space(12.0);
+        ui.label(egui::RichText::new(status).size(size::BODY).color(if m.is_over() { pal.accent.color() } else { dim }));
     });
 }
 

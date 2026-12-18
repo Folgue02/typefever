@@ -102,7 +102,7 @@ Decided with the owner. Build them in this order:
    races for the whole squad. Only the leader can start; the others see
    "Waiting for the leader" and may play solo meanwhile. Starting a race
    pulls in everyone who isn't in a race. Quick match stays solo-only for now.
-3. **Custom match** (like League of Legends' custom games): two team columns
+3. **Custom match (done)** (like League of Legends' custom games): two team columns
    plus an unassigned column. The leader sets the number of rounds (1, 3 or 5)
    and the text type: passages, random words, or sprints. Every round, everyone
    types the same text. The round goes to the team with the higher average
@@ -117,3 +117,27 @@ Decided with the owner. Build them in this order:
    - Custom matches give XP but don't count toward personal bests or
      averages. Squad races count normally.
    - Raise the lobby cap from 8 to 10 for 5v5.
+
+## Custom matches
+
+Squad race › Custom match (needs someone else in your squad).
+
+- The leader sets it up: `j`/`k` pick a player, `h`/`l` move them to Team A
+  or B (or click a selected player), `s` shuffles even teams, `m` cycles the
+  mode (Classic, Random words, Sprint 30s, Sprint 60s), `r` picks 1 round or
+  best of 3 or 5, Enter starts. The setup is lobby data (`custom`, JSON), so
+  everyone sees it live. Newcomers join the smaller team.
+- Members in a solo race sit the match out.
+- Each round is a normal `Start` with `round: { id, round, rounds, teams }`.
+  A round ends 50 s after its first finisher (or 5 minutes after go if
+  nobody finishes): every client cuts its own race at that time, worked out
+  from the finish times it has seen.
+- The leader scores the round once everyone is in (or 5 s after the
+  cutoff): each team's average wpm, players who left don't count. It sends
+  `RoundOver { id, result }`, shows the scoreboard, and starts the next round
+  8 s later (or right away with `r`). The match ends once a team can't be
+  caught; tied round wins go to the higher total of team averages.
+- Rounds are recorded as mode `custom`: they earn XP and points, but no
+  places, personal bests, best-ghost replays or badge progress for speed.
+- The leader can't leave a round with Esc; others can, and count as having
+  stopped where they were.

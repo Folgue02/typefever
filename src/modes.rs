@@ -368,7 +368,7 @@ impl Entry {
             Self::Online(Queue::Casual, _) => None,
             Self::Online(Queue::Ranked, _) => Some("Coming later"),
             Self::Squad(_) => None,
-            Self::Custom => Some("Coming next"),
+            Self::Custom => None,
             Self::Group(_) => None,
         }
     }
