@@ -50,6 +50,18 @@ impl History {
         }
     }
 
+    /// Set the place of the race at `timestamp`, once an online race's
+    /// results are all in.
+    pub fn set_place(&mut self, timestamp: u64, place: (u8, u8)) {
+        let Some(r) = self.records.iter_mut().rev().find(|r| r.timestamp == timestamp) else { return };
+        if r.place != Some(place) {
+            r.place = Some(place);
+            if let Err(e) = self.save() {
+                eprintln!("typefever: could not save history: {e}");
+            }
+        }
+    }
+
     fn save(&self) -> std::io::Result<()> {
         let Some(path) = &self.path else { return Ok(()) };
         if let Some(dir) = path.parent() {

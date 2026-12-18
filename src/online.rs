@@ -31,6 +31,9 @@ const CHANNEL: u32 = 0;
 /// Messages between racers.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Msg {
+    /// Sent on joining and to newcomers, so Steam opens the peer-to-peer
+    /// session before a race needs it.
+    Hello,
     /// From the host: everyone races `text`, starting after the countdown.
     Start { race: u32, mode: String, text: String, time_limit: Option<f64> },
     /// From every racer, a few times a second, and once more on finishing.
@@ -147,6 +150,8 @@ impl Online {
                 client.register_callback(move |c: PersonaStateChange| push(Pending::Persona(c.steam_id.raw())))
             },
         ];
+        // Connect to Steam's relays now, not when the first race starts.
+        client.networking_utils().init_relay_network_access();
         // Peers can only message us while we share a lobby; messages from
         // anyone else are dropped in `poll`.
         client.networking_messages().session_request_callback(|req| {
@@ -438,6 +443,10 @@ impl Online {
         }
         self.refresh(&mut events);
         self.receive(&mut events);
+        // Say hello to anyone new, so the session is up before the race.
+        if events.iter().any(|e| matches!(e, Event::Entered | Event::Joined(_))) {
+            self.send(&Msg::Hello, true);
+        }
         events
     }
 

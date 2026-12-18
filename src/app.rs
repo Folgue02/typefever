@@ -761,7 +761,7 @@ impl TypeFever {
             .filter(|m| m.id != me)
             .map(|m| NetRacer { id: m.id, name: m.name.clone(), typed: 0, wpm: 0.0, done: None, gone: false })
             .collect();
-        self.net = Some(NetRace { id, go_at: now + COUNTDOWN, racers, last_sent: f64::NEG_INFINITY, place: None, finished: Vec::new() });
+        self.net = Some(NetRace { id, go_at: now + COUNTDOWN, racers, last_sent: f64::NEG_INFINITY, place: None, unsettled: None, finished: Vec::new() });
         self.ui_sound(UiSound::Select, 1.1);
         self.set_screen(Screen::Racing, Vec2::Y, now);
     }
@@ -845,6 +845,21 @@ impl TypeFever {
             }
         }
 
+        // Your place is final once everyone has finished or left (or after
+        // a wait): a faster finisher's message may arrive after your own finish.
+        if let Some((at, timestamp)) = self.net.as_ref().and_then(|n| n.unsettled) {
+            let all_in = self.net.as_ref().is_some_and(|n| n.racers.iter().all(|r| r.done.is_some() || r.gone));
+            if all_in || now - at > PLACE_WAIT {
+                let place = self.standings(now).iter().position(|s| s.you).unwrap_or(0) + 1;
+                if let Some(net) = &mut self.net {
+                    let place = (place.min(255) as u8, (net.racers.len() + 1).min(255) as u8);
+                    net.place = Some(place);
+                    net.unsettled = None;
+                    self.history.set_place(timestamp, place);
+                }
+            }
+        }
+
         // Public lobbies start by themselves once two racers are in.
         let auto = self.online.is_host()
             && self.online.visibility() == Visibility::Public
@@ -867,6 +882,7 @@ impl TypeFever {
                 let mode = GameMode::from_id(&mode).unwrap_or(GameMode::Classic);
                 self.begin_net_race(race, mode, text, time_limit, now);
             }
+            Msg::Hello => {}
             Msg::Progress { race, typed, wpm, done } => {
                 let Some(net) = &mut self.net else { return };
                 if net.id != race {
@@ -912,14 +928,7 @@ impl TypeFever {
             order: net.finished.iter().position(|&id| id == r.id),
         }))
         .collect();
-        rows.sort_by(|a, b| {
-            let key = |s: &Standing| match (s.done, s.order) {
-                (Some(f), Some(o)) => (0, if timed { -f.wpm } else { o as f32 }),
-                _ => (1, -(s.typed as f32)),
-            };
-            let (ka, kb) = (key(a), key(b));
-            ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
-        });
+        rank(&mut rows, timed);
         rows
     }
 
@@ -1183,6 +1192,9 @@ impl TypeFever {
                 mode: self.mode.id().to_string(),
                 place,
             });
+            if let Some(net) = &mut self.net {
+                net.unsettled = Some((now, timestamp));
+            }
             self.results_xp = (xp_before, self.history.xp());
             self.results_replay = None;
             if !result.inputs.is_empty() {
@@ -3058,6 +3070,9 @@ struct NetRace {
     last_sent: f64,
     /// Your (place, racers) once you finish.
     place: Option<(u8, u8)>,
+    /// When you finished and the history record it went into, until the
+    /// place is settled.
+    unsettled: Option<(f64, u64)>,
     /// Ids in the order they finished, you included.
     finished: Vec<u64>,
 }
@@ -3072,6 +3087,23 @@ struct NetRacer {
     /// Left the lobby mid-race.
     gone: bool,
 }
+
+/// Best first. Finishers come first, ordered by their own time from "go"
+/// (by wpm in timed races), not by when their message happened to arrive;
+/// then everyone still racing, furthest first.
+fn rank(rows: &mut [Standing], timed: bool) {
+    rows.sort_by(|a, b| {
+        let key = |s: &Standing| match s.done {
+            Some(f) => (0, if timed { -f.wpm } else { f.seconds }, s.order.unwrap_or(usize::MAX)),
+            None => (1, -(s.typed as f32), usize::MAX),
+        };
+        let (ka, kb) = (key(a), key(b));
+        ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1)).then(ka.2.cmp(&kb.2))
+    });
+}
+
+/// How long to wait for everyone's results before settling your place.
+const PLACE_WAIT: f64 = 5.0;
 
 /// One line of the online standings.
 struct Standing {
@@ -3481,4 +3513,53 @@ fn next_row_cursor(index: usize) -> CCursor {
     let mut c = CCursor::new(index);
     c.prefer_next_row = true;
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: u64, typed: u32, done: Option<(f32, f32)>, order: Option<usize>) -> Standing {
+        Standing {
+            id,
+            name: id.to_string(),
+            you: id == 1,
+            typed,
+            wpm: 0.0,
+            done: done.map(|(wpm, seconds)| Finish { wpm, accuracy: 1.0, seconds }),
+            gone: false,
+            order,
+        }
+    }
+
+    fn ids(rows: &[Standing]) -> Vec<u64> {
+        rows.iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn finish_time_beats_message_order() {
+        // 2's message arrived first, but 3 finished sooner after "go".
+        let mut rows = vec![row(1, 50, None, None), row(2, 300, Some((80.0, 41.0)), Some(0)), row(3, 300, Some((90.0, 39.5)), Some(1))];
+        rank(&mut rows, false);
+        assert_eq!(ids(&rows), [3, 2, 1]);
+    }
+
+    #[test]
+    fn timed_races_rank_by_speed() {
+        let mut rows = vec![row(1, 200, Some((70.0, 30.0)), Some(0)), row(2, 260, Some((92.0, 30.0)), Some(1)), row(3, 120, None, None)];
+        rank(&mut rows, true);
+        assert_eq!(ids(&rows), [2, 1, 3]);
+    }
+
+    #[test]
+    fn unfinished_by_distance() {
+        let mut rows = vec![row(1, 40, None, None), row(2, 90, None, None), row(3, 60, None, None)];
+        rank(&mut rows, false);
+        assert_eq!(ids(&rows), [2, 3, 1]);
+    }
+
+    #[test]
+    fn ordinals() {
+        assert_eq!([1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal), ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd"]);
+    }
 }

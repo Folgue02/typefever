@@ -59,9 +59,13 @@ joins.
 - Each racer's clock starts at "go", whether they've typed or not.
 - Every racer sends `Progress { typed, wpm }` 10 times a second (unreliable),
   and one last reliable message with their final wpm, accuracy and time.
-- Places: finishing order, or wpm in timed races. Each player works out their
-  own place from the messages they've received, and it's saved with the race
-  in history (`RaceRecord.place`).
+- Places go by each racer's own time from "go" (by wpm in timed races), not by
+  when their message arrived. Your place is settled once everyone has finished
+  or left, or after 5 s, and then saved with the race in history
+  (`RaceRecord.place`).
+- When someone joins, every member sends a `Hello`, so Steam opens the
+  peer-to-peer sessions before the first race. The game also connects to
+  Steam's relays at startup.
 - Esc during a race leaves it (back to the lobby). The others see you as
   "still racing".
 - Nothing is checked by a server: a modified game could report any speed.
