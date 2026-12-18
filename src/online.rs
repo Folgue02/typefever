@@ -432,17 +432,17 @@ impl Online {
     /// Your Steam friends: in-game first, then online, then offline, by name.
     pub fn friends(&self) -> Vec<Friend> {
         if self.fake {
-            let activity = [Some("In a squad (2/8)"), Some("Racing solo"), None, None, None, None];
-            return ["Aiko", "Eli", "Bram", "Chidi", "Dana", "Femi"]
+            let names = ["Aiko", "Eli", "Bram", "Chidi", "Dana", "Femi", "Gus", "Hana", "Ivo", "Jun", "Kai", "Lea", "Mo", "Nia"];
+            return names
                 .iter()
                 .enumerate()
                 .map(|(i, n)| Friend {
                     id: 10 + i as u64,
                     name: n.to_string(),
-                    online: i < 4,
+                    online: i < 11,
                     in_game: i < 2,
                     lobby: (i == 0).then_some(55),
-                    activity: activity[i].map(String::from),
+                    activity: [Some("In a squad (2/8)"), Some("Racing solo")].get(i).copied().flatten().map(String::from),
                 })
                 .collect();
         }
