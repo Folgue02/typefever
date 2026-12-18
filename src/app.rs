@@ -3398,8 +3398,8 @@ impl TypeFever {
             ui.horizontal(|ui| {
                 if let Some(code) = self.online.code().filter(|_| self.online.visibility() == Visibility::Friends) {
                     let grouped: Vec<String> = code.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect();
-                    ui.label(egui::RichText::new(grouped.join("-")).monospace().size(size::BODY).color(pal.text.color()));
-                    if action_button(ui, &pal, icon::COPY, "Copy", "c", false).clicked() {
+                    // The code is the copy button's label: one piece, one height.
+                    if action_button(ui, &pal, icon::COPY, &grouped.join("-"), "c", false).on_hover_text("Copy squad code").clicked() {
                         act = Some(SquadAct::Copy);
                     }
                 }
