@@ -110,30 +110,31 @@ struct Voice {
 }
 
 fn ui_voice(s: UiSound) -> Voice {
+    // Menu sounds are kept soft: low gain, gentle attack, little click noise.
     match s {
         // A faint felt tap, barely there.
         UiSound::Hover => Voice {
             partials: &[Partial(233.1, 1.0, 0.014), Partial(466.2, 0.12, 0.006)],
             pitch_from: 1.15,
             pitch_glide: 0.006,
-            noise: 0.02,
-            attack: 0.0015,
+            noise: 0.01,
+            attack: 0.003,
             length: 0.07,
-            lowpass: 1500.0,
+            lowpass: 1200.0,
             room: 0.1,
-            gain: 0.12,
+            gain: 0.08,
         },
         // A soft, low "tok", like a felt-covered key.
         UiSound::Move => Voice {
             partials: &[Partial(196.0, 1.0, 0.045), Partial(392.0, 0.22, 0.020), Partial(588.0, 0.06, 0.010)],
             pitch_from: 1.25,
             pitch_glide: 0.012,
-            noise: 0.05,
-            attack: 0.002,
+            noise: 0.025,
+            attack: 0.004,
             length: 0.18,
-            lowpass: 1800.0,
+            lowpass: 1400.0,
             room: 0.25,
-            gain: 0.32,
+            gain: 0.21,
         },
         // Warm two-note bloom (D3 + A3), slightly rising: "yes, open that".
         UiSound::Select => Voice {
@@ -145,36 +146,36 @@ fn ui_voice(s: UiSound) -> Voice {
             ],
             pitch_from: 0.92,
             pitch_glide: 0.03,
-            noise: 0.03,
-            attack: 0.004,
+            noise: 0.015,
+            attack: 0.006,
             length: 0.45,
-            lowpass: 2200.0,
+            lowpass: 1700.0,
             room: 0.35,
-            gain: 0.36,
+            gain: 0.25,
         },
         // Falling, darker counterpart of Select.
         UiSound::Back => Voice {
             partials: &[Partial(174.6, 1.0, 0.09), Partial(130.8, 0.6, 0.11), Partial(349.2, 0.1, 0.03)],
             pitch_from: 1.12,
             pitch_glide: 0.05,
-            noise: 0.03,
-            attack: 0.003,
+            noise: 0.015,
+            attack: 0.005,
             length: 0.32,
-            lowpass: 1600.0,
+            lowpass: 1300.0,
             room: 0.3,
-            gain: 0.34,
+            gain: 0.23,
         },
         // Short low pip for value changes.
         UiSound::Adjust => Voice {
             partials: &[Partial(261.6, 1.0, 0.03), Partial(523.2, 0.15, 0.012)],
             pitch_from: 1.1,
             pitch_glide: 0.01,
-            noise: 0.02,
-            attack: 0.002,
+            noise: 0.01,
+            attack: 0.004,
             length: 0.14,
-            lowpass: 2000.0,
+            lowpass: 1500.0,
             room: 0.2,
-            gain: 0.26,
+            gain: 0.18,
         },
     }
 }

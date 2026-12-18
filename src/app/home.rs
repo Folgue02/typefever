@@ -496,7 +496,17 @@ pub(super) fn friends_panel(ui: &mut egui::Ui, pal: &Palette, p: &FriendsPanel, 
             ui.label(egui::RichText::new("None of your Steam friends are online right now.").size(size::BODY).color(dim));
             return;
         }
-        egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(height - 150.0).show(ui, |ui| {
+        // Fill the card, leaving room for the offline count below.
+        let list_h = (ui.available_height() - if p.offline > 0 { 34.0 } else { 0.0 }).max(120.0);
+        // Scroll the keyboard selection into view when it moves.
+        let moved_key = egui::Id::unique("friends_panel_sel");
+        let moved = ui.data(|d| d.get_temp::<Option<usize>>(moved_key)) != Some(p.selected);
+        ui.data_mut(|d| d.insert_temp(moved_key, p.selected));
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .max_height(list_h)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+            .show(ui, |ui| {
             egui::Frame::new().inner_margin(Margin::same(4)).show(ui, |ui| {
                 let playing = p.friends.iter().filter(|f| f.in_game).count();
                 for (i, f) in p.friends.iter().enumerate() {
@@ -547,6 +557,9 @@ pub(super) fn friends_panel(ui: &mut egui::Ui, pal: &Palette, p: &FriendsPanel, 
                     let label = painter.text(right, Align2::RIGHT_CENTER, action, FontId::proportional(size::SMALL), color);
                     if selected {
                         key_badge(painter, label.left_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, "enter", pal);
+                    }
+                    if selected && moved {
+                        resp.scroll_to_me(None);
                     }
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         clicked = Some(i);
