@@ -1,0 +1,661 @@
+//! Online play through Steam: lobbies, invites and race messages.
+//!
+//! A lobby is the squad: friends join it by invite, by code or from the
+//! Steam friends list, and its owner (the host) starts races. Race messages
+//! go peer to peer through Steam's relays (`NetworkingMessages`), so nobody's
+//! IP address is exposed and no server of our own is needed.
+//!
+//! Until typefever has its own Steam app id, it runs as Valve's public test
+//! app 480 ("Spacewar"): free, and enough for testing with friends. Lobbies
+//! are tagged with `game = typefever` so others testing on 480 never match us.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use steamworks::{
+    CallbackHandle, Client, GameLobbyJoinRequested, GameRichPresenceJoinRequested, LobbyId, LobbyKey,
+    LobbyListFilter, LobbyType, PersonaStateChange, SteamId, StringFilter, StringFilterKind,
+    networking_types::{NetworkingIdentity, SendFlags},
+};
+
+/// Valve's shared test app. Replace with our own app id once we have one.
+pub const APP_ID: u32 = 480;
+/// Bumped when messages change; players on other versions can't join.
+pub const PROTOCOL: u32 = 1;
+pub const MAX_MEMBERS: u32 = 8;
+const GAME_TAG: &str = "typefever";
+/// Networking channel for race messages.
+const CHANNEL: u32 = 0;
+
+/// Messages between racers.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Msg {
+    /// Sent on joining and to newcomers, so Steam opens the peer-to-peer
+    /// session before a race needs it.
+    Hello,
+    /// From the host: everyone races `text`, starting after the countdown.
+    Start { race: u32, mode: String, text: String, time_limit: Option<f64> },
+    /// From every racer, a few times a second, and once more on finishing.
+    Progress { race: u32, typed: u32, wpm: f32, done: Option<Finish> },
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Finish {
+    pub wpm: f32,
+    pub accuracy: f32,
+    pub seconds: f32,
+}
+
+/// Someone on your Steam friends list, for the invite list.
+#[derive(Clone, Debug)]
+pub struct Friend {
+    pub id: u64,
+    pub name: String,
+    pub online: bool,
+    /// Running typefever (or anything else on our app id) right now.
+    pub in_game: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Member {
+    pub id: u64,
+    pub name: String,
+    pub level: Option<u32>,
+}
+
+/// What happened since the last `poll`.
+#[derive(Debug)]
+pub enum Event {
+    /// You're in a lobby now (created or joined).
+    Entered,
+    /// Creating, finding or joining a lobby failed.
+    Failed(String),
+    Joined(String),
+    Left(String),
+    /// You became the host because the old one left.
+    NowHost,
+    Message(u64, Msg),
+}
+
+/// Lobby visibility: friends by invite, or anyone through quick match.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Visibility {
+    Friends,
+    Public,
+}
+
+/// Results of Steam calls, pushed from callbacks.
+enum Pending {
+    Created(Result<LobbyId, String>, Visibility, String),
+    Entered(Result<LobbyId, ()>),
+    Found(Vec<LobbyId>, String),
+    Join(LobbyId),
+    Persona(u64),
+}
+
+struct Steam {
+    client: Client,
+    me: SteamId,
+    pending: Arc<Mutex<Vec<Pending>>>,
+    _callbacks: Vec<CallbackHandle>,
+}
+
+pub struct Online {
+    steam: Option<Steam>,
+    /// Why online play is off, when it is.
+    why_off: String,
+    lobby: Option<LobbyId>,
+    visibility: Visibility,
+    owner: u64,
+    members: Vec<Member>,
+    /// Creating, searching or joining.
+    busy: bool,
+    /// Avatars that changed since the app last loaded them.
+    avatar_changed: Vec<u64>,
+    /// Debug screenshots: a made-up lobby, no Steam.
+    fake: bool,
+}
+
+impl Online {
+    pub fn start() -> Self {
+        let client = match Client::init_app(APP_ID) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("typefever: Steam is not available: {e}");
+                return Self::offline("Steam isn't running. Start Steam to play online");
+            }
+        };
+        let me = client.user().steam_id();
+        let pending: Arc<Mutex<Vec<Pending>>> = Arc::default();
+        let push = |p: &Arc<Mutex<Vec<Pending>>>| {
+            let p = p.clone();
+            move |item| p.lock().unwrap().push(item)
+        };
+        let callbacks = vec![
+            {
+                let push = push(&pending);
+                client.register_callback(move |c: GameLobbyJoinRequested| push(Pending::Join(c.lobby_steam_id)))
+            },
+            {
+                let push = push(&pending);
+                client.register_callback(move |c: GameRichPresenceJoinRequested| {
+                    if let Some(id) = parse_connect(&c.connect) {
+                        push(Pending::Join(id));
+                    }
+                })
+            },
+            {
+                let push = push(&pending);
+                client.register_callback(move |c: PersonaStateChange| push(Pending::Persona(c.steam_id.raw())))
+            },
+        ];
+        // Connect to Steam's relays now, not when the first race starts.
+        client.networking_utils().init_relay_network_access();
+        // Peers can only message us while we share a lobby; messages from
+        // anyone else are dropped in `poll`.
+        client.networking_messages().session_request_callback(|req| {
+            req.accept();
+        });
+        // Launched from an invite while the game was closed.
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(id) = args.windows(2).find(|w| w[0] == "+connect_lobby").and_then(|w| w[1].parse().ok()) {
+            pending.lock().unwrap().push(Pending::Join(LobbyId::from_raw(id)));
+        }
+        let mut online = Self::offline("");
+        online.steam = Some(Steam { client, me, pending, _callbacks: callbacks });
+        online
+    }
+
+    pub fn offline(why: &str) -> Self {
+        Self {
+            steam: None,
+            why_off: why.into(),
+            lobby: None,
+            visibility: Visibility::Friends,
+            owner: 0,
+            members: Vec::new(),
+            busy: false,
+            avatar_changed: Vec::new(),
+            fake: false,
+        }
+    }
+
+    /// Debug builds: a made-up lobby for screenshots. Nothing goes online.
+    pub fn fake(me: &str) -> Self {
+        let names = [me, "Marta", "kenji_types", "Olu"];
+        let mut online = Self::offline("");
+        online.lobby = Some(LobbyId::from_raw(109775241046190781));
+        online.owner = 1;
+        online.members = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| Member { id: i as u64 + 1, name: n.to_string(), level: Some([12, 30, 7, 19][i]) })
+            .collect();
+        online.fake = true;
+        online
+    }
+
+    /// None when online play works, else why not.
+    pub fn unavailable(&self) -> Option<&str> {
+        (self.steam.is_none() && !self.fake).then_some(self.why_off.as_str())
+    }
+
+    pub fn me(&self) -> u64 {
+        match &self.steam {
+            Some(s) => s.me.raw(),
+            None if self.fake => 1,
+            None => 0,
+        }
+    }
+
+    /// Your Steam name.
+    pub fn my_name(&self) -> Option<String> {
+        self.steam.as_ref().map(|s| s.client.friends().name()).filter(|n| !n.is_empty())
+    }
+
+    pub fn in_lobby(&self) -> bool {
+        self.lobby.is_some()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub fn is_host(&self) -> bool {
+        self.in_lobby() && self.owner == self.me()
+    }
+
+    pub fn host(&self) -> u64 {
+        self.owner
+    }
+
+    pub fn visibility(&self) -> Visibility {
+        self.visibility
+    }
+
+    /// Everyone in the lobby, you included, in join order.
+    pub fn members(&self) -> &[Member] {
+        &self.members
+    }
+
+    /// Short code friends can paste to join.
+    pub fn code(&self) -> Option<String> {
+        self.lobby.map(|l| encode_code(l.raw()))
+    }
+
+    /// The lobby's mode id, set by the host.
+    pub fn lobby_mode(&self) -> Option<String> {
+        if self.fake {
+            return Some("classic".into());
+        }
+        let (s, l) = (self.steam.as_ref()?, self.lobby?);
+        s.client.matchmaking().lobby_data(l, "mode")
+    }
+
+    pub fn set_lobby_mode(&mut self, mode: &str) {
+        if let (Some(s), Some(l), true) = (&self.steam, self.lobby, self.is_host()) {
+            s.client.matchmaking().set_lobby_data(l, "mode", mode);
+        }
+    }
+
+    /// Whether a race is running, so quick match skips the lobby.
+    pub fn set_racing(&mut self, racing: bool) {
+        if let (Some(s), Some(l), true) = (&self.steam, self.lobby, self.is_host()) {
+            s.client.matchmaking().set_lobby_data(l, "state", if racing { "racing" } else { "open" });
+        }
+    }
+
+    /// Tell the lobby your level.
+    pub fn set_level(&mut self, level: u32) {
+        if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
+            s.client.matchmaking().set_lobby_member_data(l, "level", &level.to_string());
+        }
+    }
+
+    /// Make a lobby and enter it as host.
+    pub fn create(&mut self, visibility: Visibility, mode: &str) {
+        if self.steam.is_none() {
+            return;
+        }
+        self.leave();
+        let Some(s) = &self.steam else { return };
+        self.busy = true;
+        let pending = s.pending.clone();
+        let mode = mode.to_string();
+        let ty = if visibility == Visibility::Public { LobbyType::Public } else { LobbyType::FriendsOnly };
+        s.client.matchmaking().create_lobby(ty, MAX_MEMBERS, move |r| {
+            pending.lock().unwrap().push(Pending::Created(r.map_err(|e| e.to_string()), visibility, mode));
+        });
+    }
+
+    /// Quick match: join an open public lobby of `mode`, or make one.
+    pub fn quick_match(&mut self, mode: &str) {
+        if self.steam.is_none() {
+            return;
+        }
+        self.leave();
+        let Some(s) = &self.steam else { return };
+        self.busy = true;
+        let mm = s.client.matchmaking();
+        let version = PROTOCOL.to_string();
+        mm.set_lobby_list_filter(LobbyListFilter {
+            string: Some(vec![
+                StringFilter(LobbyKey::new("game"), GAME_TAG, StringFilterKind::Equal),
+                StringFilter(LobbyKey::new("v"), &version, StringFilterKind::Equal),
+                StringFilter(LobbyKey::new("mode"), mode, StringFilterKind::Equal),
+                StringFilter(LobbyKey::new("state"), "open", StringFilterKind::Equal),
+            ]),
+            open_slots: Some(1),
+            count: Some(20),
+            ..Default::default()
+        });
+        let pending = s.pending.clone();
+        let mode = mode.to_string();
+        mm.request_lobby_list(move |r| {
+            pending.lock().unwrap().push(Pending::Found(r.unwrap_or_default(), mode));
+        });
+    }
+
+    pub fn join(&mut self, lobby: u64) {
+        if self.steam.is_none() || self.lobby.map(|l| l.raw()) == Some(lobby) {
+            return;
+        }
+        self.leave();
+        let Some(s) = &self.steam else { return };
+        self.busy = true;
+        let pending = s.pending.clone();
+        s.client.matchmaking().join_lobby(LobbyId::from_raw(lobby), move |r| {
+            pending.lock().unwrap().push(Pending::Entered(r));
+        });
+    }
+
+    /// Join from a code typed or pasted by the player.
+    pub fn join_code(&mut self, code: &str) -> bool {
+        match decode_code(code) {
+            Some(id) => {
+                self.join(id);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn leave(&mut self) {
+        if self.fake {
+            self.lobby = None;
+            self.members.clear();
+            return;
+        }
+        if let (Some(s), Some(l)) = (&self.steam, self.lobby.take()) {
+            s.client.matchmaking().leave_lobby(l);
+            s.client.friends().set_rich_presence("connect", None);
+        }
+        self.members.clear();
+        self.owner = 0;
+    }
+
+    /// Whether Steam's overlay is in the game. Steam only adds it to games
+    /// it launches itself, so it's usually missing during development.
+    pub fn overlay(&self) -> bool {
+        self.steam.as_ref().is_some_and(|s| s.client.utils().is_overlay_enabled())
+    }
+
+    /// Open Steam's own invite dialog (needs the overlay).
+    pub fn invite_dialog(&self) {
+        if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
+            s.client.friends().activate_invite_dialog(l);
+        }
+    }
+
+    /// Your Steam friends: in-game first, then online, then offline, by name.
+    pub fn friends(&self) -> Vec<Friend> {
+        if self.fake {
+            return ["Aiko", "Bram", "Chidi", "Dana"]
+                .iter()
+                .enumerate()
+                .map(|(i, n)| Friend { id: 10 + i as u64, name: n.to_string(), online: i < 3, in_game: i == 0 })
+                .collect();
+        }
+        let Some(s) = &self.steam else { return Vec::new() };
+        let our_app = s.client.utils().app_id().0;
+        let mut list: Vec<Friend> = s
+            .client
+            .friends()
+            .get_friends(steamworks::FriendFlags::IMMEDIATE)
+            .into_iter()
+            .map(|f| Friend {
+                id: f.id().raw(),
+                name: f.nick_name().unwrap_or_else(|| f.name()),
+                online: !matches!(f.state(), steamworks::FriendState::Offline),
+                in_game: f.game_played().is_some_and(|g| g.game.app_id().0 == our_app),
+            })
+            .filter(|f| !self.members.iter().any(|m| m.id == f.id))
+            .collect();
+        list.sort_by_key(|f| (!f.in_game, !f.online, f.name.to_lowercase()));
+        list
+    }
+
+    /// Send a friend a Steam invite to your lobby. It shows up in their
+    /// Steam chat; accepting joins the lobby if their game is open.
+    pub fn invite_friend(&self, id: u64) {
+        if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
+            s.client.friends().get_friend(SteamId::from_raw(id)).invite_user_to_game(&format!("+connect_lobby {}", l.raw()));
+        }
+    }
+
+    /// Send to everyone else in the lobby.
+    pub fn send(&self, msg: &Msg, reliable: bool) {
+        let (Some(s), true) = (&self.steam, self.in_lobby()) else { return };
+        let Ok(bytes) = serde_json::to_vec(msg) else { return };
+        let flags = if reliable { SendFlags::RELIABLE } else { SendFlags::UNRELIABLE_NO_DELAY }
+            | SendFlags::AUTO_RESTART_BROKEN_SESSION;
+        let net = s.client.networking_messages();
+        for m in &self.members {
+            if m.id != s.me.raw() {
+                let to = NetworkingIdentity::new_steam_id(SteamId::from_raw(m.id));
+                if let Err(e) = net.send_message_to_user(to, flags, &bytes, CHANNEL) {
+                    eprintln!("typefever: could not send to {}: {e}", m.name);
+                }
+            }
+        }
+    }
+
+    /// 64×64 RGBA avatar, once Steam has it.
+    pub fn avatar(&self, id: u64) -> Option<Vec<u8>> {
+        let s = self.steam.as_ref()?;
+        s.client.friends().get_friend(SteamId::from_raw(id)).medium_avatar()
+    }
+
+    /// Avatars that changed; load them again.
+    pub fn take_avatar_changes(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.avatar_changed)
+    }
+
+    /// Run Steam callbacks and collect what happened. Call every frame.
+    pub fn poll(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        let Some(s) = &self.steam else { return events };
+        s.client.run_callbacks();
+        let pending = std::mem::take(&mut *s.pending.lock().unwrap());
+        for p in pending {
+            self.handle(p, &mut events);
+        }
+        self.refresh(&mut events);
+        self.receive(&mut events);
+        // Say hello to anyone new, so the session is up before the race.
+        if events.iter().any(|e| matches!(e, Event::Entered | Event::Joined(_))) {
+            self.send(&Msg::Hello, true);
+        }
+        events
+    }
+
+    fn handle(&mut self, p: Pending, events: &mut Vec<Event>) {
+        let Some(s) = &self.steam else { return };
+        let mm = s.client.matchmaking();
+        match p {
+            Pending::Created(Ok(l), visibility, mode) => {
+                mm.set_lobby_data(l, "game", GAME_TAG);
+                mm.set_lobby_data(l, "v", &PROTOCOL.to_string());
+                mm.set_lobby_data(l, "mode", &mode);
+                mm.set_lobby_data(l, "state", "open");
+                mm.set_lobby_data(l, "vis", if visibility == Visibility::Public { "public" } else { "friends" });
+                self.visibility = visibility;
+                self.entered(l, events);
+            }
+            Pending::Created(Err(e), ..) => {
+                self.busy = false;
+                events.push(Event::Failed(format!("Couldn't make a lobby ({e})")));
+            }
+            Pending::Found(lobbies, mode) => match lobbies.first() {
+                Some(l) => self.join(l.raw()),
+                None => self.create(Visibility::Public, &mode),
+            },
+            Pending::Entered(Ok(l)) => {
+                let ours = mm.lobby_data(l, "game").as_deref() == Some(GAME_TAG);
+                let version = mm.lobby_data(l, "v").and_then(|v| v.parse::<u32>().ok());
+                if !ours || version != Some(PROTOCOL) {
+                    mm.leave_lobby(l);
+                    self.busy = false;
+                    events.push(Event::Failed(if ours {
+                        "That lobby runs a different version of typefever".into()
+                    } else {
+                        "That isn't a typefever lobby".into()
+                    }));
+                    return;
+                }
+                self.visibility = if mm.lobby_data(l, "vis").as_deref() == Some("public") {
+                    Visibility::Public
+                } else {
+                    Visibility::Friends
+                };
+                self.entered(l, events);
+            }
+            Pending::Entered(Err(())) => {
+                self.busy = false;
+                events.push(Event::Failed("Couldn't join. The lobby may be full or gone".into()));
+            }
+            Pending::Join(l) => self.join(l.raw()),
+            Pending::Persona(id) => self.avatar_changed.push(id),
+        }
+    }
+
+    fn entered(&mut self, l: LobbyId, events: &mut Vec<Event>) {
+        let Some(s) = &self.steam else { return };
+        self.lobby = Some(l);
+        self.busy = false;
+        self.members.clear();
+        self.owner = s.client.matchmaking().lobby_owner(l).raw();
+        // Friends can join from the Steam friends list.
+        s.client.friends().set_rich_presence("connect", Some(&format!("+connect_lobby {}", l.raw())));
+        let mut ignore = Vec::new();
+        self.refresh(&mut ignore);
+        events.push(Event::Entered);
+    }
+
+    /// Update members and host from Steam, reporting who came and went.
+    fn refresh(&mut self, events: &mut Vec<Event>) {
+        let (Some(s), Some(l)) = (&self.steam, self.lobby) else { return };
+        let mm = s.client.matchmaking();
+        let friends = s.client.friends();
+        let ids = mm.lobby_members(l);
+        let first = self.members.is_empty();
+        let old: HashMap<u64, String> = self.members.iter().map(|m| (m.id, m.name.clone())).collect();
+        let members: Vec<Member> = ids
+            .iter()
+            .map(|id| Member {
+                id: id.raw(),
+                name: friends.get_friend(*id).name(),
+                level: mm.get_lobby_member_data(l, *id, "level").and_then(|v| v.parse().ok()),
+            })
+            .collect();
+        if !first {
+            for m in &members {
+                if !old.contains_key(&m.id) {
+                    events.push(Event::Joined(m.name.clone()));
+                }
+            }
+            for (id, name) in &old {
+                if !members.iter().any(|m| m.id == *id) {
+                    events.push(Event::Left(name.clone()));
+                }
+            }
+        }
+        self.members = members;
+        let owner = mm.lobby_owner(l).raw();
+        if owner != self.owner && owner == s.me.raw() && !first {
+            events.push(Event::NowHost);
+        }
+        self.owner = owner;
+    }
+
+    fn receive(&mut self, events: &mut Vec<Event>) {
+        let Some(s) = &self.steam else { return };
+        for m in s.client.networking_messages().receive_messages_on_channel(CHANNEL, 64) {
+            let Some(from) = m.identity_peer().steam_id().map(|id| id.raw()) else { continue };
+            if !self.members.iter().any(|x| x.id == from) {
+                continue;
+            }
+            if let Ok(msg) = serde_json::from_slice::<Msg>(m.data()) {
+                events.push(Event::Message(from, msg));
+            }
+        }
+    }
+}
+
+impl Drop for Online {
+    fn drop(&mut self) {
+        self.leave();
+    }
+}
+
+/// "+connect_lobby 1234" from Steam's "Join game".
+fn parse_connect(connect: &str) -> Option<LobbyId> {
+    let mut parts = connect.split_whitespace();
+    (parts.next()? == "+connect_lobby").then_some(())?;
+    parts.next()?.parse().ok().map(LobbyId::from_raw)
+}
+
+const CODE_ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// Lobby id as a short code, in Crockford base 32 (no I, L, O or U).
+pub fn encode_code(mut id: u64) -> String {
+    let mut out = Vec::new();
+    while id > 0 {
+        out.push(CODE_ALPHABET[(id % 32) as usize]);
+        id /= 32;
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Reads a code, forgiving case, spaces, dashes and look-alike letters.
+pub fn decode_code(code: &str) -> Option<u64> {
+    let mut id: u64 = 0;
+    let mut any = false;
+    for c in code.chars().filter(|c| !c.is_whitespace() && *c != '-') {
+        let c = match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        };
+        let v = CODE_ALPHABET.iter().position(|&a| a as char == c)? as u64;
+        id = id.checked_mul(32)?.checked_add(v)?;
+        any = true;
+    }
+    any.then_some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_round_trip() {
+        for id in [1u64, 109775241046190781, u64::MAX] {
+            let code = encode_code(id);
+            assert_eq!(decode_code(&code), Some(id));
+            assert_eq!(decode_code(&code.to_lowercase()), Some(id));
+        }
+        assert_eq!(decode_code("3B-ZQ"), decode_code("3bzq"));
+        assert_eq!(decode_code("hello!"), None);
+        assert_eq!(decode_code(""), None);
+    }
+
+    #[test]
+    fn connect_strings() {
+        assert_eq!(parse_connect("+connect_lobby 42").map(|l| l.raw()), Some(42));
+        assert!(parse_connect("+other 42").is_none());
+    }
+
+    /// Needs Steam running: `cargo test -- --ignored steam_lobby`.
+    #[test]
+    #[ignore]
+    fn steam_lobby() {
+        let mut online = Online::start();
+        assert!(online.unavailable().is_none(), "Steam isn't running");
+        online.create(Visibility::Friends, "classic");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let mut entered = false;
+        while !entered && std::time::Instant::now() < deadline {
+            entered = online.poll().iter().any(|e| matches!(e, Event::Entered));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(entered, "no lobby within 15 s");
+        eprintln!("overlay in game: {}, friends: {}", online.overlay(), online.friends().len());
+        assert!(online.is_host());
+        assert_eq!(online.members().len(), 1);
+        assert_eq!(online.lobby_mode().as_deref(), Some("classic"));
+        let code = online.code().unwrap();
+        assert!(decode_code(&code).is_some());
+        online.leave();
+        assert!(!online.in_lobby());
+    }
+
+    #[test]
+    fn messages_round_trip() {
+        let m = Msg::Progress { race: 7, typed: 120, wpm: 88.5, done: Some(Finish { wpm: 90.0, accuracy: 0.97, seconds: 41.0 }) };
+        let back: Msg = serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
+        assert!(matches!(back, Msg::Progress { race: 7, typed: 120, .. }));
+    }
+}

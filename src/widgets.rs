@@ -211,6 +211,13 @@ fn rounded_outline(rect: Rect, radius: f32, segments: usize) -> Vec<Pos2> {
 }
 
 /// Empty friend slot.
+/// A player's picture (their Steam avatar), with the same rounded corners
+/// as `avatar`.
+pub fn avatar_image(painter: &egui::Painter, rect: Rect, texture: egui::TextureId) {
+    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    painter.add(egui::epaint::RectShape::filled(rect, 10.0, Color32::WHITE).with_texture(texture, uv));
+}
+
 pub fn empty_slot(painter: &egui::Painter, rect: Rect, pal: &Palette) {
     painter.rect(
         rect,

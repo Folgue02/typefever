@@ -16,6 +16,9 @@ pub struct RaceRecord {
     /// Game mode id, e.g. "classic" or "sprint30". Older records are classic.
     #[serde(default = "classic")]
     pub mode: String,
+    /// (place, racers) in online races; None in solo races.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<(u8, u8)>,
 }
 
 fn classic() -> String {
@@ -44,6 +47,18 @@ impl History {
         self.records.push(record);
         if let Err(e) = self.save() {
             eprintln!("typefever: could not save history: {e}");
+        }
+    }
+
+    /// Set the place of the race at `timestamp`, once an online race's
+    /// results are all in.
+    pub fn set_place(&mut self, timestamp: u64, place: (u8, u8)) {
+        let Some(r) = self.records.iter_mut().rev().find(|r| r.timestamp == timestamp) else { return };
+        if r.place != Some(place) {
+            r.place = Some(place);
+            if let Err(e) = self.save() {
+                eprintln!("typefever: could not save history: {e}");
+            }
         }
     }
 

@@ -148,6 +148,13 @@ impl Race {
         self.correct_len() as f32 / self.text.len() as f32
     }
 
+    /// Starts the clock before any key, so racers online all start together.
+    pub fn start_at(&mut self, at: f64) {
+        if self.started_at.is_none() {
+            self.started_at = Some(at);
+        }
+    }
+
     pub fn type_char(&mut self, c: char, now: f64) -> Keystroke {
         self.check_time(now);
         if self.is_finished() || self.typed.len() >= self.text.len() {

@@ -15,6 +15,7 @@ kira = { version = "0.12.6", default-features = false, features = ["cpal"] }
 rand = "0.10.5"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+steamworks = "0.13.1"
 
 # Optimize dependencies even in debug builds (egui, audio, font parsing).
 [profile.dev.package."*"]
