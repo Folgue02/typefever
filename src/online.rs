@@ -387,7 +387,7 @@ impl Online {
             })
             .filter(|f| !self.members.iter().any(|m| m.id == f.id))
             .collect();
-        list.sort_by(|a, b| (!a.in_game, !a.online, a.name.to_lowercase()).cmp(&(!b.in_game, !b.online, b.name.to_lowercase())));
+        list.sort_by_key(|f| (!f.in_game, !f.online, f.name.to_lowercase()));
         list
     }
 
