@@ -68,8 +68,42 @@ function glyphs() {
   });
 }
 
+// Key labels as symbols, like the legends on a real keyboard. Drawn with
+// Phosphor Bold glyphs (the game already embeds the font), not text arrows.
+const KEY_SYMBOLS = { tab: "e064", shift: "e52e", left: "e058", right: "e06c", up: "e08e", down: "e03e", backspace: "e0ae", space: "" };
+
+// Enter is drawn as an ISO Enter key: an inverted L, the narrow stem at the
+// bottom right. Face over a darker lip, like the other caps.
+function enterKey(onAccent) {
+  const w = 36, h = 26, stem = 12, top = 12, r = 4;
+  const path = (dy) =>
+    `M ${r} ${dy} H ${w - r} Q ${w} ${dy} ${w} ${dy + r} V ${h - r + dy} Q ${w} ${h + dy} ${w - r} ${h + dy} ` +
+    `H ${stem + r} Q ${stem} ${h + dy} ${stem} ${h - r + dy} V ${top + dy} H ${r} Q 0 ${top + dy} 0 ${top - r + dy} V ${r + dy} Q 0 ${dy} ${r} ${dy} Z`;
+  const face = onAccent ? "color-mix(in srgb, var(--accent) 80%, #fff 25%)" : "color-mix(in srgb, var(--card) 72%, var(--text) 12%)";
+  const lip = onAccent ? "color-mix(in srgb, var(--accent) 55%, var(--bg))" : "color-mix(in srgb, var(--bg) 70%, var(--card))";
+  const ink = onAccent ? "var(--bg)" : "color-mix(in srgb, var(--text) 80%, transparent)";
+  const edge = onAccent ? "rgb(0 0 0 / 25%)" : "rgb(236 238 243 / 16%)";
+  return `<svg class="enter-cap" width="${w}" height="${h + 3}" viewBox="-0.5 -0.5 ${w + 1} ${h + 4}" aria-label="enter">` +
+    `<path d="${path(3)}" fill="${lip}"/><path d="${path(0)}" fill="${face}" stroke="${edge}"/>` +
+    `<text x="${(stem + w) / 2}" y="${top + 9}" text-anchor="middle" font-size="12" fill="${ink}" font-family="Phosphor-Bold">\ue044</text></svg>`;
+}
+
+function keycaps() {
+  document.querySelectorAll("kbd:not([data-raw])").forEach((k) => {
+    const t = k.textContent.trim().toLowerCase();
+    if (t === "enter" || t === "↵") {
+      k.outerHTML = enterKey(!!k.closest(".btn.primary"));
+    } else if (t in KEY_SYMBOLS) {
+      const cp = KEY_SYMBOLS[t];
+      k.textContent = cp ? String.fromCodePoint(parseInt(cp, 16)) : "";
+      k.classList.add(cp ? "sym" : "space");
+    }
+  });
+}
+
 applyPalette();
 document.addEventListener("DOMContentLoaded", () => {
   background();
   glyphs();
+  keycaps();
 });

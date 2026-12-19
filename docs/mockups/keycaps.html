@@ -27,21 +27,20 @@
   /* C: flat-top keycap: outline + inner dish, no lip; quieter, closer to today */
   .c kbd { border: 1px solid rgb(236 238 243 / 22%); border-bottom-width: 1px; background: rgb(5 11 14 / 60%); box-shadow: inset 0 0 0 2px rgb(5 11 14 / 60%), inset 0 0 0 3px rgb(236 238 243 / 7%); border-radius: 6px; height: 22px; padding: 0 7px; }
   .c .btn.primary kbd { background: color-mix(in srgb, var(--bg) 14%, transparent); color: var(--bg); border-color: color-mix(in srgb, var(--bg) 45%, transparent); box-shadow: none; }
-  .glyphs kbd { font-family: var(--ui-font); }
   @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <div class="doc">
   <h1>Key badges</h1>
-  <p>Three options for how keys look, each shown in the places the game uses them: on a button, on the primary button, in a list row and in a hint line. B is what the other mockups now use.</p>
+  <p>Three options for how keys look, each shown in the places the game uses them: on a button, on the primary button, in a list row and in a hint line. B with symbol labels is the chosen style: the other mockups use it, and Enter is drawn as a real ISO Enter key.</p>
 
   <div class="cols">
     <div class="card a">
       <h2>A · Today<small>flat badge, dim outline (widgets::key_badge)</small></h2>
-      <div class="row" style="flex-wrap:wrap"><button class="btn primary"><i data-i="play"></i>Start<kbd>enter</kbd></button><button class="btn"><i data-i="shuffle"></i>Shuffle<kbd>s</kbd></button></div>
-      <div class="row-demo"><i data-i="flag" class="accent"></i><b>Classic race</b><kbd>1</kbd></div>
-      <div class="line"><span><kbd>h j k l</kbd> move</span><span><kbd>esc</kbd> back</span><span><kbd>ctrl ,</kbd> settings</span></div>
+      <div class="row" style="flex-wrap:wrap"><button class="btn primary"><i data-i="play"></i>Start<kbd data-raw>enter</kbd></button><button class="btn"><i data-i="shuffle"></i>Shuffle<kbd data-raw>s</kbd></button></div>
+      <div class="row-demo"><i data-i="flag" class="accent"></i><b>Classic race</b><kbd data-raw>1</kbd></div>
+      <div class="line"><span><kbd data-raw>h j k l</kbd> move</span><span><kbd data-raw>esc</kbd> back</span><span><kbd data-raw>ctrl ,</kbd> settings</span></div>
     </div>
     <div class="card b">
       <h2>B · Raised keycap<small>lighter face, 3 px lip under it, soft shadow</small></h2>
@@ -60,8 +59,8 @@
   <h2 style="font-weight:normal;font-size:var(--title);margin:40px 0 8px">Labels: words or symbols</h2>
   <p>Independent of the shape. Words are clearer for new players; symbols are shorter and read as a real keyboard.</p>
   <div class="card" style="display:flex;flex-direction:column;gap:12px">
-    <div class="line glyphs"><span style="width:90px">words</span><kbd>enter</kbd><kbd>esc</kbd><kbd>tab</kbd><kbd>space</kbd><kbd>shift</kbd><kbd>ctrl</kbd><kbd>left</kbd><kbd>right</kbd></div>
-    <div class="line glyphs"><span style="width:90px">symbols</span><kbd>↵</kbd><kbd>esc</kbd><kbd>⇥</kbd><kbd style="min-width:60px">&nbsp;</kbd><kbd>⇧</kbd><kbd>ctrl</kbd><kbd>←</kbd><kbd>→</kbd></div>
+    <div class="line glyphs"><span style="width:90px">words</span><kbd data-raw>enter</kbd><kbd data-raw>esc</kbd><kbd data-raw>tab</kbd><kbd data-raw>space</kbd><kbd data-raw>shift</kbd><kbd data-raw>ctrl</kbd><kbd data-raw>left</kbd><kbd data-raw>right</kbd></div>
+    <div class="line glyphs"><span style="width:90px">symbols ✓</span><kbd>enter</kbd><kbd>esc</kbd><kbd>tab</kbd><kbd>space</kbd><kbd>shift</kbd><kbd>ctrl</kbd><kbd>left</kbd><kbd>right</kbd><kbd>up</kbd><kbd>down</kbd><kbd>backspace</kbd></div>
     <div class="line glyphs"><span style="width:90px">combos</span><span><kbd>ctrl</kbd>+<kbd>,</kbd></span><span><kbd>shift</kbd>+<kbd>L</kbd></span><span><kbd>1</kbd>–<kbd>3</kbd></span><span>one cap per key, so <b style="color:var(--text);font-weight:normal">h j k l</b> becomes four caps</span></div>
   </div>
 </div>

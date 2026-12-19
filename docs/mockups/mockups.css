@@ -156,6 +156,10 @@ kbd {
   white-space: nowrap; vertical-align: middle; box-sizing: border-box;
 }
 kbd + kbd { margin-left: 3px; }
+kbd.space { min-width: 64px; }
+kbd.sym { font-family: "Phosphor-Bold"; font-size: 12px; }
+.enter-cap { display: inline-block; vertical-align: middle; flex: none; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 45%)); }
+.btn .enter-cap { margin-left: 4px; }
 /* On the filled primary button the key sits on accent. */
 
 /* ---------- buttons: primary (one per screen), secondary, quiet ---------- */

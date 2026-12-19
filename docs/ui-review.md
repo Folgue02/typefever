@@ -9,7 +9,10 @@ A critique of the screens as they render on `develop` (762d8b8), multiplayer fir
 **Decided so far**
 - The top-right squad corner (squad slots, divider, profile with level ring and rank, gear box) stays exactly as it is. The mockups draw it the way `home.rs` does, including fewer slots on narrow windows.
 - Casual lobby: chat on the left; on the right, players sorted by last round's place, then the vote. The pinned action bar at the bottom is in.
-- Key badges become keycaps, one cap per key (`h` `j` `k` `l`, `ctrl` + `,`). Option B (raised, with a lip) is used in the mockups; C (flat with an inner dish) is the quieter alternative. Words or symbols on the caps is still open.
+- Key badges become **raised keycaps** (option B: lighter face, 3 px lip, soft shadow), one cap per key (`h` `j` `k` `l`, `ctrl` + `,`, `shift` + `l`).
+  - Labels are **symbols** where a keyboard has one: tab, shift, arrows and backspace use Phosphor glyphs (already embedded); letters, digits, `esc` and `ctrl` stay text.
+  - **Enter is drawn as an ISO Enter key** (inverted L, ↵ on the stem), on buttons and in hints. On the filled main button the caps turn accent-colored.
+  - In egui: a keycap is two rounded rects (lip, then face) plus the label; Enter is a small mesh/path of the L outline, drawn twice the same way.
 
 ---
 
