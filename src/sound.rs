@@ -29,6 +29,10 @@ pub enum UiSound {
     Adjust,
     /// The mouse moving onto something: very short and quiet.
     Hover,
+    /// You sent a chat message: a soft rising swoop.
+    ChatSend,
+    /// Someone else's chat message arrived: a low two-note chime.
+    ChatReceive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -49,7 +53,7 @@ impl Sfx {
             .map_err(|e| eprintln!("typefever: audio disabled: {e}"))
             .ok();
         let mut sounds = HashMap::new();
-        for s in [UiSound::Move, UiSound::Select, UiSound::Back, UiSound::Adjust, UiSound::Hover] {
+        for s in [UiSound::Move, UiSound::Select, UiSound::Back, UiSound::Adjust, UiSound::Hover, UiSound::ChatSend, UiSound::ChatReceive] {
             sounds.insert(Key::Ui(s), synth(&ui_voice(s)));
         }
         for s in ErrorSound::ALL {
@@ -107,6 +111,8 @@ struct Voice {
     /// Room ambience amount.
     room: f32,
     gain: f32,
+    /// A second, pitched copy of the note: (delay s, pitch ratio, gain).
+    second: Option<(f32, f32, f32)>,
 }
 
 fn ui_voice(s: UiSound) -> Voice {
@@ -123,6 +129,33 @@ fn ui_voice(s: UiSound) -> Voice {
             lowpass: 1200.0,
             room: 0.1,
             gain: 0.08,
+            second: None,
+        },
+        // Short upward swoop, like a message leaving: soft and low.
+        UiSound::ChatSend => Voice {
+            partials: &[Partial(220.0, 1.0, 0.06), Partial(440.0, 0.18, 0.025), Partial(660.0, 0.05, 0.012)],
+            pitch_from: 0.78,
+            pitch_glide: 0.025,
+            noise: 0.012,
+            attack: 0.006,
+            length: 0.2,
+            lowpass: 1500.0,
+            room: 0.28,
+            gain: 0.2,
+            second: None,
+        },
+        // Two warm falling notes (E4 then B3): "someone said something".
+        UiSound::ChatReceive => Voice {
+            partials: &[Partial(329.6, 1.0, 0.09), Partial(659.3, 0.12, 0.03), Partial(164.8, 0.35, 0.12)],
+            pitch_from: 1.04,
+            pitch_glide: 0.01,
+            noise: 0.008,
+            attack: 0.004,
+            length: 0.42,
+            lowpass: 1600.0,
+            room: 0.35,
+            gain: 0.17,
+            second: Some((0.085, 0.75, 0.9)),
         },
         // A soft, low "tok", like a felt-covered key.
         UiSound::Move => Voice {
@@ -135,6 +168,7 @@ fn ui_voice(s: UiSound) -> Voice {
             lowpass: 1400.0,
             room: 0.25,
             gain: 0.21,
+            second: None,
         },
         // Warm two-note bloom (D3 + A3), slightly rising: "yes, open that".
         UiSound::Select => Voice {
@@ -152,6 +186,7 @@ fn ui_voice(s: UiSound) -> Voice {
             lowpass: 1700.0,
             room: 0.35,
             gain: 0.25,
+            second: None,
         },
         // Falling, darker counterpart of Select.
         UiSound::Back => Voice {
@@ -164,6 +199,7 @@ fn ui_voice(s: UiSound) -> Voice {
             lowpass: 1300.0,
             room: 0.3,
             gain: 0.23,
+            second: None,
         },
         // Short low pip for value changes.
         UiSound::Adjust => Voice {
@@ -176,6 +212,7 @@ fn ui_voice(s: UiSound) -> Voice {
             lowpass: 1500.0,
             room: 0.2,
             gain: 0.18,
+            second: None,
         },
     }
 }
@@ -193,6 +230,7 @@ fn error_voice(s: ErrorSound) -> Voice {
             lowpass: 1400.0,
             room: 0.25,
             gain: 0.55,
+            second: None,
         },
         // Round, slightly rising bloop.
         ErrorSound::Bloop => Voice {
@@ -205,6 +243,7 @@ fn error_voice(s: ErrorSound) -> Voice {
             lowpass: 1500.0,
             room: 0.3,
             gain: 0.48,
+            second: None,
         },
         // Sub-bass knock you feel more than hear.
         ErrorSound::Knock => Voice {
@@ -217,6 +256,7 @@ fn error_voice(s: ErrorSound) -> Voice {
             lowpass: 1100.0,
             room: 0.2,
             gain: 0.7,
+            second: None,
         },
         // Low muted bell with a soft inharmonic shimmer.
         ErrorSound::Bell => Voice {
@@ -234,6 +274,7 @@ fn error_voice(s: ErrorSound) -> Voice {
             lowpass: 1800.0,
             room: 0.35,
             gain: 0.4,
+            second: None,
         },
     }
 }
@@ -267,6 +308,21 @@ fn synth(v: &Voice) -> StaticSoundData {
         dry.push(s * attack * tail * v.gain);
     }
 
+    // Second note: the same sound, later and repitched (linear resampling).
+    if let Some((delay, ratio, g)) = v.second {
+        let first = dry.clone();
+        let offset = (delay * RATE as f32) as usize;
+        let extra = (first.len() as f32 / ratio) as usize;
+        dry.resize((offset + extra).max(first.len()), 0.0);
+        for j in 0..extra {
+            let x = j as f32 * ratio;
+            let (i0, f) = (x as usize, x.fract());
+            let a = first.get(i0).copied().unwrap_or(0.0);
+            let b = first.get(i0 + 1).copied().unwrap_or(0.0);
+            dry[offset + j] += g * (a + (b - a) * f);
+        }
+    }
+
     // Warm one-pole low-pass.
     let alpha = 1.0 - (-TAU * v.lowpass * dt).exp();
     let mut y = 0.0;
@@ -286,7 +342,7 @@ fn synth(v: &Voice) -> StaticSoundData {
             .sum::<f32>()
             * v.room
     };
-    let frames: Arc<[Frame]> = (0..n + tail_len)
+    let frames: Arc<[Frame]> = (0..dry.len() + tail_len)
         .map(|i| {
             let d = at(i as isize);
             Frame {
