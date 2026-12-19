@@ -157,9 +157,9 @@ kbd {
 }
 kbd + kbd { margin-left: 3px; }
 kbd.space { min-width: 64px; }
+kbd.enter { min-width: 34px; }
+.space-mark { width: 26px; height: 5px; border: 1.5px solid currentColor; border-top: 0; border-radius: 0 0 1px 1px; margin-top: 3px; }
 kbd.sym { font-family: "Phosphor-Bold"; font-size: 12px; }
-.enter-cap { display: inline-block; vertical-align: middle; flex: none; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 45%)); }
-.btn .enter-cap { margin-left: 4px; }
 /* On the filled primary button the key sits on accent. */
 
 /* ---------- buttons: primary (one per screen), secondary, quiet ---------- */
