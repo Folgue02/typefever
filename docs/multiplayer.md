@@ -157,9 +157,10 @@ Squad race › Custom match (needs someone else in your squad).
   accuracy, errors, raw wpm, time, consistency, each round). `s` goes to
   setup and `r` is a rematch once it's over; `ctrl`+`e` ends it early
   (leader). Esc goes to Squad race; `x` leaves the squad. Finishes carry
-  errors, raw wpm and consistency so details work for everyone (protocol 6).
-- Rounds are recorded as mode `custom`: they earn XP and points, but no
-  places, personal bests, best-ghost replays or badge progress for speed.
+  errors, raw wpm and consistency so details work for everyone (protocol 6+).
+- Rounds are recorded as mode `match` (not `custom`, which is the Custom
+  text training mode): they earn XP and points and count in the stats (own
+  row, Custom match), but set no places or best-ghost replays.
 - The leader can't leave a round with Esc; others can, and count as having
   stopped where they were.
 
@@ -199,3 +200,20 @@ owner. Logic in `src/casual.rs`, screen in `src/app/casual_lobby.rs`.
   back). `x` leaves, after a second press, from the lobby, its results, the
   squad page or home; the leave button is outlined in red. Esc during a
   custom round leaves that round only.
+
+## Presence
+
+Steam can keep listing a player for a while after their game died. Every
+game's network thread sends `Msg::Here` every 2 s (it runs while the window
+is minimised too); a listed player silent for 8 s is dropped from
+`Online::members()` (with a "left" notice) and comes back when heard from
+again. If the lobby owner goes silent, the remaining player with the lowest
+Steam id runs the lobby. Protocol 7.
+
+## Match setup
+
+The leader's game sets lobby value `setup` = `1` while the custom match
+setup is open (or a match is running). Members on Home, Play, the lobby or
+the squad page are taken to it with a toast; anyone busy gets the banner.
+When the leader closes it without starting, members on it go back to Squad
+race.

@@ -22,5 +22,8 @@ steamworks-sys = "0.13.0"
 [profile.dev.package."*"]
 opt-level = 2
 
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["wgpu", "snapshot", "eframe"] }
+
 [profile.dev]
 opt-level = 1

@@ -151,14 +151,16 @@ impl Profile {
         let counted: Vec<&RaceRecord> = records
             .iter()
             .filter(|r| !GameMode::from_id(&r.mode).is_some_and(|m| m.is_training()))
-            // Custom match rounds earn XP, not bests.
-            .filter(|r| r.mode != "custom")
             .collect();
+        // Custom match rounds count in the overall numbers and get a row of
+        // their own (they still set no personal bests or ghosts).
         let modes = GameMode::ALL
             .into_iter()
-            .map(|m| {
-                let rs: Vec<&RaceRecord> = records.iter().filter(|r| r.mode == m.id()).collect();
-                mode_stats(m.id(), &rs)
+            .map(|m| m.id())
+            .chain([crate::history::MATCH_MODE])
+            .map(|id| {
+                let rs: Vec<&RaceRecord> = records.iter().filter(|r| r.mode == id).collect();
+                mode_stats(id, &rs)
             })
             .filter(|s| s.races > 0)
             .collect();

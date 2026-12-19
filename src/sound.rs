@@ -49,9 +49,14 @@ pub struct Sfx {
 
 impl Sfx {
     pub fn new() -> Self {
-        let manager = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
-            .map_err(|e| eprintln!("typefever: audio disabled: {e}"))
-            .ok();
+        // TYPEFEVER_MUTE: no audio device at all (headless screenshots).
+        let manager = if std::env::var_os("TYPEFEVER_MUTE").is_some() {
+            None
+        } else {
+            AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
+                .map_err(|e| eprintln!("typefever: audio disabled: {e}"))
+                .ok()
+        };
         let mut sounds = HashMap::new();
         for s in [UiSound::Move, UiSound::Select, UiSound::Back, UiSound::Adjust, UiSound::Hover, UiSound::ChatSend, UiSound::ChatReceive] {
             sounds.insert(Key::Ui(s), synth(&ui_voice(s)));

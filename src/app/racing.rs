@@ -296,7 +296,7 @@ impl TypeFever {
                 wpm: result.wpm,
                 accuracy: result.accuracy,
                 seconds: result.seconds,
-                mode: if in_round { "custom".into() } else { self.mode.id().to_string() },
+                mode: if in_round { crate::history::MATCH_MODE.into() } else { self.mode.id().to_string() },
                 place,
             });
             if let Some(net) = self.net.as_mut().filter(|_| !in_round) {

@@ -172,7 +172,7 @@ impl ReplayStore {
         history
             .records
             .iter()
-            .filter(|r| self.has(r.timestamp) && r.mode != "custom")
+            .filter(|r| self.has(r.timestamp) && r.mode != "custom" && r.mode != crate::history::MATCH_MODE)
             .max_by(|a, b| a.wpm.total_cmp(&b.wpm))
             .map(|r| r.timestamp)
     }

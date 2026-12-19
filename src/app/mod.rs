@@ -196,6 +196,9 @@ pub struct TypeFever {
     squad_sel: usize,
     /// Profile asked for (player, when), to show on the stats page.
     profile_wanted: Option<(u64, f64)>,
+    /// The leader's custom match setup was open last frame (lobby value
+    /// `setup`): members are brought in when it opens.
+    setup_open: bool,
     /// Profile the stats page compares with when it next opens.
     next_compare: Option<Profile>,
     /// Steam id of `next_compare` / `compare_with`, for their picture.
@@ -354,6 +357,7 @@ impl TypeFever {
             squad_open: false,
             squad_sel: 0,
             profile_wanted: None,
+            setup_open: false,
             next_compare: None,
             next_compare_id: None,
             compare_id: None,
