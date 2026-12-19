@@ -170,10 +170,6 @@ impl TypeFever {
                     self.custom_match = None;
                     self.round_over_at = None;
                     self.level_sent = None;
-                    if let Some(id) = self.pending_invite.take()
-                        && let Some(i) = self.friends.iter().position(|f| f.id == id) {
-                            self.invite_friend(i, now);
-                        }
                     self.ui_sound(UiSound::Select, 1.1);
                     if self.online.is_host() {
                         let text = if self.online.visibility() == Visibility::Public {

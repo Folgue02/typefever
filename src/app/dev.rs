@@ -103,6 +103,10 @@ impl TypeFever {
                     self.screen = Screen::Racing;
                 }
             }
+            Some("home-friends") => {
+                self.home_focus = HomeFocus::Friends;
+                self.friends = self.online.friends();
+            }
             Some("casual-solo") => {
                 self.online.fake_casual(&[None], &[None]);
                 self.online.fake_alone();

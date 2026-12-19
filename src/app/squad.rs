@@ -242,7 +242,13 @@ impl TypeFever {
             self.navigate(Screen::Stats, Vec2::X, now);
             return;
         }
-        let name = self.squad_members().into_iter().find(|m| m.id == id).map_or_else(String::new, |m| m.name);
+        let name = self
+            .squad_members()
+            .into_iter()
+            .find(|m| m.id == id)
+            .map(|m| m.name)
+            .or_else(|| self.friends.iter().find(|f| f.id == id).map(|f| f.name.clone()))
+            .unwrap_or_default();
         if self.online.is_fake() {
             // Test screens: a made-up profile, nothing goes online.
             let mut rival = crate::profile::dev_rival(&Profile::from_history(&self.username, &self.history));
