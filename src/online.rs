@@ -24,7 +24,7 @@ use steamworks::{
 /// Valve's shared test app. Replace with our own app id once we have one.
 pub const APP_ID: u32 = 480;
 /// Bumped when messages change; players on other versions can't join.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 pub const MAX_MEMBERS: u32 = 8;
 const GAME_TAG: &str = "typefever";
 /// Networking channel for race messages.
@@ -108,6 +108,8 @@ pub struct Member {
     pub vote: Option<(u32, String)>,
     /// Casual lobbies: their wpm in the last round they raced.
     pub last: Option<f32>,
+    /// Their recent average speed (last races), for balancing teams.
+    pub recent: Option<f32>,
 }
 
 /// What happened since the last `poll`.
@@ -284,6 +286,7 @@ impl Online {
                 busy: i == 2,
                 vote: None,
                 last: None,
+                recent: Some([102.0, 121.0, 88.0, 85.0][i]),
             })
             .collect();
         online.fake = true;
@@ -424,12 +427,13 @@ impl Online {
         self.visibility = Visibility::Public;
     }
 
-    /// Tell the lobby your level and progress to the next one.
-    pub fn set_level(&mut self, level: u32, progress: f32) {
+    /// Tell the lobby your level, progress to the next one and recent speed.
+    pub fn set_level(&mut self, level: u32, progress: f32, recent: Option<f32>) {
         if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
             let mm = s.client.matchmaking();
             mm.set_lobby_member_data(l, "level", &level.to_string());
             mm.set_lobby_member_data(l, "xp", &format!("{progress:.2}"));
+            mm.set_lobby_member_data(l, "wpm", &recent.map_or(String::new(), |w| format!("{w:.0}")));
         }
     }
 
@@ -809,6 +813,7 @@ impl Online {
                 busy: mm.get_lobby_member_data(l, *id, "busy").as_deref() == Some("1"),
                 vote: mm.get_lobby_member_data(l, *id, "vote").as_deref().and_then(crate::casual::parse_vote),
                 last: mm.get_lobby_member_data(l, *id, "last").and_then(|v| v.parse().ok()),
+                recent: mm.get_lobby_member_data(l, *id, "wpm").and_then(|v| v.parse().ok()),
             })
             .collect();
         if !first {

@@ -265,10 +265,11 @@ impl TypeFever {
         // Your level and progress, for the others' squad rows.
         if self.online.in_lobby() {
             let (level, progress) = self.history.level();
-            let key = (level, (progress * 100.0) as u32);
+            let recent = self.history.recent_wpm();
+            let key = (level, (progress * 100.0) as u32, recent.map_or(0, |w| w.round() as u32));
             if self.level_sent != Some(key) {
                 self.level_sent = Some(key);
-                self.online.set_level(level, progress);
+                self.online.set_level(level, progress, recent);
             }
         }
 

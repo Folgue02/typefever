@@ -98,28 +98,6 @@ pub(super) fn action_button(ui: &mut egui::Ui, pal: &Palette, glyph: &str, label
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Key legend with icons; each item is also clickable. Returns the clicked one.
-pub(super) fn icon_legend(ui: &mut egui::Ui, pal: &Palette, items: &[(&str, &str, &str)]) -> Option<usize> {
-    let mut clicked = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (i, (key, glyph, label)) in items.iter().enumerate() {
-            let text = ui.painter().layout_no_wrap(format!("{glyph}  {label}"), FontId::proportional(size::SMALL), pal.text_dim.color());
-            let key_w = widgets::keycaps_width(ui.painter(), key, pal);
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(key_w + 8.0 + text.size().x + 16.0, 28.0), Sense::click());
-            let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
-            widgets::highlight(ui.painter(), rect, 8.0, hover, 0.0, pal);
-            key_badge(ui.painter(), Pos2::new(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, key, pal);
-            let color = pal.text_dim.color().lerp_to_gamma(pal.text.color(), hover);
-            ui.painter().galley(Pos2::new(rect.left() + 8.0 + key_w + 6.0, rect.center().y - text.size().y / 2.0), text, color);
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                clicked = Some(i);
-            }
-        }
-    });
-    clicked
-}
-
 pub(super) fn key_hints(ui: &mut egui::Ui, pal: &Palette, hints: &[(&str, &str)]) {
     ui.horizontal_wrapped(|ui| {
         for (key, what) in hints {
@@ -510,7 +488,18 @@ fn small_button(ui: &mut egui::Ui, rect: Rect, pal: &Palette, glyph: &str, label
 
 /// A dialog: a scrim over the page and a centered card with a title and an
 /// esc cap. Returns true when the scrim was clicked (close it).
-pub(super) fn dialog(ctx: &egui::Context, pal: &Palette, id: &str, glyph: &str, title: &str, width: f32, body: impl FnOnce(&mut egui::Ui)) -> bool {
+/// `footer` sits under the scrolling body and never scrolls away.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dialog(
+    ctx: &egui::Context,
+    pal: &Palette,
+    id: &str,
+    glyph: &str,
+    title: &str,
+    width: f32,
+    body: impl FnOnce(&mut egui::Ui),
+    footer: impl FnOnce(&mut egui::Ui),
+) -> bool {
     let screen = ctx.content_rect();
     let mut closed = false;
     egui::Area::new(egui::Id::unique(("dialog", id)))
@@ -541,7 +530,17 @@ pub(super) fn dialog(ctx: &egui::Context, pal: &Palette, id: &str, glyph: &str, 
                         });
                     });
                     ui.add_space(14.0);
-                    body(ui);
+                    let foot_id = egui::Id::unique(("dialog_foot", id));
+                    let foot_h = ctx.data(|d| d.get_temp::<f32>(foot_id)).unwrap_or(0.0);
+                    let max_h = (card_rect.height() - 110.0 - foot_h).max(120.0);
+                    egui::ScrollArea::vertical().id_salt(("dialog_scroll", id)).max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                        // Room for focus outlines, which the scroll area would clip.
+                        egui::Frame::new().inner_margin(Margin::symmetric(4, 4)).show(ui, body);
+                    });
+                    let top = ui.cursor().top();
+                    footer(ui);
+                    let h = ui.cursor().top() - top;
+                    ctx.data_mut(|d| d.insert_temp(foot_id, h));
                 })
             });
             let h = inner.response.rect.height();
@@ -558,4 +557,35 @@ pub(super) fn next_row_cursor(index: usize) -> CCursor {
     let mut c = CCursor::new(index);
     c.prefer_next_row = true;
     c
+}
+
+/// A segmented control: choices side by side, the chosen one raised with an
+/// accent underline. Never looks like a button. Returns a clicked index.
+pub(super) fn segmented(ui: &mut egui::Ui, pal: &Palette, items: &[&str], selected: usize, focused: bool) -> Option<usize> {
+    let mut out = None;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::hover());
+    if focused {
+        ui.scroll_to_rect(rect, None);
+    }
+    let stroke = if focused { Stroke::new(1.5, pal.accent.color()) } else { Stroke::new(1.0, pal.text.alpha(0.08)) };
+    ui.painter().rect(rect, 11.0, pal.background.alpha(0.4), stroke, StrokeKind::Inside);
+    let w = (rect.width() - 8.0) / items.len() as f32;
+    for (i, label) in items.iter().enumerate() {
+        let r = Rect::from_min_size(Pos2::new(rect.left() + 4.0 + w * i as f32, rect.top() + 4.0), Vec2::new(w, rect.height() - 8.0));
+        let resp = ui.interact(r, egui::Id::unique(("segmented", items[0], i)), Sense::click());
+        let on = i == selected;
+        if on {
+            ui.painter().rect_filled(r, 8.0, pal.text.alpha(0.08));
+            let u = Rect::from_min_max(Pos2::new(r.left() + 10.0, r.bottom() - 2.0), Pos2::new(r.right() - 10.0, r.bottom()));
+            ui.painter().rect_filled(u, 1.0, pal.accent.color());
+        } else if resp.hovered() {
+            ui.painter().rect_filled(r, 8.0, pal.text.alpha(0.04));
+        }
+        let color = if on { pal.text.color() } else { pal.text_dim.color() };
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, *label, FontId::proportional(size::BODY), color);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            out = Some(i);
+        }
+    }
+    out
 }

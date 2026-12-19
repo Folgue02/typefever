@@ -181,10 +181,12 @@ pub struct TypeFever {
     custom_sel: usize,
     /// Team the selection is in (it may be empty).
     custom_team: u8,
+    /// Match settings dialog on the custom setup page (leader).
+    match_dialog: Option<custom_match::MatchDraft>,
     /// Casual lobby state (votes, rounds, chat).
     casual: CasualLobby,
     /// Level and progress (in %) last told to the squad.
-    level_sent: Option<(u32, u32)>,
+    level_sent: Option<(u32, u32, u32)>,
     /// Squad dialog over the current screen: open, and the selected row
     /// (members, then the invite slot).
     squad_open: bool,
@@ -247,7 +249,7 @@ impl TypeFever {
             Some("lobby" | "invite" | "casual") => Screen::Lobby,
             Some("squad" | "squad-home") => Screen::Home,
             Some("squad-play" | "squad-multiplayer" | "solo-squad-menu") => Screen::Play,
-            Some("custom") => Screen::Custom,
+            Some("custom" | "custom-settings") => Screen::Custom,
             Some("custom-results") => Screen::Results(crate::race::RaceResult {
                 wpm: 104.0,
                 accuracy: 0.968,
@@ -272,7 +274,7 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-race" | "custom-results" | "casual" | "casual-home" | "casual-results") => {
+            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "casual" | "casual-home" | "casual-results") => {
                 Online::fake(&username)
             }
             Some(_) => Online::offline("Online play is off on test screens"),
@@ -342,6 +344,7 @@ impl TypeFever {
             armed: None,
             custom_sel: 0,
             custom_team: 0,
+            match_dialog: None,
             casual: CasualLobby::default(),
             level_sent: None,
             squad_open: false,

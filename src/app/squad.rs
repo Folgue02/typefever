@@ -117,9 +117,7 @@ impl TypeFever {
                             act = Some(Act::Code);
                         }
                     });
-                    return;
                 }
-
             });
         });
 
@@ -162,7 +160,7 @@ impl TypeFever {
         if self.online.in_lobby() {
             return self.online.members().to_vec();
         }
-        vec![online::Member { id: self.online.me(), name: self.username.clone(), level: Some(self.history.level().0), progress: self.history.level().1, busy: false, vote: None, last: None }]
+        vec![online::Member { id: self.online.me(), name: self.username.clone(), level: Some(self.history.level().0), progress: self.history.level().1, busy: false, vote: None, last: None, recent: self.history.recent_wpm() }]
     }
 
     pub(super) fn squad_nav(&mut self, n: Nav, now: f64) {
@@ -597,7 +595,7 @@ impl TypeFever {
         let pal = self.pal().clone();
         let dim = pal.text_dim.color();
         if let Some(mut code) = self.code_entry.take() {
-            let mut result = None;
+            let result = std::cell::Cell::new(None);
             let closed = dialog(ctx, &pal, "join_code", icon::KEY, "Join a squad", 520.0, |ui| {
                 ui.label(egui::RichText::new("Paste or type the squad code a friend gave you.").size(size::SMALL).color(dim));
                 ui.add_space(10.0);
@@ -607,20 +605,21 @@ impl TypeFever {
                 }
                 let (enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
                 if edit.lost_focus() && enter {
-                    result = Some(true);
+                    result.set(Some(true));
                 } else if esc || (edit.lost_focus() && !enter) {
-                    result = Some(false);
+                    result.set(Some(false));
                 }
+            }, |ui| {
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if action_button(ui, &pal, icon::SIGN_IN, "Join", "enter", true).clicked() {
-                            result = Some(true);
+                            result.set(Some(true));
                         }
                     });
                 });
             });
-            match result {
+            match result.get() {
                 Some(true) => {
                     if self.online.join_code(&code) {
                         self.ui_sound(UiSound::Select, 1.0);
@@ -639,7 +638,7 @@ impl TypeFever {
         if !self.invite_open {
             return;
         }
-        let mut pick = None;
+        let pick = std::cell::Cell::new(None);
         let mut steam = false;
         let closed = dialog(ctx, &pal, "invite_list", icon::PAPER_PLANE_TILT, "Invite friends", 560.0, |ui| {
             if self.friends.is_empty() {
@@ -659,11 +658,12 @@ impl TypeFever {
                         }
                         self.friend_line(ui.painter(), rect, f, &pal);
                         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            pick = Some(i);
+                            pick.set(Some(i));
                         }
                     }
                 });
             });
+        }, |ui| {
             ui.add_space(10.0);
             ui.label(
                 egui::RichText::new("The invite arrives in their Steam chat. They need typefever open to accept it, or they can paste the squad code.")
@@ -675,7 +675,7 @@ impl TypeFever {
                 key_hints(ui, &pal, &[("j k", "choose")]);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if !self.friends.is_empty() && action_button(ui, &pal, icon::PAPER_PLANE_TILT, "Invite", "enter", true).clicked() {
-                        pick = Some(sel);
+                        pick.set(Some(self.invite_sel.min(self.friends.len().saturating_sub(1))));
                     }
                     if self.online.overlay() && action_button(ui, &pal, icon::STEAM_LOGO, "Steam dialog", "s", false).clicked() {
                         steam = true;
@@ -683,7 +683,7 @@ impl TypeFever {
                 });
             });
         });
-        if let Some(i) = pick {
+        if let Some(i) = pick.get() {
             self.invite_friend(i, now);
         }
         if steam {

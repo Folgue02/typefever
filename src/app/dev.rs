@@ -49,20 +49,23 @@ impl TypeFever {
                 self.squad_open = true;
                 self.squad_sel = 1;
             }
-            Some("custom") => {
+            Some(which @ ("custom" | "custom-settings")) => {
                 let mut setup = custom::Setup::default();
                 setup.place(&[1, 2, 3, 4], 3, 0);
                 self.save_setup(&setup);
                 self.custom_sel = 1;
                 self.custom_team = 0;
+                if which == "custom-settings" {
+                    self.open_match_dialog(None, 0.0);
+                }
             }
             Some(which @ ("custom-race" | "custom-results")) => {
                 let teams = vec![(1, 0), (3, 0), (2, 1), (4, 1)];
-                let m = custom::Match { id: 9, mode: "classic".into(), rounds: 3, teams: teams.clone(), results: Vec::new(), ended: false };
+                let m = custom::Match::from_setup(9, &custom::Setup::default(), teams.clone());
                 let mut m = m;
                 m.results.push(custom::RoundResult::new(1, &teams, vec![(1, 98.0), (3, 71.0), (2, 92.0), (4, 81.0)]));
+                let round = m.round(2);
                 self.custom_match = Some(m);
-                let round = custom::Round { id: 9, round: 2, rounds: 3, teams: teams.clone() };
                 self.begin_net_race(2, GameMode::Classic, text, None, &[1, 2, 3, 4], Some(round), -40.0);
                 let peers = [(2, Some(31.0), 101.0), (3, None, 66.0), (4, Some(39.0), 85.0)];
                 if let Some(net) = &mut self.net {

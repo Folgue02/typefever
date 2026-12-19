@@ -77,6 +77,12 @@ impl History {
     }
 
     /// (level, progress to the next level 0..1)
+    /// Average speed of the last 10 races, if any.
+    pub fn recent_wpm(&self) -> Option<f32> {
+        let last: Vec<f64> = self.records.iter().rev().take(10).map(|r| r.wpm).collect();
+        (!last.is_empty()).then(|| (last.iter().sum::<f64>() / last.len() as f64) as f32)
+    }
+
     pub fn level(&self) -> (u32, f32) {
         level_of(self.xp())
     }
