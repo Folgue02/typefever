@@ -189,3 +189,8 @@ owner. Logic in `src/casual.rs`, screen in `src/app/casual_lobby.rs`.
   anyone still typing) and switch between this set and each round with
   `q`/`e`. Enter opens a player's details. Esc goes back to the lobby; the
   next round starts by itself.
+- **Esc never leaves a lobby or squad**, anywhere: in the casual lobby it
+  goes home and you stay in (the banner and Multiplayer › Casual bring you
+  back). `x` leaves, after a second press, from the lobby, its results, the
+  squad page or home; the leave button is outlined in red. Esc during a
+  custom round leaves that round only.

@@ -243,7 +243,8 @@ impl TypeFever {
             self.casual.on_players = true;
         }
         match n {
-            Nav::Back => self.ask_leave_lobby(now),
+            // Esc goes home; you stay in the lobby (x leaves).
+            Nav::Back => self.go_home(now),
             Nav::Down | Nav::Up => {
                 let down = n == Nav::Down;
                 let c = &mut self.casual;
@@ -312,7 +313,7 @@ impl TypeFever {
         // ---- action bar: one primary that names what enter does
         let mine = members.iter().find(|m| m.id == me).and_then(|m| m.vote.clone());
         let mut bar = Bar { back: Some((icon::SIGN_OUT, "Leave lobby", "x")), ..Default::default() };
-        bar.hints = vec![("1-3", "vote"), ("j k", "move"), ("t", "chat")];
+        bar.hints = vec![("1-3", "vote"), ("j k", "move"), ("t", "chat"), ("esc", "home")];
         let mut primary_label = String::new();
         let alone = members.len() < 2;
         let ranked = self.casual_ranked();
@@ -419,7 +420,7 @@ impl TypeFever {
             _ => {}
         }
         if leave {
-            self.ask_leave_lobby(now);
+            self.go_home(now);
         }
     }
 
