@@ -9,6 +9,10 @@
  */
 
 @font-face {
+  font-family: "Phosphor-Light";
+  src: url("assets/Phosphor-Light.ttf") format("truetype");
+}
+@font-face {
   font-family: "Phosphor-Bold";
   src: url("assets/Phosphor-Bold.ttf") format("truetype");
 }

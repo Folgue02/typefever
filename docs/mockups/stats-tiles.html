@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stats tiles · typefever mockup</title>
+<link rel="stylesheet" href="mockups.css">
+<script src="mockups.js"></script>
+<style>
+  body { overflow: auto; }
+  .app { height: auto; min-height: 100vh; }
+  .page { overflow: visible; }
+  .label { color: var(--dim); font-size: var(--caption); margin: var(--s4) 0 var(--s2); text-transform: uppercase; letter-spacing: .08em; }
+
+  /* Profile card, as today (context only). */
+  .prof { display: flex; align-items: center; gap: var(--s4); }
+  .prof .face { width: 72px; height: 72px; border-radius: 14px; display: grid; place-items: center; font-size: 24px; color: #fff; background: linear-gradient(135deg, var(--l1), var(--l2)); }
+  .prof .face.them { background: linear-gradient(135deg, var(--l2), var(--l3)); }
+  .prof b { font-weight: normal; font-size: var(--title); display: block; }
+  .prof small { color: var(--dim); font-size: var(--small); }
+  .prof .big { margin-left: auto; text-align: right; }
+  .prof .big b { font-size: 44px; line-height: 1; }
+  .prof .big sup { color: var(--accent); font-size: var(--small); }
+
+  /* A: today. Accent-tinted, no icon, lines show straight through. */
+  .tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+  .old { position: relative; height: 66px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); }
+  .old b, .tile b { display: block; font-weight: normal; font-size: 20px; line-height: 1.2; }
+  .old small, .tile small { color: var(--dim); font-size: var(--caption); }
+
+  /* B: proposal. Glass tile (reports its rect like every card) and a big,
+     thin glyph bleeding off the bottom-right corner, as on the Multiplayer cards. */
+  .tile { position: relative; overflow: hidden; height: 66px; padding: 12px 14px; border-radius: 12px;
+    background: color-mix(in srgb, var(--card) 60%, transparent); backdrop-filter: blur(14px);
+    border: 1px solid rgb(236 238 243 / 7%); }
+  .tile .mark { position: absolute; right: calc(var(--m) * -0.10); bottom: calc(var(--m) * -0.14); font-family: "Phosphor-Light"; font-size: var(--m); line-height: 1; color: var(--accent); opacity: .13; pointer-events: none; }
+  .tile { --m: 76px; }
+  .tile .them { display: flex; gap: 8px; font-size: var(--caption); margin-top: 6px; }
+  .tile .them .r { color: var(--them); }
+
+  .tile .them .d.up { color: var(--accent); }
+  .tile .them .d.down { color: var(--them); }
+  .cmp .tile, .cmp .old { height: 92px; --m: 100px; }
+  .tile .them .d { color: var(--dim); }
+  /* Who leads, said once: a 2 px bar on the leading side's color along the bottom. */
+  .tile .lead { position: absolute; left: 14px; right: 14px; bottom: 0; height: 2px; border-radius: 2px; }
+  .tile .lead.you { background: var(--accent); }
+  .tile .lead.rival { background: var(--them); }
+  .tile .lead.tie { background: rgb(236 238 243 / 18%); }
+
+  .old .them { display: flex; gap: 8px; font-size: var(--caption); margin-top: 6px; color: var(--l1); }
+
+  .notes { color: var(--dim); font-size: var(--small); max-width: 900px; line-height: 1.6; }
+  .notes b { color: var(--text); font-weight: normal; }
+  @container app (max-width: 860px) {
+    .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .prof .big b { font-size: 34px; }
+  }
+</style>
+<script>
+  // them_color today: the line stop farthest from the accent. Proposal:
+  // the same hue lifted 40% toward text so captions in it stay readable.
+  document.addEventListener("DOMContentLoaded", () => {
+    const cmp = new URLSearchParams(location.search).has("compare");
+    document.body.classList.toggle("cmp", cmp);
+    document.querySelectorAll(".solo-only").forEach((e) => (e.style.display = cmp ? "none" : ""));
+    document.querySelectorAll(".cmp-only").forEach((e) => (e.style.display = cmp ? "" : "none"));
+  });
+</script>
+</head>
+<body>
+<div class="app" style="--them: color-mix(in srgb, var(--l1) 60%, var(--text))">
+  <main class="page">
+    <div class="page-head">
+      <div class="titles">
+        <div class="crumbs"><i data-i="house"></i><a>Home</a><span>›</span><span>Stats</span></div>
+        <h1 class="page-title"><i data-i="chartup"></i>Stats</h1>
+        <div class="page-sub">The second row of numbers: today, and with icons. Add <b>?compare</b> for you vs a rival, <b>?p=graphite</b> etc. for palettes.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="prof">
+        <div class="face">FO</div>
+        <div><b>Folgue</b><small>Lvl 8 · racing since Dec 18, 2026 · 20m 19s typed</small></div>
+        <span class="cmp-only" style="color:var(--dim)">vs</span>
+        <div class="face them cmp-only">RI</div>
+        <div class="cmp-only"><b>rival</b><small>Lvl 12</small></div>
+        <div class="big"><small>All modes · last 10 races</small><br><b>95</b><sup>wpm</sup></div>
+      </div>
+    </div>
+
+    <div class="label">A · today</div>
+    <div class="tiles">
+      <div class="old"><b>101.3</b><small>full avg</small><div class="them cmp-only">rival 109.4 (−8.1)</div></div>
+      <div class="old"><b>125</b><small>best race</small><div class="them cmp-only">rival 136 (−11)</div></div>
+      <div class="old"><b>40</b><small>races</small><div class="them cmp-only">rival 68 (−28)</div></div>
+      <div class="old"><b>95.4%</b><small>accuracy</small><div class="them cmp-only">rival 95.4 (0.0)</div></div>
+      <div class="old"><b>Blazing</b><small>skill tier</small><div class="them cmp-only">rival: Blazing</div></div>
+      <div class="old"><b>Lvl 8</b><small>exp level</small><div class="them cmp-only">rival 12 (−4)</div></div>
+    </div>
+
+    <div class="label">B · proposal</div>
+    <div class="tiles">
+      <div class="tile"><i class="mark" data-i="gauge"></i><b>101.3</b><small>full avg</small>
+        <div class="them cmp-only"><span class="r">rival 109.4</span><span class="d down">−8.1</span></div><span class="lead rival cmp-only"></span></div>
+      <div class="tile"><i class="mark" data-i="trophy"></i><b>125</b><small>best race</small>
+        <div class="them cmp-only"><span class="r">rival 136</span><span class="d down">−11</span></div><span class="lead rival cmp-only"></span></div>
+      <div class="tile"><i class="mark" data-i="road"></i><b>40</b><small>races</small>
+        <div class="them cmp-only"><span class="r">rival 68</span><span class="d down">−28</span></div><span class="lead rival cmp-only"></span></div>
+      <div class="tile"><i class="mark" data-i="crosshair"></i><b>95.4%</b><small>accuracy</small>
+        <div class="them cmp-only"><span class="r">rival 95.4</span><span class="d">even</span></div><span class="lead tie cmp-only"></span></div>
+      <div class="tile"><i class="mark" data-i="ranking"></i><b>Blazing</b><small>skill tier</small>
+        <div class="them cmp-only"><span class="r">rival Blazing</span><span class="d">even</span></div><span class="lead tie cmp-only"></span></div>
+      <div class="tile"><i class="mark" data-i="star"></i><b>Lvl 8</b><small>exp level</small>
+        <div class="them cmp-only"><span class="r">rival 12</span><span class="d down">−4</span></div><span class="lead rival cmp-only"></span></div>
+    </div>
+
+
+    <div class="label">Spec</div>
+    <div class="notes">
+      <b>Glyphs</b> (Phosphor Light): full avg = gauge · best race = trophy · races = road-horizon · accuracy = crosshair · skill tier = ranking · exp level = star.<br>
+      <b>Mark</b>: font size 1.15 × tile height (76 px solo, 100 px compare; compare tiles grow from 82 to 92 px), accent at 0.13 opacity (0.20 on hover/focus if tiles ever take focus), placed so 10% of it bleeds off the right edge and 14% off the bottom (less than the Multiplayer cards: these glyphs are small, and must stay recognizable); clipped to the tile. Text stays left, so it never sits on the mark.<br>
+      <b>Tile</b>: a real glass card (paint_glass + report its rect), not the accent tint. That alone takes the lines out from behind the numbers.<br>
+      <b>Compare</b>: same marks. The rival line becomes "rival 109.4" in them_color lifted 40% toward text, then the gap: accent when you lead, them_color when they lead, dim "even". A 2 px bar along the bottom says who leads at a glance.<br>
+      <b>Narrow</b> (&lt; 860): 3 per row, same tile, same mark size.
+    </div>
+  </main>
+</div>
+</body>
+</html>
