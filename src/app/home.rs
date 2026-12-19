@@ -71,7 +71,6 @@ impl TypeFever {
                 self.ui_sound(UiSound::Move, 1.0);
             }
             (HomeFocus::Friends, Nav::Activate) => self.friend_act(self.friends_sel, now),
-            (HomeFocus::Friends, Nav::Shortcut(egui::Key::I, _)) => self.friend_invite(self.friends_sel, now),
             (HomeFocus::Friends, Nav::Left | Nav::Back) => {
                 self.home_focus = HomeFocus::Menu;
                 self.ui_sound(UiSound::Move, 0.95);
@@ -288,8 +287,6 @@ impl TypeFever {
             offline: self.friends.iter().filter(|f| !f.online).count(),
             avatars: self.avatars.iter().map(|(k, v)| (*k, v.id())).collect(),
             selected: (self.home_focus == HomeFocus::Friends).then_some(self.friends_sel),
-            invited: self.invited.clone(),
-            my_lobby: self.online.lobby_id(),
         };
         let mut friend_act: Option<usize> = None;
 
@@ -364,36 +361,16 @@ impl TypeFever {
         self.friends.iter().filter(|f| f.online).cloned().collect()
     }
 
-    /// Enter on a friend: join their squad if you can, otherwise invite them.
+    /// Enter on a friend: their profile, compared with yours. Inviting is
+    /// on the squad page.
     pub(super) fn friend_act(&mut self, i: usize, now: f64) {
         let Some(f) = self.home_friends().get(i).cloned() else { return };
-        match f.lobby.filter(|&l| Some(l) != self.online.lobby_id()) {
-            Some(lobby) => {
-                self.ui_sound(UiSound::Select, 1.1);
-                self.toast(&format!("Joining {}…", f.name), now);
-                self.online.join(lobby);
-            }
-            None => self.friend_invite(i, now),
-        }
-    }
-
-    pub(super) fn friend_invite(&mut self, i: usize, now: f64) {
-        let Some(f) = self.home_friends().get(i).cloned() else { return };
-        if let Some(why) = self.online.unavailable().map(String::from) {
+        if !f.in_game && !self.online.is_fake() {
             self.ui_sound(UiSound::Back, 0.9);
-            self.toast(&format!("{why}."), now);
+            self.toast(&format!("{} isn't playing typefever, so their profile can't load.", f.name), now);
             return;
         }
-        let Some(index) = self.friends.iter().position(|x| x.id == f.id) else { return };
-        if self.online.in_lobby() {
-            self.invite_friend(index, now);
-        } else {
-            // A squad of one has no lobby yet; invite once it exists.
-            self.online.ensure_lobby();
-            self.pending_invite = Some(f.id);
-            self.ui_sound(UiSound::Select, 1.0);
-            self.toast(&format!("Making your squad to invite {}…", f.name), now);
-        }
+        self.view_profile(f.id, now);
     }
 }
 
@@ -476,12 +453,10 @@ pub(super) struct FriendsPanel {
     pub(super) offline: usize,
     pub(super) avatars: HashMap<u64, egui::TextureId>,
     pub(super) selected: Option<usize>,
-    pub(super) invited: std::collections::HashSet<u64>,
-    pub(super) my_lobby: Option<u64>,
 }
 
-/// Home, right side: friends playing typefever (join their squad) and
-/// friends online (invite them). Returns the clicked friend.
+/// Home, right side: friends playing typefever, then friends online.
+/// Enter (or a click) opens a profile. Returns the clicked friend.
 pub(super) fn friends_panel(ui: &mut egui::Ui, pal: &Palette, p: &FriendsPanel, height: f32) -> Option<usize> {
     let mut clicked = None;
     let dim = pal.text_dim.color();
@@ -554,18 +529,11 @@ pub(super) fn friends_panel(ui: &mut egui::Ui, pal: &Palette, p: &FriendsPanel, 
                         (None, false) => "Online".into(),
                     };
                     painter.text(Pos2::new(x, rect.top() + 36.0), Align2::LEFT_CENTER, status, FontId::proportional(size::SMALL), dim);
-                    let joinable = f.lobby.is_some() && f.lobby != p.my_lobby;
-                    let action = if joinable {
-                        "join"
-                    } else if p.invited.contains(&f.id) {
-                        "invited"
-                    } else {
-                        "invite"
-                    };
-                    let color = if joinable { pal.accent.color() } else { dim };
+                    let action = if f.in_game { "profile" } else { "" };
+                    let color = dim;
                     let right = rect.right_center() - Vec2::new(12.0, 0.0);
                     let label = painter.text(right, Align2::RIGHT_CENTER, action, FontId::proportional(size::SMALL), color);
-                    if selected {
+                    if selected && f.in_game {
                         key_badge(painter, label.left_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, "enter", pal);
                     }
                     if selected && moved {

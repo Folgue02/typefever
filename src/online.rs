@@ -638,7 +638,12 @@ impl Online {
 
     /// Send to one member.
     pub fn send_to(&self, to: u64, msg: &Msg, reliable: bool) {
-        let (Some(s), true) = (&self.steam, self.in_lobby()) else { return };
+        // Profiles also go to friends outside the lobby.
+        let direct = matches!(msg, Msg::ProfileRequest | Msg::Profile(_));
+        let Some(s) = &self.steam else { return };
+        if !direct && !self.in_lobby() {
+            return;
+        }
         let Ok(bytes) = serde_json::to_vec(msg) else { return };
         let flags = if reliable { SendFlags::RELIABLE } else { SendFlags::UNRELIABLE_NO_DELAY }
             | SendFlags::AUTO_RESTART_BROKEN_SESSION;
@@ -855,10 +860,16 @@ impl Online {
         let Some(s) = &self.steam else { return };
         let got = std::mem::take(&mut *s.inbox.lock().unwrap());
         for (from, data, at) in got {
-            if !self.members.iter().any(|x| x.id == from) {
+            let member = self.members.iter().any(|x| x.id == from);
+            let friend = !member && s.client.friends().get_friend(SteamId::from_raw(from)).has_friend(steamworks::FriendFlags::IMMEDIATE);
+            if !member && !friend {
                 continue;
             }
             if let Ok(msg) = serde_json::from_slice::<Msg>(&data) {
+                // Outside the lobby, friends may only swap profiles.
+                if !member && !matches!(msg, Msg::ProfileRequest | Msg::Profile(_)) {
+                    continue;
+                }
                 events.push(Event::Message(from, msg, at.elapsed().as_secs_f64()));
             }
         }

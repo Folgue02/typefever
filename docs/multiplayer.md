@@ -43,6 +43,11 @@ change `APP_ID` and `steam_appid.txt`, and the rest stays the same.
      friends list.
    - Friends can also use **Join game** on you in their Steam friends list
      while their game is running.
+   - The friends list on home is for looking: Enter (or a click) opens a
+     friend's profile, compared with yours (only for friends playing
+     typefever; `Msg::ProfileRequest` goes to friends outside your lobby,
+     and only profile messages are accepted from them). Invites are on the
+     squad page.
    The squad is a page (the squad corner or `f`): members with their actions
    on the selected row, the code and online friends on the side. The leader
    can make someone else leader (`m`) or kick them (`d`, twice). `x` leaves the squad (twice), like on every screen. Kicked players are put on a list in the lobby data and

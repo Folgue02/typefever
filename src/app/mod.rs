@@ -172,8 +172,6 @@ pub struct TypeFever {
     solo_busy: bool,
     /// Selected row of the home friends panel.
     friends_sel: usize,
-    /// Friend to invite once the lobby for it exists.
-    pending_invite: Option<u64>,
     /// Activity last shown to friends.
     activity_sent: String,
     /// The custom match being played, with its rounds so far.
@@ -252,7 +250,7 @@ impl TypeFever {
             Some("stats" | "compare") => Screen::Stats,
             Some("settings") => Screen::Settings,
             Some("lobby" | "invite" | "casual" | "casual-solo") => Screen::Lobby,
-            Some("squad" | "squad-home") => Screen::Home,
+            Some("squad" | "squad-home" | "home-friends") => Screen::Home,
             Some("squad-play" | "squad-multiplayer" | "solo-squad-menu") => Screen::Play,
             Some("custom" | "custom-settings") => Screen::Custom,
             Some("custom-results" | "custom-details") => Screen::Results(crate::race::RaceResult {
@@ -279,7 +277,7 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-solo" | "casual-home" | "casual-results") => {
+            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "home-friends" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-solo" | "casual-home" | "casual-results") => {
                 Online::fake(&username)
             }
             Some(_) => Online::offline("Online play is off on test screens"),
@@ -344,7 +342,6 @@ impl TypeFever {
             copy_text: None,
             solo_busy: false,
             friends_sel: 0,
-            pending_invite: None,
             activity_sent: String::new(),
             custom_match: None,
             round_over_at: None,
