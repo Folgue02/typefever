@@ -22,14 +22,24 @@ impl TypeFever {
                 self.navigate(Screen::Stats, Vec2::X, now);
             }
             MenuItem::Settings => self.open_settings(now),
-            MenuItem::Quit => {
-                self.ui_sound(UiSound::Back, 1.0);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
+            MenuItem::Quit => self.ask_quit(ctx, now),
         }
     }
 
+    /// Mid online race, the top bar can't take you away: Esc leaves properly.
+    pub(super) fn top_bar_locked(&mut self, now: f64) -> bool {
+        let locked = matches!(self.screen, Screen::Racing) && self.net.is_some();
+        if locked {
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("You're in an online race. Press esc to leave it first.", now);
+        }
+        locked
+    }
+
     pub(super) fn activate_squad(&mut self, item: SquadItem, now: f64) {
+        if self.top_bar_locked(now) {
+            return;
+        }
         match item {
             SquadItem::Squad => self.open_squad(now),
             SquadItem::Settings => self.open_settings(now),
@@ -148,7 +158,7 @@ impl TypeFever {
             let galley = ui.painter().layout_job(logo_job(&pal, 24.0));
             let (rect, resp) = ui.allocate_exact_size(galley.size() + Vec2::new(0.0, 18.0), Sense::click());
             ui.painter().galley(rect.min + Vec2::new(0.0, 18.0), galley, pal.text.color());
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !matches!(self.screen, Screen::Home) {
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !matches!(self.screen, Screen::Home) && !self.top_bar_locked(now) {
                 self.go_home(now);
             }
 

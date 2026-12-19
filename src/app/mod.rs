@@ -28,6 +28,7 @@ use crate::sound::{Sfx, UiSound};
 use crate::stats_screen::StatsScreen;
 use crate::widgets::{self, ease_in, ease_out, key_badge, paint_icon, size};
 
+mod banner;
 mod casual_lobby;
 mod custom_match;
 mod dev;
@@ -51,6 +52,8 @@ use racing::*;
 use replay_view::*;
 
 const CONTENT_WIDTH: f32 = 780.0;
+/// How long a first \"leave\" / \"quit\" press waits for the second.
+const CONFIRM_SECS: f64 = 2.5;
 /// Max width of menu pages (Play, Stats, Settings), so their breadcrumbs line up.
 const PAGE_WIDTH: f32 = 1240.0;
 /// Below this content width the home screen stacks vertically.
@@ -172,8 +175,8 @@ pub struct TypeFever {
     custom_match: Option<custom::Match>,
     /// When the last round's result came in (the scoreboard break).
     round_over_at: Option<f64>,
-    /// First Esc to leave a custom match; a second one within a moment leaves the squad.
-    leave_armed_at: Option<f64>,
+    /// A leave/quit waiting for its second press: what, and when it was asked.
+    armed: Option<(&'static str, f64)>,
     /// Selected player on the custom match screen.
     custom_sel: usize,
     /// Team the selection is in (it may be empty).
@@ -269,7 +272,7 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-race" | "custom-results" | "casual" | "casual-results") => {
+            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-race" | "custom-results" | "casual" | "casual-home" | "casual-results") => {
                 Online::fake(&username)
             }
             Some(_) => Online::offline("Online play is off on test screens"),
@@ -336,7 +339,7 @@ impl TypeFever {
             activity_sent: String::new(),
             custom_match: None,
             round_over_at: None,
-            leave_armed_at: None,
+            armed: None,
             custom_sel: 0,
             custom_team: 0,
             casual: CasualLobby::default(),
@@ -398,6 +401,39 @@ impl TypeFever {
         self.transition = None;
     }
 
+    /// Press-twice confirmation for leaving and quitting: the first press shows
+    /// `prompt`, a second press of the same action within 2.5 s returns true.
+    pub(super) fn confirm(&mut self, what: &'static str, prompt: &str, now: f64) -> bool {
+        if self.armed.is_some_and(|(w, t)| w == what && now - t < CONFIRM_SECS) {
+            self.armed = None;
+            return true;
+        }
+        self.armed = Some((what, now));
+        self.ui_sound(UiSound::Back, 0.9);
+        self.toast(prompt, now);
+        false
+    }
+
+    /// Leave the lobby or squad you're in, after a second press.
+    pub(super) fn ask_leave_lobby(&mut self, now: f64) {
+        let what = if self.is_casual() { "the lobby" } else { "the squad" };
+        if self.confirm("leave", &format!("Press again to leave {what}."), now) {
+            self.squad_open = false;
+            self.custom_match = None;
+            self.round_over_at = None;
+            self.leave_lobby(now);
+        }
+    }
+
+    /// Quit the game; asks first while you're in a lobby or racing online.
+    pub(super) fn ask_quit(&mut self, ctx: &egui::Context, now: f64) {
+        let busy = self.online.in_lobby() || self.racing_now();
+        if !busy || self.confirm("quit", "Press again to quit typefever.", now) {
+            self.ui_sound(UiSound::Back, 1.0);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
     fn go_home(&mut self, now: f64) {
         self.ui_sound(UiSound::Back, 1.0);
         self.navigate(Screen::Home, -Vec2::X, now);
@@ -437,7 +473,7 @@ impl TypeFever {
 
     fn handle_input(&mut self, ctx: &egui::Context, now: f64) -> Vec<Nav> {
         // Global shortcuts.
-        let (open_settings, quit, zoom) = ctx.input_mut(|i| {
+        let (open_settings, open_lobby, quit, zoom) = ctx.input_mut(|i| {
             let cmd = egui::Modifiers::COMMAND;
             let zoom = if i.consume_key(cmd, egui::Key::Plus)
                 || i.consume_key(cmd, egui::Key::Equals)
@@ -453,6 +489,7 @@ impl TypeFever {
             };
             (
                 i.consume_key(cmd, egui::Key::Comma),
+                i.consume_key(cmd, egui::Key::L),
                 i.consume_key(cmd, egui::Key::Q),
                 zoom,
             )
@@ -463,7 +500,10 @@ impl TypeFever {
             None => {}
         }
         if quit {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.ask_quit(ctx, now);
+        }
+        if open_lobby && !matches!(self.screen, Screen::Racing) {
+            self.open_banner(now);
         }
         if open_settings && !matches!(self.screen, Screen::Racing) {
             self.open_settings(now);
@@ -504,6 +544,8 @@ impl TypeFever {
                         self.ui_sound(UiSound::Move, 1.0);
                     }
                     Nav::Activate => self.results_action(self.results_focus, now),
+                    Nav::Shortcut(egui::Key::E, _) if self.in_custom_match() && self.online.is_host() => self.results_action(1, now),
+                    Nav::Shortcut(egui::Key::R, _) if self.in_custom_match() && self.custom_match.as_ref().is_some_and(|m| !m.is_over()) => {}
                     Nav::Shortcut(egui::Key::R, _) if !self.is_casual() => self.results_action(1, now),
                     Nav::Shortcut(egui::Key::X, _) if self.is_casual() => self.results_action(1, now),
                     Nav::Shortcut(egui::Key::W, _) => self.results_action(2, now),
@@ -622,6 +664,18 @@ impl eframe::App for TypeFever {
             .frame(egui::Frame::new().inner_margin(Margin { left: 24, right: 20, top: 14, bottom: 4 }))
             .show_separator_line(false)
             .show(ui, |ui| self.top_bar(ui, now));
+
+        // In a lobby, match or search while elsewhere: a reminder stripe.
+        if let Some(banner) = self.banner(now) {
+            let clicked = egui::Panel::top("banner")
+                .frame(egui::Frame::new().inner_margin(Margin { left: 24, right: 24, top: 0, bottom: 4 }))
+                .show_separator_line(false)
+                .show(ui, |ui| self.banner_ui(ui, &banner, now))
+                .inner;
+            if clicked {
+                self.open_banner(now);
+            }
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(Margin { left: 24, right: 24, top: 8, bottom: 16 }))

@@ -66,6 +66,12 @@ impl TypeFever {
             self.toast("Only the leader can start races.", now);
             return;
         }
+        if let Some((n, left)) = self.still_racing(now) {
+            self.ui_sound(UiSound::Back, 0.9);
+            let who = if n == 1 { "1 racer is".to_string() } else { format!("{n} racers are") };
+            self.toast(&format!("{who} still typing. The next race can start when they finish, or in {:.0} s.", left.ceil()), now);
+            return;
+        }
         let text = self.text_for(mode);
         let race: u32 = rand::random();
         let time_limit = mode.time_limit();
@@ -78,6 +84,20 @@ impl TypeFever {
             let who = if skipped == 1 { "1 racer is" } else { "some racers are" };
             self.toast(&format!("{who} in a solo race and will join the next one."), now);
         }
+    }
+
+    /// Squad races: how many others are still typing the last race, and how
+    /// long until the leader may start the next one anyway.
+    pub(super) fn still_racing(&self, now: f64) -> Option<(usize, f64)> {
+        let net = self.net.as_ref().filter(|n| n.round.is_none() && n.set.is_none())?;
+        let n = net.racers.iter().filter(|r| r.done.is_none() && !r.gone).count();
+        if n == 0 {
+            return None;
+        }
+        // Counted from your own finish (or from now, if you left it).
+        let since = if self.race.is_finished() { net.go_at + self.race.elapsed(now) } else { net.go_at };
+        let left = since + NEXT_RACE_WAIT - now;
+        (left > 0.0).then_some((n, left))
     }
 
     pub(super) fn leader_name(&self) -> String {
@@ -139,6 +159,11 @@ impl TypeFever {
         for event in self.online.poll() {
             match event {
                 Event::Entered => {
+                    // A new lobby: nothing from the old one carries over.
+                    self.net = None;
+                    self.casual_reset();
+                    self.custom_match = None;
+                    self.round_over_at = None;
                     self.level_sent = None;
                     if let Some(id) = self.pending_invite.take()
                         && let Some(i) = self.friends.iter().position(|f| f.id == id) {
@@ -173,10 +198,10 @@ impl TypeFever {
                     self.ui_sound(UiSound::Select, 1.2);
                     self.toast(&format!("{name} joined the lobby."), now);
                 }
-                Event::Left(name) => {
+                Event::Left(id, name) => {
                     self.chat_system(&format!("{name} left"), now);
                     if let Some(net) = &mut self.net {
-                        net.racers.iter_mut().filter(|r| r.name == name).for_each(|r| r.gone = true);
+                        net.racers.iter_mut().filter(|r| r.id == id).for_each(|r| r.gone = true);
                     }
                     self.toast(&format!("{name} left the lobby."), now);
                 }
@@ -247,6 +272,13 @@ impl TypeFever {
             }
         }
 
+        // A profile that never answered.
+        if self.profile_wanted.is_some_and(|(_, at)| now - at >= PROFILE_WAIT) {
+            self.profile_wanted = None;
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("Couldn't load their profile. Try again in a moment.", now);
+        }
+
         // Squad races skip whoever is in a solo race.
         let busy = self.net.is_none() && self.racing_now();
         if busy != self.solo_busy && self.online.in_lobby() {
@@ -290,8 +322,15 @@ impl TypeFever {
                     return;
                 }
                 if !racers.contains(&self.online.me()) {
-                    // You were in a solo race when it started.
-                    self.toast("Your squad started a race. You'll join the next one.", now);
+                    // In a solo race when it started, or not on a custom match's teams.
+                    let text = if round.is_some() {
+                        "A custom match is being played. You can join the next match."
+                    } else if set.is_some() {
+                        "A casual round started. You'll race the next one."
+                    } else {
+                        "Your squad started a race. You'll join the next one."
+                    };
+                    self.toast(text, now);
                     return;
                 }
                 let mode = GameMode::from_id(&mode).unwrap_or(GameMode::Classic);
@@ -312,6 +351,11 @@ impl TypeFever {
                 }
             }
             Msg::Chat { text } => self.chat_in(from, &text, now),
+            Msg::EndMatch { id } => {
+                if from == self.online.host() && self.custom_match.as_ref().is_some_and(|m| m.id == id) {
+                    self.match_ended(now, "The leader ended the match.");
+                }
+            }
             Msg::RoundOver { id, result } => {
                 if from == self.online.host() {
                     self.apply_round(id, result, now);
@@ -325,7 +369,9 @@ impl TypeFever {
                     self.squad_open = false;
                     self.ui_sound(UiSound::Back, 0.9);
                     self.toast("The leader removed you from the squad.", now);
-                    if matches!(self.screen, Screen::Lobby | Screen::Racing) {
+                    self.custom_match = None;
+                    self.round_over_at = None;
+                    if matches!(self.screen, Screen::Lobby | Screen::Racing | Screen::Custom | Screen::Results(_)) {
                         self.navigate(Screen::Home, -Vec2::X, now);
                     }
                 }
@@ -335,13 +381,24 @@ impl TypeFever {
                 self.online.send_to(from, &Msg::Profile(Box::new(profile)), true);
             }
             Msg::Profile(profile) => {
-                if self.profile_wanted.is_some_and(|(id, _)| id == from) {
+                // Only a fresh answer, and never in the middle of a race.
+                let fresh = self.profile_wanted.is_some_and(|(id, at)| id == from && now - at < PROFILE_WAIT);
+                if fresh && matches!(self.screen, Screen::Racing) {
+                    self.profile_wanted = None;
+                } else if fresh {
                     self.profile_wanted = None;
                     self.next_compare = Some(*profile);
                     self.next_compare_id = Some(from);
                     self.squad_open = false;
                     self.ui_sound(UiSound::Select, 1.0);
                     self.navigate(Screen::Stats, Vec2::X, now);
+                }
+            }
+            Msg::Quit { race } => {
+                if let Some(net) = self.net.as_mut().filter(|n| n.id == race)
+                    && let Some(r) = net.racers.iter_mut().find(|r| r.id == from && r.done.is_none())
+                {
+                    r.gone = true;
                 }
             }
             Msg::Progress { race, typed, wpm, done } => {
@@ -419,6 +476,12 @@ impl TypeFever {
 }
 
 /// An online race in progress, or just finished.
+/// Squad races: the leader can start the next race once everyone is done,
+/// or this long after the leader finished.
+const NEXT_RACE_WAIT: f64 = 45.0;
+/// How long a profile request waits for its answer.
+pub(super) const PROFILE_WAIT: f64 = 6.0;
+
 pub(super) struct NetRace {
     pub(super) id: u32,
     /// When typing opens, after the countdown.
@@ -501,6 +564,9 @@ pub(super) fn standings_card(ui: &mut egui::Ui, pal: &Palette, rows: &[Standing]
                     let initials: String = s.name.chars().take(2).collect::<String>().to_uppercase();
                     widgets::avatar(painter, av, &initials, pal, (s.id % 3) as usize);
                 }
+            }
+            if s.gone && !done {
+                super::racing::crossed_out(painter, av, pal);
             }
             let name = if s.you { format!("{} (you)", s.name) } else { s.name.clone() };
             painter.text(Pos2::new(av.right() + 12.0, rect.center().y), Align2::LEFT_CENTER, name, FontId::proportional(size::BODY), pal.text.color());
