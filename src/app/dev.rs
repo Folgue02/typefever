@@ -103,6 +103,10 @@ impl TypeFever {
                     self.screen = Screen::Racing;
                 }
             }
+            Some("casual-solo") => {
+                self.online.fake_casual(&[None], &[None]);
+                self.online.fake_alone();
+            }
             Some("casual" | "casual-home") => {
                 let ballot = casual::Ballot { id: 5, options: vec!["classic".into(), "sprint30".into(), "words".into()] };
                 self.online.fake_casual(

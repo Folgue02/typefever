@@ -23,6 +23,36 @@ pub struct Params<'a> {
     pub phase: f32,
     /// 0..1 overall brightness.
     pub intensity: f32,
+    /// Frosted glass panes (rect, corner radius, opacity): lines behind them
+    /// are drawn blurred.
+    pub glass: &'a [(Rect, f32, f32)],
+}
+
+/// How far lines spread behind glass, in points.
+const BLUR: f32 = 14.0;
+
+/// Signed distance from `p` to a rounded rectangle (negative inside).
+fn rounded_sdf(p: Pos2, rect: Rect, radius: f32) -> f32 {
+    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let q = (p - rect.center()).abs() - (rect.size() / 2.0 - Vec2::splat(r));
+    q.max(Vec2::ZERO).length() + q.x.max(q.y).min(0.0) - r
+}
+
+/// How blurred the background is at `p` (0 = sharp, 1 = full), and how far
+/// a line may spread there without leaking out of its pane.
+fn blur_at(p: Pos2, glass: &[(Rect, f32, f32)]) -> (f32, f32) {
+    let mut best = (0.0f32, 0.0f32);
+    for &(rect, radius, opacity) in glass {
+        if !rect.expand(1.0).contains(p) {
+            continue;
+        }
+        let d = rounded_sdf(p, rect, radius);
+        let b = smooth(0.5 - d) * opacity;
+        if b > best.0 {
+            best = (b, (-d).clamp(0.0, BLUR));
+        }
+    }
+    best
 }
 
 pub fn paint(painter: &Painter, rect: Rect, p: &Params) {
@@ -154,6 +184,7 @@ fn ribbon(mesh: &mut Mesh, rect: Rect, p: &Params, r: usize) {
 
     let mut points = Vec::with_capacity(n_points);
     let mut colors = Vec::with_capacity(n_points);
+    let mut feathers = Vec::with_capacity(n_points);
 
     for i in 0..LINES {
         let s = i as f32 / (LINES - 1) as f32;
@@ -161,6 +192,7 @@ fn ribbon(mesh: &mut Mesh, rect: Rect, p: &Params, r: usize) {
         let edge_light = 0.35 + 0.65 * (2.0 * s - 1.0).abs().powf(3.0);
         points.clear();
         colors.clear();
+        feathers.clear();
         for j in 0..n_points {
             let x = -0.1 + j as f32 * STEP / w;
             // Twist: rotating the ribbon's cross-section around its middle
@@ -179,12 +211,13 @@ fn ribbon(mesh: &mut Mesh, rect: Rect, p: &Params, r: usize) {
         }
         // Thin lines: keep ~1px of geometry and dim instead, so they stay smooth.
         let (core, dim) = if line_width < 1.0 { (0.5, line_width) } else { (line_width / 2.0, 1.0) };
-        if dim < 1.0 {
-            for c in &mut colors {
-                *c = c.gamma_multiply(dim);
-            }
+        for (c, &pt) in colors.iter_mut().zip(&points) {
+            let (b, room) = if p.glass.is_empty() { (0.0, 0.0) } else { blur_at(pt, p.glass) };
+            // Behind glass: spread wide and dim, like frosted light.
+            *c = c.gamma_multiply(dim * (1.0 - 0.72 * b));
+            feathers.push(0.8 + b * room);
         }
-        strip(mesh, &points, &colors, |_| (core, 0.8));
+        strip(mesh, &points, &colors, |i| (core, feathers[i]));
     }
 }
 

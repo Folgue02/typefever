@@ -3,6 +3,7 @@
 //! The Steam lobby owner's game runs the clock without anyone seeing it.
 
 use super::*;
+use crate::widgets::GlassFrame;
 
 /// Casual lobby state, as this player knows it.
 #[derive(Default)]
@@ -19,6 +20,10 @@ pub(super) struct CasualLobby {
     pub(super) scored: Option<u32>,
     /// Keyboard selection in the vote.
     pub(super) sel: usize,
+    /// The keys are on the player list (else on the vote).
+    pub(super) on_players: bool,
+    /// Selected row in the player list (ranked order).
+    pub(super) player: usize,
     pub(super) chat: Vec<ChatLine>,
     pub(super) chat_input: String,
     /// Focus the chat box on the next frame.
@@ -127,18 +132,25 @@ impl TypeFever {
                     }
                     _ => {
                         self.casual.set = None;
-                        if players >= 2 {
-                            self.casual_open_ballot(now);
-                        }
+                        self.casual_open_ballot(now);
                     }
                 }
             }
             return;
         }
 
+        // Alone: the vote is open, but its clock waits for a second racer
+        // (a round can't start with one person).
         if players < 2 {
-            if self.casual.ballot.take().is_some() {
-                self.online.set_lobby_value("phase", "wait");
+            match self.casual.ballot.clone() {
+                None => self.casual_open_ballot(now),
+                Some((ballot, _)) => {
+                    self.casual.ballot = Some((ballot.clone(), now + casual::VOTE));
+                    if now - self.casual.ballot_sent >= 1.0 {
+                        self.casual.ballot_sent = now;
+                        self.online.send(&Msg::Ballot { ballot, left: casual::VOTE }, false);
+                    }
+                }
             }
             return;
         }
@@ -167,6 +179,7 @@ impl TypeFever {
         }
         let id = ballot.id;
         self.casual.sel = i;
+        self.casual.on_players = false;
         self.online.set_vote(id, &mode);
         self.ui_sound(UiSound::Select, 1.0 + 0.06 * i as f64);
     }
@@ -215,21 +228,56 @@ impl TypeFever {
         self.chat_push(ChatLine { from: me, name: self.username.clone(), text });
     }
 
+    /// Players as the list shows them: by last round, newcomers last.
+    pub(super) fn casual_ranked(&self) -> Vec<online::Member> {
+        let mut ranked = self.online.members().to_vec();
+        ranked.sort_by(|a, b| b.last.unwrap_or(-1.0).total_cmp(&a.last.unwrap_or(-1.0)));
+        ranked
+    }
+
     pub(super) fn casual_nav(&mut self, n: Nav, now: f64) {
         let options = self.casual.ballot.as_ref().map_or(0, |(b, _)| b.options.len());
+        let players = self.casual_ranked();
+        // One list for j / k: the vote's options, then the players.
+        if options == 0 {
+            self.casual.on_players = true;
+        }
         match n {
             Nav::Back => self.ask_leave_lobby(now),
-            Nav::Down | Nav::Up if options > 0 => {
-                let step = if n == Nav::Down { 1 } else { options - 1 };
-                self.casual.sel = (self.casual.sel + step) % options;
-                self.ui_sound(UiSound::Move, if n == Nav::Down { 0.97 } else { 1.03 });
+            Nav::Down | Nav::Up => {
+                let down = n == Nav::Down;
+                let c = &mut self.casual;
+                match (c.on_players, down) {
+                    (false, true) if c.sel + 1 < options => c.sel += 1,
+                    (false, true) => (c.on_players, c.player) = (true, 0),
+                    (false, false) if c.sel > 0 => c.sel -= 1,
+                    (false, false) => (c.on_players, c.player) = (true, players.len().saturating_sub(1)),
+                    (true, true) if c.player + 1 < players.len() => c.player += 1,
+                    (true, false) if c.player > 0 => c.player -= 1,
+                    (true, true) if options > 0 => (c.on_players, c.sel) = (false, 0),
+                    (true, false) if options > 0 => (c.on_players, c.sel) = (false, options - 1),
+                    (true, true) => c.player = 0,
+                    (true, false) => c.player = players.len().saturating_sub(1),
+                }
+                self.ui_sound(UiSound::Move, if down { 0.97 } else { 1.03 });
+            }
+            Nav::Activate if self.casual.on_players => {
+                if let Some(m) = players.get(self.casual.player.min(players.len().saturating_sub(1))) {
+                    self.view_profile(m.id, now);
+                }
             }
             Nav::Activate if options > 0 => self.casual_vote(self.casual.sel, now),
             Nav::Shortcut(key, m) if !m.ctrl && !m.alt && !m.command => match key {
                 egui::Key::T => self.casual.chat_focus = true,
                 egui::Key::X => self.ask_leave_lobby(now),
+                egui::Key::P if self.casual.on_players => {
+                    if let Some(m) = players.get(self.casual.player) {
+                        self.view_profile(m.id, now);
+                    }
+                }
                 _ => {
                     if let Some(i) = number_index(key).filter(|&i| i < options) {
+                        self.casual.on_players = false;
                         self.casual_vote(i, now);
                     }
                 }
@@ -266,7 +314,17 @@ impl TypeFever {
         let mut bar = Bar { back: Some((icon::SIGN_OUT, "Leave lobby", "x")), ..Default::default() };
         bar.hints = vec![("1-3", "vote"), ("j k", "move"), ("t", "chat")];
         let mut primary_label = String::new();
-        if let Some((b, ends)) = &ballot {
+        let alone = members.len() < 2;
+        let ranked = self.casual_ranked();
+        let on_players = self.casual.on_players || ballot.is_none();
+        let picked = ranked.get(self.casual.player.min(ranked.len().saturating_sub(1))).map(|m| (m.id, m.name.clone()));
+        let picked_id = picked.as_ref().filter(|_| on_players).map(|p| p.0);
+        if on_players {
+            if let Some((id, name)) = &picked {
+                primary_label = if *id == me { "Your stats".into() } else { format!("{name}'s profile") };
+            }
+            bar.status = if alone { "Waiting for a second racer".into() } else { status.0.clone() };
+        } else if let Some((b, ends)) = &ballot {
             let sel = self.casual.sel.min(b.options.len().saturating_sub(1));
             let my_vote = mine.as_ref().filter(|(id, _)| *id == b.id).map(|(_, m)| m.clone());
             let target = GameMode::from_id(&b.options[sel]).unwrap_or(GameMode::Classic);
@@ -278,12 +336,17 @@ impl TypeFever {
             if !primary_label.is_empty() {
                 bar.status = "Round 1 starts when the vote ends".into();
             }
+            if alone {
+                bar.status = "The vote ends once a second racer joins".into();
+            }
         } else {
             bar.status = status.0.clone();
         }
         if !primary_label.is_empty() {
-            bar.primary = Some((icon::CHECK, primary_label.as_str(), "enter"));
+            bar.primary = Some((if on_players { icon::USER } else { icon::CHECK }, primary_label.as_str(), "enter"));
         }
+        let vote_sel = (!on_players).then_some(self.casual.sel);
+        let mut row_click: Option<(usize, bool)> = None;
 
         let mut vote = None;
         let mut send = false;
@@ -306,13 +369,17 @@ impl TypeFever {
                         egui::ScrollArea::vertical().id_salt("casual_side").auto_shrink([false, false]).show(ui, |ui| {
                             // While a vote runs it's the timed thing, so it goes first.
                             if ballot.is_some() {
-                                vote = vote_card(ui, &pal, &members, me, &avatars, ballot.as_ref(), self.casual.sel, &status, now);
+                                vote = vote_card(ui, &pal, &members, me, &avatars, ballot.as_ref(), vote_sel, &status, now);
                                 ui.add_space(14.0);
-                                players_card(ui, &pal, &members, me, &avatars, ballot.as_ref().map(|b| &b.0), self.history.level().0);
+                                if let Some(c) = players_card(ui, &pal, &ranked, me, &avatars, ballot.as_ref().map(|b| &b.0), self.history.level().0, picked_id) {
+                                    row_click = Some(c);
+                                }
                             } else {
-                                players_card(ui, &pal, &members, me, &avatars, None, self.history.level().0);
+                                if let Some(c) = players_card(ui, &pal, &ranked, me, &avatars, None, self.history.level().0, picked_id) {
+                                    row_click = Some(c);
+                                }
                                 ui.add_space(14.0);
-                                vote = vote_card(ui, &pal, &members, me, &avatars, None, self.casual.sel, &status, now);
+                                vote = vote_card(ui, &pal, &members, me, &avatars, None, vote_sel, &status, now);
                             }
                         });
                     });
@@ -320,9 +387,11 @@ impl TypeFever {
             } else {
                 // Narrow: the timed thing first, then people, then chat.
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    vote = vote_card(ui, &pal, &members, me, &avatars, ballot.as_ref(), self.casual.sel, &status, now);
+                    vote = vote_card(ui, &pal, &members, me, &avatars, ballot.as_ref(), vote_sel, &status, now);
                     ui.add_space(14.0);
-                    players_card(ui, &pal, &members, me, &avatars, ballot.as_ref().map(|b| &b.0), self.history.level().0);
+                    if let Some(c) = players_card(ui, &pal, &ranked, me, &avatars, ballot.as_ref().map(|b| &b.0), self.history.level().0, picked_id) {
+                                    row_click = Some(c);
+                                }
                     ui.add_space(14.0);
                     send = self.chat_card(ui, &pal, 300.0);
                 });
@@ -335,8 +404,17 @@ impl TypeFever {
         if let Some(i) = vote {
             self.casual_vote(i, now);
         }
+        if let Some((i, open)) = row_click {
+            self.casual.on_players = true;
+            self.casual.player = i;
+            if open {
+                self.casual_nav(Nav::Activate, now);
+            } else {
+                self.ui_sound(UiSound::Move, 1.0);
+            }
+        }
         match hit {
-            Some(BarHit::Primary) => self.casual_vote(self.casual.sel, now),
+            Some(BarHit::Primary) => self.casual_nav(Nav::Activate, now),
             Some(BarHit::Back) => self.ask_leave_lobby(now),
             _ => {}
         }
@@ -371,7 +449,7 @@ impl TypeFever {
     fn chat_card(&mut self, ui: &mut egui::Ui, pal: &Palette, height: f32) -> bool {
         let mut send = false;
         let me = self.online.me();
-        widgets::card(pal).inner_margin(Margin::same(18)).show(ui, |ui| {
+        widgets::card(pal).inner_margin(Margin::same(18)).show_glass(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height((height - 36.0).max(120.0));
             ui.horizontal(|ui| {
@@ -445,11 +523,22 @@ fn face(painter: &egui::Painter, rect: Rect, m: &online::Member, i: usize, avata
 
 /// Everyone in the lobby, ranked by last round: place, speed and what they
 /// voted. Newcomers who haven't raced here yet come last.
-fn players_card(ui: &mut egui::Ui, pal: &Palette, members: &[online::Member], me: u64, avatars: &HashMap<u64, egui::TextureId>, ballot: Option<&casual::Ballot>, my_level: u32) {
+/// Returns a clicked row: (index, it was already selected).
+#[allow(clippy::too_many_arguments)]
+fn players_card(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    ranked: &[online::Member],
+    me: u64,
+    avatars: &HashMap<u64, egui::TextureId>,
+    ballot: Option<&casual::Ballot>,
+    my_level: u32,
+    selected: Option<u64>,
+) -> Option<(usize, bool)> {
     let dim = pal.text_dim.color();
-    let mut ranked: Vec<&online::Member> = members.iter().collect();
-    ranked.sort_by(|a, b| b.last.unwrap_or(-1.0).total_cmp(&a.last.unwrap_or(-1.0)));
-    widgets::card(pal).inner_margin(Margin::same(10)).show(ui, |ui| {
+    let members = ranked;
+    let mut clicked = None;
+    widgets::card(pal).inner_margin(Margin::same(10)).show_glass(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.add_space(8.0);
@@ -460,7 +549,7 @@ fn players_card(ui: &mut egui::Ui, pal: &Palette, members: &[online::Member], me
             });
         });
         let mut place = 0;
-        for m in &ranked {
+        for (i, m) in ranked.iter().enumerate() {
             let voted = ballot.and_then(|b| m.vote.as_ref().filter(|(id, _)| *id == b.id)).and_then(|(_, mode)| GameMode::from_id(mode));
             let lead = match m.last {
                 Some(_) => {
@@ -486,10 +575,17 @@ fn players_card(ui: &mut egui::Ui, pal: &Palette, members: &[online::Member], me
                 value: m.last.map(|w| (format!("{w:.0}"), "wpm")),
                 trailing: Some(voted.map_or(icon::DOT_OUTLINE, |v| v.glyph())),
                 you: m.id == me,
+                selected: selected == Some(m.id),
                 height: 46.0,
                 ..Default::default()
             };
-            player_row(ui, pal, &row);
+            let hit = player_row(ui, pal, &row);
+            if selected == Some(m.id) {
+                ui.scroll_to_rect(hit.row.rect, None);
+            }
+            if hit.row.clicked() {
+                clicked = Some((i, selected == Some(m.id)));
+            }
         }
         let open = online::MAX_MEMBERS as usize - members.len().min(online::MAX_MEMBERS as usize);
         let new: Vec<&str> = members.iter().filter(|m| m.last.is_none() && m.id != me).map(|m| m.name.as_str()).collect();
@@ -503,6 +599,7 @@ fn players_card(ui: &mut egui::Ui, pal: &Palette, members: &[online::Member], me
             ui.label(egui::RichText::new(foot).size(size::CAPTION).color(dim));
         });
     });
+    clicked
 }
 
 /// The vote: a clock bar on top, then slim options, each with a thin share
@@ -517,13 +614,13 @@ fn vote_card(
     me: u64,
     avatars: &HashMap<u64, egui::TextureId>,
     ballot: Option<&(casual::Ballot, f64)>,
-    sel: usize,
+    sel: Option<usize>,
     status: &(String, String),
     now: f64,
 ) -> Option<usize> {
     let dim = pal.text_dim.color();
     let mut clicked = None;
-    widgets::card(pal).inner_margin(Margin::same(16)).show(ui, |ui| {
+    widgets::card(pal).inner_margin(Margin::same(16)).show_glass(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             widgets::section_label(ui, pal, icon::CHECK_SQUARE, "Next mode");
@@ -540,8 +637,14 @@ fn vote_card(
             }
             return;
         };
-        // The clock, where the eye starts.
+        // The clock, where the eye starts. Alone, it waits.
         let left = (ends - now).max(0.0);
+        if members.len() < 2 {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(icon::HOURGLASS).size(size::BODY).color(pal.accent.color()));
+                ui.label(egui::RichText::new("Waiting for a second racer: the clock starts when someone joins").size(size::SMALL).color(dim));
+            });
+        } else {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("vote ends").size(size::SMALL).color(dim));
             let secs = left.ceil() as u32;
@@ -553,6 +656,7 @@ fn vote_card(
                 ui.painter().rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * frac, bar.height())), 2.0, pal.accent.color());
             });
         });
+        }
         ui.add_space(6.0);
         let votes: Vec<(u32, String)> = members.iter().filter_map(|m| m.vote.clone()).collect();
         let counts = ballot.counts(&votes);
@@ -564,7 +668,7 @@ fn vote_card(
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
             let ctx = ui.ctx();
             let hover = ctx.animate_bool_with_time(resp.id, resp.hovered(), 0.1);
-            let t = ctx.animate_bool_with_time(egui::Id::unique(("casual_vote_sel", i)), i == sel, 0.12);
+            let t = ctx.animate_bool_with_time(egui::Id::unique(("casual_vote_sel", i)), Some(i) == sel, 0.12);
             let share = ctx.animate_value_with_time(egui::Id::unique(("casual_vote_share", ballot.id, i)), counts[i] as f32 / total, 0.25);
             let painter = ui.painter();
             painter.rect_filled(rect, 11.0, pal.text.alpha(0.03));

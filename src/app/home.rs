@@ -1,6 +1,7 @@
 //! Home: the menu, the squad card in the top bar and the friends panel.
 
 use super::*;
+use crate::widgets::GlassFrame;
 
 impl TypeFever {
     /// The home menu: squad races come first while you're in a squad.
@@ -169,13 +170,10 @@ impl TypeFever {
                 let (gear_rect, gear) = ui.allocate_exact_size(Vec2::splat(tile + 12.0), Sense::click());
                 let gear_sel = squad_focused && self.squad_selected == 1;
                 let hover = gear.hovered();
-                ui.painter().rect(
-                    gear_rect,
-                    14.0,
-                    pal.card.alpha(if hover { 0.95 } else { 0.8 }),
-                    Stroke::new(1.0, pal.text.alpha(0.06)),
-                    StrokeKind::Inside,
-                );
+                widgets::paint_glass(ui, gear_rect, 14.0, &pal);
+                if hover {
+                    ui.painter().rect_filled(gear_rect, 14.0, pal.text.alpha(0.05));
+                }
                 let spin = ui.ctx().animate_bool_with_time(egui::Id::unique("gear_hover"), hover || gear_sel, 0.25);
                 let gear_galley = ui.painter().layout_no_wrap(icon::GEAR_SIX.to_string(), FontId::proportional(24.0), pal.text.color());
                 let shape = egui::epaint::TextShape::new(gear_rect.center() - gear_galley.size() / 2.0, gear_galley, pal.text.color())
@@ -191,7 +189,7 @@ impl TypeFever {
                 let (card, card_resp) = ui.allocate_exact_size(Vec2::new(squad_w, tile + 12.0), Sense::click());
                 let card_sel = squad_focused && self.squad_selected == 0;
                 let hover = ui.ctx().animate_bool_with_time(card_resp.id, card_resp.hovered(), 0.1);
-                ui.painter().rect(card, 16.0, pal.card.alpha(0.8), Stroke::new(1.0, pal.text.alpha(0.06)), StrokeKind::Inside);
+                widgets::paint_glass(ui, card, 16.0, &pal);
                 widgets::highlight(ui.painter(), card, 16.0, hover, 0.0, &pal);
                 let mut x = card.left() + 10.0;
                 let y = card.top() + 6.0;
@@ -311,7 +309,7 @@ impl TypeFever {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space((avail.y * 0.04).min(30.0));
                 centered(ui, 560.0, |ui| {
-                    widgets::card(&pal).inner_margin(Margin::same(14)).show(ui, |ui| {
+                    widgets::card(&pal).inner_margin(Margin::same(14)).show_glass(ui, |ui| {
                         ui.set_width(ui.available_width());
                         left(ui);
                     });
@@ -327,7 +325,7 @@ impl TypeFever {
             ui.add_space(top);
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(Vec2::new(340.0, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    widgets::card(&pal).inner_margin(Margin::same(14)).show(ui, |ui| {
+                    widgets::card(&pal).inner_margin(Margin::same(14)).show_glass(ui, |ui| {
                         ui.set_min_size(Vec2::new(ui.available_width(), height - 28.0));
                         left(ui);
                     });
@@ -485,7 +483,7 @@ pub(super) struct FriendsPanel {
 pub(super) fn friends_panel(ui: &mut egui::Ui, pal: &Palette, p: &FriendsPanel, height: f32) -> Option<usize> {
     let mut clicked = None;
     let dim = pal.text_dim.color();
-    widgets::card(pal).inner_margin(Margin::same(20)).show(ui, |ui| {
+    widgets::card(pal).inner_margin(Margin::same(20)).show_glass(ui, |ui| {
         ui.set_min_size(Vec2::new(ui.available_width(), height - 40.0));
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(format!("{}  Friends", icon::USERS)).size(size::TITLE).strong());

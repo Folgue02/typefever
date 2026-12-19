@@ -72,11 +72,69 @@ pub fn elided(
     painter.layout_job(job)
 }
 
+/// A frosted-glass card: the background shows through, softened. Draw it
+/// with `.show_glass(ui, ...)` so the background knows where to blur.
 pub fn card(pal: &Palette) -> Frame {
     Frame::new()
-        .fill(pal.card.alpha(0.86))
-        .stroke(Stroke::new(1.0, pal.text.alpha(0.06)))
+        .fill(pal.card.alpha(GLASS_FILL))
+        .stroke(Stroke::new(1.0, pal.text.alpha(0.09)))
         .corner_radius(CornerRadius::same(size::CARD_RADIUS))
+}
+
+/// How opaque glass cards are (the blur does the rest).
+pub const GLASS_FILL: f32 = 0.6;
+
+fn glass_id() -> egui::Id {
+    egui::Id::unique("glass_panes")
+}
+
+/// Marks `rect` (rounded by `radius`) as glass: the background blurs behind
+/// it from the next frame on. Clipped to what's visible.
+pub fn glass(ui: &egui::Ui, rect: Rect, radius: f32) {
+    let rect = rect.intersect(ui.clip_rect());
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let opacity = ui.opacity();
+    ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Vec<(Rect, f32, f32)>>(glass_id()).push((rect, radius, opacity)));
+}
+
+/// The glass panes marked last frame (rect, radius, opacity); clears the list.
+pub fn take_glass(ctx: &egui::Context) -> Vec<(Rect, f32, f32)> {
+    ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Vec<(Rect, f32, f32)>>(glass_id())))
+}
+
+/// A glass pane drawn with the painter: fill, edge and a faint top sheen.
+pub fn paint_glass(ui: &egui::Ui, rect: Rect, radius: f32, pal: &Palette) {
+    glass(ui, rect, radius);
+    let painter = ui.painter();
+    painter.rect(rect, radius, pal.card.alpha(GLASS_FILL), Stroke::new(1.0, pal.text.alpha(0.09)), StrokeKind::Inside);
+    sheen(painter, rect, radius, pal);
+}
+
+/// Light catching the top edge of a glass pane.
+fn sheen(painter: &egui::Painter, rect: Rect, radius: f32, pal: &Palette) {
+    let r = radius.min(rect.height() / 2.0);
+    let top = Rect::from_min_max(Pos2::new(rect.left() + r, rect.top() + 0.5), Pos2::new(rect.right() - r, rect.top() + 1.5));
+    painter.rect_filled(top, 0.0, pal.text.alpha(0.07));
+}
+
+/// Frames that are glass: `.show_glass` instead of `.show`.
+pub trait GlassFrame {
+    fn show_glass<R>(self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R>;
+}
+
+impl GlassFrame for Frame {
+    fn show_glass<R>(self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+        let radius = self.corner_radius.nw as f32;
+        let r = self.show(ui, add);
+        glass(ui, r.response.rect, radius);
+        let edge = ui.visuals().text_color().gamma_multiply(0.07);
+        let rect = r.response.rect;
+        let rr = radius.min(rect.height() / 2.0);
+        ui.painter().rect_filled(Rect::from_min_max(Pos2::new(rect.left() + rr, rect.top() + 0.5), Pos2::new(rect.right() - rr, rect.top() + 1.5)), 0.0, edge);
+        r
+    }
 }
 
 /// Draws `glyph` centered in `rect`.
@@ -241,7 +299,7 @@ pub fn section_label(ui: &mut egui::Ui, pal: &Palette, glyph: &str, text: &str) 
 }
 
 pub fn chart(ui: &mut egui::Ui, pal: &Palette, id: &str, points: PlotPoints, x_label: &str) {
-    card(pal).inner_margin(Margin::same(12)).show(ui, |ui| {
+    card(pal).inner_margin(Margin::same(12)).show_glass(ui, |ui| {
         Plot::new(id)
             .height(150.0)
             .allow_drag(false)

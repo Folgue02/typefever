@@ -1,6 +1,7 @@
 //! Custom matches: team setup, rounds, cutoff and scoreboard.
 
 use super::*;
+use crate::widgets::GlassFrame;
 
 impl TypeFever {
     pub(super) fn open_custom(&mut self, now: f64) {
@@ -360,7 +361,7 @@ impl TypeFever {
                 let narrow = ui.available_width() < size::NARROW;
                 // ---- balance bar
                 if let [Some(a), Some(b)] = avgs {
-                    widgets::card(&pal).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
+                    widgets::card(&pal).inner_margin(Margin::symmetric(16, 10)).show_glass(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(format!("Team A {a:.0}")).size(size::SMALL).color(dim));
@@ -389,7 +390,7 @@ impl TypeFever {
                 let team_card = |ui: &mut egui::Ui, team: u8, act: &mut Option<Act>| {
                     let color = team_color(&pal, team);
                     let players: Vec<(usize, &(online::Member, u8))> = rows.iter().enumerate().filter(|(_, r)| r.1 == team).collect();
-                    let resp = widgets::card(&pal).inner_margin(Margin::same(10)).show(ui, |ui| {
+                    let resp = widgets::card(&pal).inner_margin(Margin::same(10)).show_glass(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.add_space(8.0);

@@ -9,6 +9,7 @@
 //! e exports the history, / finds a player.
 
 use eframe::egui::{self, Align2, Color32, FontId, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use crate::widgets::GlassFrame;
 use egui_phosphor::bold as icon;
 use std::collections::BTreeSet;
 
@@ -30,6 +31,8 @@ pub struct StatsScreen {
     row: Option<usize>,
     show_all: bool,
     reveal: bool,
+    /// Scroll back up to the header next frame.
+    to_top: bool,
 }
 
 #[derive(Default)]
@@ -103,6 +106,8 @@ impl StatsScreen {
                     Some(0) | None => None,
                     Some(r) => Some(r - 1),
                 };
+                // Off the top of the list: back up to the header.
+                self.to_top = self.row.is_none();
                 self.reveal = true;
                 out.sounds.push(UiSound::Move);
             }
@@ -143,7 +148,11 @@ impl StatsScreen {
         let mine = profile.stats(&mode).cloned().unwrap_or_default();
         let theirs = other.and_then(|o| o.stats(&mode)).cloned();
 
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        if std::mem::take(&mut self.to_top) {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        area.show(ui, |ui| {
             self.header(ui, pal, profile, other, pictures, &mode, &mine, &mut out);
             ui.add_space(14.0);
             tiles(ui, pal, profile, other, &mine, theirs.as_ref());
@@ -160,7 +169,7 @@ impl StatsScreen {
 
     #[allow(clippy::too_many_arguments)]
     fn header(&mut self, ui: &mut egui::Ui, pal: &Palette, p: &Profile, other: Option<&Profile>, pictures: [Option<egui::TextureId>; 2], mode: &str, mine: &ModeStats, out: &mut Outcome) {
-        widgets::card(pal).inner_margin(Margin::same(20)).show(ui, |ui| {
+        widgets::card(pal).inner_margin(Margin::same(20)).show_glass(ui, |ui| {
             ui.set_width(ui.available_width());
             // The mode column goes first (right side) so the identities can't
             // push it off the card when two profiles are shown.
@@ -204,7 +213,7 @@ impl StatsScreen {
 
     fn per_mode(&mut self, ui: &mut egui::Ui, pal: &Palette, p: &Profile, other: Option<&Profile>, out: &mut Outcome) {
         section(ui, pal, icon::LIST_BULLETS, "Stats per mode", "");
-        widgets::card(pal).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+        widgets::card(pal).inner_margin(Margin::symmetric(12, 10)).show_glass(ui, |ui| {
             ui.set_width(ui.available_width());
             let cols = [0.0, 0.34, 0.5, 0.66, 0.82];
             header_row(ui, pal, &cols, &["mode", "races", "avg speed", "best speed", "points"]);
@@ -253,7 +262,7 @@ impl StatsScreen {
         let reveal = std::mem::take(&mut self.reveal);
         let total = p.recent.iter().filter(|r| self.current(p) == "all" || r.mode == self.current(p)).count();
         section(ui, pal, icon::CLOCK_COUNTER_CLOCKWISE, "Latest races", "j k  move     enter  replay     g  race this ghost");
-        widgets::card(pal).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+        widgets::card(pal).inner_margin(Margin::symmetric(12, 10)).show_glass(ui, |ui| {
             ui.set_width(ui.available_width());
             let cols = [0.0, 0.08, 0.30, 0.44, 0.57, 0.68, 0.78, 0.93];
             header_row(ui, pal, &cols, &["#", "mode", "speed", "accuracy", "points", "place", "date", ""]);
@@ -442,7 +451,7 @@ fn tiles(ui: &mut egui::Ui, pal: &Palette, p: &Profile, other: Option<&Profile>,
 
 fn badges(ui: &mut egui::Ui, pal: &Palette, p: &Profile) {
     section(ui, pal, icon::MEDAL, "Badges", "Also unlocked as Steam achievements");
-    widgets::card(pal).inner_margin(Margin::same(16)).show(ui, |ui| {
+    widgets::card(pal).inner_margin(Margin::same(16)).show_glass(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 18.0;

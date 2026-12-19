@@ -1,6 +1,7 @@
 //! Racing and results, solo or online.
 
 use super::*;
+use crate::widgets::GlassFrame;
 
 impl TypeFever {
     pub(super) fn random_passage(&mut self) -> usize {
@@ -339,7 +340,7 @@ impl TypeFever {
         widgets::card(&pal)
             .fill(pal.card.alpha(0.9))
             .inner_margin(Margin::same(if narrow { 16 } else { 28 }))
-            .show(ui, |ui| {
+            .show_glass(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let job = passage_job(race, &pal, self.settings.fonts.passage_size, ui.available_width());
                 let galley = ui.painter().layout_job(job);
@@ -824,7 +825,7 @@ pub(super) fn level_card(ui: &mut egui::Ui, pal: &Palette, before: f64, after: f
     let (start_level, _) = level_of(before);
     let leveled = level > start_level;
     let gained = (after - before).round().max(0.0);
-    widgets::card(pal).inner_margin(Margin::symmetric(20, 16)).show(ui, |ui| {
+    widgets::card(pal).inner_margin(Margin::symmetric(20, 16)).show_glass(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             // Level badge

@@ -1,6 +1,7 @@
 //! Watching replays and racing ghosts.
 
 use super::*;
+use crate::widgets::GlassFrame;
 
 impl TypeFever {
     /// Race against the recorded run `timestamp`, on its text and rules.
@@ -154,7 +155,7 @@ impl TypeFever {
         let mut seek = None;
         let mut toggle = false;
         let mut speed = None;
-        widgets::card(&pal).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+        widgets::card(&pal).inner_margin(Margin::symmetric(16, 12)).show_glass(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let glyph = if v.playing { icon::PAUSE } else { icon::PLAY };
