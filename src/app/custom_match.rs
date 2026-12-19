@@ -16,6 +16,49 @@ impl TypeFever {
         self.navigate(Screen::Custom, Vec2::X, now);
     }
 
+    /// Every frame. The leader says whether the match setup is open (lobby
+    /// value `setup`); members follow: brought to it when it opens (or told
+    /// by the banner while busy), sent back to Squad race when it closes.
+    pub(super) fn custom_setup_sync(&mut self, now: f64) {
+        if !self.in_squad() {
+            self.setup_open = false;
+            return;
+        }
+        if self.online.is_host() {
+            // A running match counts as open, so "closed" never beats the
+            // round's start to the members.
+            let open = matches!(self.screen, Screen::Custom) || self.custom_match.as_ref().is_some_and(|m| !m.is_over());
+            if open != self.setup_open {
+                self.online.set_lobby_value("setup", if open { "1" } else { "" });
+                self.setup_open = open;
+            }
+            return;
+        }
+        let open = self.online.lobby_value("setup").as_deref() == Some("1");
+        if open == self.setup_open {
+            return;
+        }
+        self.setup_open = open;
+        let leader = self.leader_name();
+        let idle = matches!(self.screen, Screen::Home | Screen::Play | Screen::Lobby) || self.squad_page_shown();
+        if open && idle {
+            self.squad_open = false;
+            self.custom_sel = 0;
+            self.custom_team = 0;
+            self.ui_sound(UiSound::Select, 1.0);
+            self.toast(&format!("{leader} is setting up a custom match."), now);
+            self.navigate(Screen::Custom, Vec2::X, now);
+        } else if !open && matches!(self.screen, Screen::Custom) && self.custom_match.is_none() {
+            self.toast(&format!("{leader} closed the match setup."), now);
+            self.open_squad_race(now);
+        }
+    }
+
+    /// Members: the leader has the match setup open.
+    pub(super) fn setup_is_open(&self) -> bool {
+        self.setup_open && !self.online.is_host()
+    }
+
     /// The leader's setup, shared as lobby data.
     pub(super) fn custom_setup(&self) -> custom::Setup {
         self.online.lobby_value("custom").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()

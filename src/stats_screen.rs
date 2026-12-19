@@ -55,7 +55,7 @@ fn filters(p: &Profile) -> Vec<String> {
 fn mode_label(id: &str) -> &'static str {
     match id {
         "all" => "All modes",
-        "custom" => "Custom match",
+        crate::history::MATCH_MODE => "Custom match",
         id => GameMode::from_id(id).map_or("Other", |m| m.label()),
     }
 }
@@ -63,7 +63,7 @@ fn mode_label(id: &str) -> &'static str {
 fn mode_glyph(id: &str) -> &'static str {
     match id {
         "all" => icon::SQUARES_FOUR,
-        "custom" => icon::SWORD,
+        crate::history::MATCH_MODE => icon::SWORD,
         id => GameMode::from_id(id).map_or(icon::QUESTION, |m| m.glyph()),
     }
 }
@@ -425,8 +425,9 @@ fn tiles(ui: &mut egui::Ui, pal: &Palette, p: &Profile, other: Option<&Profile>,
             ui.spacing_mut().item_spacing.x = gap;
             for (label, value, cmp) in chunk {
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(tile_w, tile_h), Sense::hover());
+                widgets::paint_glass(ui, rect, 12.0, pal);
                 let painter = ui.painter();
-                painter.rect(rect, 12.0, pal.accent.alpha(0.08), Stroke::new(1.0, pal.accent.alpha(0.22)), StrokeKind::Inside);
+                painter.rect(rect, 12.0, pal.accent.alpha(0.06), Stroke::new(1.0, pal.accent.alpha(0.22)), StrokeKind::Inside);
                 painter.text(rect.min + Vec2::new(14.0, 12.0), Align2::LEFT_TOP, value, FontId::proportional(size::HEADING + 2.0), pal.text.color());
                 painter.text(rect.min + Vec2::new(14.0, 40.0), Align2::LEFT_TOP, *label, FontId::proportional(size::CAPTION), pal.text_dim.color());
                 if let Some((a, b, fmt)) = cmp {

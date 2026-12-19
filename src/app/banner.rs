@@ -45,6 +45,10 @@ impl TypeFever {
             let text = format!("Custom match  ·  {} {a} – {b} {}{next}", custom::TEAMS[0], custom::TEAMS[1]);
             return Some(Banner { glyph: icon::SWORD, text, target: Some(Screen::Custom) });
         }
+        if self.setup_is_open() {
+            let text = format!("Custom match  ·  {} is picking teams", self.leader_name());
+            return Some(Banner { glyph: icon::SWORD, text, target: Some(Screen::Custom) });
+        }
         if self.in_squad() {
             let n = self.online.members().len();
             let who = if self.online.is_host() { "you start the races".to_string() } else { format!("{} starts the races", self.leader_name()) };

@@ -24,7 +24,7 @@ use steamworks::{
 /// Valve's shared test app. Replace with our own app id once we have one.
 pub const APP_ID: u32 = 480;
 /// Bumped when messages change; players on other versions can't join.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 pub const MAX_MEMBERS: u32 = 8;
 const GAME_TAG: &str = "typefever";
 /// Networking channel for race messages.
@@ -72,7 +72,16 @@ pub enum Msg {
     ProfileRequest,
     /// Answer to `ProfileRequest`.
     Profile(Box<crate::profile::Profile>),
+    /// "Still here", every `HEARTBEAT` seconds from the network thread.
+    /// Steam can list a player for a while after their game died; whoever
+    /// stays silent for `GONE_AFTER` seconds is treated as gone.
+    Here,
 }
+
+/// Seconds between "still here" messages.
+pub const HEARTBEAT: f64 = 2.0;
+/// Seconds of silence after which a listed player counts as gone.
+pub const GONE_AFTER: f64 = 8.0;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Finish {
@@ -169,14 +178,28 @@ struct Steam {
     inbox: Inbox,
     /// Tells the background thread to stop.
     stop: Arc<AtomicBool>,
+    /// Everyone else Steam lists in the lobby: the background thread tells
+    /// them we're still here.
+    peers: Arc<Mutex<Vec<u64>>>,
 }
 
 /// Reads peer messages as they arrive, even while the window is hidden and
 /// gets no frames, so their arrival time is known (race countdowns count
-/// from it).
-fn spawn_receiver(client: Client, inbox: Inbox, stop: Arc<AtomicBool>) {
+/// from it). Also sends the heartbeat, for the same reason: a minimised game
+/// is still in the lobby.
+fn spawn_receiver(client: Client, inbox: Inbox, stop: Arc<AtomicBool>, peers: Arc<Mutex<Vec<u64>>>) {
     std::thread::spawn(move || {
+        let here = serde_json::to_vec(&Msg::Here).unwrap_or_default();
+        let mut last_here = Instant::now();
         while !stop.load(Ordering::Relaxed) {
+            if last_here.elapsed().as_secs_f64() >= HEARTBEAT {
+                last_here = Instant::now();
+                let flags = SendFlags::UNRELIABLE_NO_DELAY | SendFlags::AUTO_RESTART_BROKEN_SESSION;
+                for &id in peers.lock().unwrap().iter() {
+                    let peer = NetworkingIdentity::new_steam_id(SteamId::from_raw(id));
+                    let _ = client.networking_messages().send_message_to_user(peer, flags, &here, CHANNEL);
+                }
+            }
             let got = client.networking_messages().receive_messages_on_channel(CHANNEL, 64);
             if !got.is_empty() {
                 let now = Instant::now();
@@ -207,6 +230,10 @@ pub struct Online {
     /// Avatars that changed since the app last loaded them.
     avatar_changed: Vec<u64>,
     /// Debug screenshots: a made-up lobby, no Steam.
+    /// Everyone Steam lists in the lobby, heard from lately or not.
+    listed: Vec<u64>,
+    /// When each listed player was last heard from (or first listed).
+    seen: HashMap<u64, Instant>,
     fake: bool,
     /// Lobby data of the made-up lobby.
     fake_data: std::collections::HashMap<String, String>,
@@ -259,9 +286,10 @@ impl Online {
         }
         let inbox: Inbox = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
-        spawn_receiver(client.clone(), inbox.clone(), stop.clone());
+        let peers: Arc<Mutex<Vec<u64>>> = Arc::default();
+        spawn_receiver(client.clone(), inbox.clone(), stop.clone(), peers.clone());
         let mut online = Self::offline("");
-        online.steam = Some(Steam { client, me, pending, _callbacks: callbacks, inbox, stop });
+        online.steam = Some(Steam { client, me, pending, _callbacks: callbacks, inbox, stop, peers });
         online
     }
 
@@ -276,6 +304,8 @@ impl Online {
             busy: false,
             cancelled: false,
             avatar_changed: Vec::new(),
+            listed: Vec::new(),
+            seen: HashMap::new(),
             fake: false,
             fake_data: Default::default(),
         }
@@ -542,6 +572,11 @@ impl Online {
             s.client.friends().set_rich_presence("connect", None);
         }
         self.members.clear();
+        self.listed.clear();
+        self.seen.clear();
+        if let Some(s) = &self.steam {
+            s.peers.lock().unwrap().clear();
+        }
         self.owner = 0;
     }
 
@@ -629,9 +664,10 @@ impl Online {
     /// Send to everyone else in the lobby.
     pub fn send(&self, msg: &Msg, reliable: bool) {
         let me = self.me();
-        for m in &self.members {
-            if m.id != me {
-                self.send_to(m.id, msg, reliable);
+        let ids: Vec<u64> = if self.fake { self.members.iter().map(|m| m.id).collect() } else { self.listed.clone() };
+        for id in ids {
+            if id != me {
+                self.send_to(id, msg, reliable);
             }
         }
     }
@@ -821,7 +857,20 @@ impl Online {
         let (Some(s), Some(l)) = (&self.steam, self.lobby) else { return };
         let mm = s.client.matchmaking();
         let friends = s.client.friends();
-        let ids = mm.lobby_members(l);
+        let all = mm.lobby_members(l);
+        let me = s.me.raw();
+        let now = Instant::now();
+        for id in &all {
+            self.seen.entry(id.raw()).or_insert(now);
+        }
+        self.seen.retain(|id, _| all.iter().any(|a| a.raw() == *id));
+        self.listed = all.iter().map(|id| id.raw()).collect();
+        *s.peers.lock().unwrap() = self.listed.iter().copied().filter(|&id| id != me).collect();
+        // Listed but silent too long: their game is gone, whatever Steam says.
+        let ids: Vec<SteamId> = all
+            .into_iter()
+            .filter(|id| id.raw() == me || self.seen.get(&id.raw()).is_some_and(|t| t.elapsed().as_secs_f64() < GONE_AFTER))
+            .collect();
         let first = self.members.is_empty();
         let old: HashMap<u64, String> = self.members.iter().map(|m| (m.id, m.name.clone())).collect();
         let members: Vec<Member> = ids
@@ -849,7 +898,14 @@ impl Online {
             }
         }
         self.members = members;
-        let owner = mm.lobby_owner(l).raw();
+        // Steam's owner, unless their game went silent: then the remaining
+        // player with the lowest id runs the lobby (everyone picks the same).
+        let steam_owner = mm.lobby_owner(l).raw();
+        let owner = if self.members.iter().any(|m| m.id == steam_owner) {
+            steam_owner
+        } else {
+            self.members.iter().map(|m| m.id).min().unwrap_or(steam_owner)
+        };
         if owner != self.owner && owner == s.me.raw() && !first {
             events.push(Event::NowHost);
         }
@@ -860,7 +916,10 @@ impl Online {
         let Some(s) = &self.steam else { return };
         let got = std::mem::take(&mut *s.inbox.lock().unwrap());
         for (from, data, at) in got {
-            let member = self.members.iter().any(|x| x.id == from);
+            let member = self.listed.contains(&from);
+            if member {
+                self.seen.insert(from, at);
+            }
             let friend = !member && s.client.friends().get_friend(SteamId::from_raw(from)).has_friend(steamworks::FriendFlags::IMMEDIATE);
             if !member && !friend {
                 eprintln!("typefever: dropped a message from {from} (not in the lobby, not a friend)");

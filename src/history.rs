@@ -5,6 +5,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+/// Mode id saved for custom match rounds. Not `custom`: that's the Custom
+/// text training mode, which earns nothing and stays out of the stats.
+pub const MATCH_MODE: &str = "match";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RaceRecord {
     /// Unix timestamp (seconds).
