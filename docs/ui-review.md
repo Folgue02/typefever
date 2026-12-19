@@ -4,7 +4,12 @@ A critique of the screens as they render on `develop` (762d8b8), multiplayer fir
 
 - **Screenshots of the current game:** `docs/ui-review/shots/`. Each screen is shot at 1300 × 860 and at 470 × 860 (`-narrow`), at UI scale 1.0 with your palette (Lagoon) and UI font (Adwaita Mono). `*-scale17.png` are at your real `ui_scale` of 1.7, where a 1300 px window is only about 765 logical px wide.
 - **Mockups:** open `docs/mockups/index.html` (serve `docs/` over HTTP, e.g. `python3 -m http.server -d docs`, so the icon font loads). It shows every mockup at both widths, with a palette switcher. Static renders are in `docs/mockups/png/`.
-- **Layout system:** `docs/mockups/layout-system.html`.
+- **Layout system:** `docs/mockups/layout-system.html`. **Key badges:** `docs/mockups/keycaps.html`.
+
+**Decided so far**
+- The top-right squad corner (squad slots, divider, profile with level ring and rank, gear box) stays exactly as it is. The mockups draw it the way `home.rs` does, including fewer slots on narrow windows.
+- Casual lobby: chat on the left; on the right, players sorted by last round's place, then the vote. The pinned action bar at the bottom is in.
+- Key badges become keycaps, one cap per key (`h` `j` `k` `l`, `ctrl` + `,`). Option B (raised, with a lip) is used in the mockups; C (flat with an inner dish) is the quieter alternative. Words or symbols on the caps is still open.
 
 ---
 
@@ -73,7 +78,7 @@ Buttons carry key badges, and then a `key_hints` line (`kit.rs:120`) or a clicka
 **Fix:** one meaning per glyph. Mark teams with their color, not an icon.
 
 ### S8. The banner costs a row (low-medium)
-`banner.rs:57` adds a full-width 32 px strip ("In a squad of 4 · you start the races") under the top bar. It repeats the squad avatars right above it. **Fix:** fold it into a session pill in the top bar.
+`banner.rs:57` adds a full-width 32 px strip ("In a squad of 4 · you start the races") under the top bar. It repeats the squad avatars right above it. The top-right corner stays as is, so the option is to move the banner's text into the page header's status line on lobby pages and keep the strip elsewhere. Not decided.
 
 ---
 
@@ -194,7 +199,7 @@ These follow the menu-page pattern well enough.
 ### A · Room + side panel (recommended)
 Every screen uses the same four zones (`layout-system.html`):
 
-1. **Top bar.** Logo, a session pill (replaces the banner), profile, settings.
+1. **Top bar.** Unchanged: logo, the squad corner, settings. (Where the lobby/search banner goes is still open: today's strip, or a line in the page header.)
 2. **Page header.** 13 px crumbs, a 28 px title, one status line. On the right: phase, timer, or page tools.
 3. **Body.** A flexible main column plus a **340 px side panel**. In lobbies the main column is the chat and the side panel holds the players (ranked by last round) and the vote. Elsewhere the side panel holds settings or your own stats. Below 860 px the side panel stacks, or goes behind tabs when it holds two things.
 4. **Action bar.** Pinned. Left: leave or back (quiet), then secondaries. Middle: hints for keys without buttons. Right: **one filled primary**, or a waiting state ("Waiting for Olu to start").
