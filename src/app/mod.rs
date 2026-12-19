@@ -172,6 +172,8 @@ pub struct TypeFever {
     custom_match: Option<custom::Match>,
     /// When the last round's result came in (the scoreboard break).
     round_over_at: Option<f64>,
+    /// First Esc to leave a custom match; a second one within a moment leaves the squad.
+    leave_armed_at: Option<f64>,
     /// Selected player on the custom match screen.
     custom_sel: usize,
     /// Team the selection is in (it may be empty).
@@ -334,6 +336,7 @@ impl TypeFever {
             activity_sent: String::new(),
             custom_match: None,
             round_over_at: None,
+            leave_armed_at: None,
             custom_sel: 0,
             custom_team: 0,
             casual: CasualLobby::default(),
@@ -504,6 +507,9 @@ impl TypeFever {
                     Nav::Shortcut(egui::Key::R, _) if !self.is_casual() => self.results_action(1, now),
                     Nav::Shortcut(egui::Key::X, _) if self.is_casual() => self.results_action(1, now),
                     Nav::Shortcut(egui::Key::W, _) => self.results_action(2, now),
+                    // Custom matches: the leader would pull you into the next round,
+                    // so leaving means leaving the squad (after a second Esc).
+                    Nav::Back if self.in_custom_match() => self.leave_custom_match(now),
                     // Casual rounds: Esc goes back to the lobby, not out of it.
                     Nav::Back if self.is_casual() && self.net.as_ref().is_some_and(|n| n.set.is_some()) => self.results_action(0, now),
                     Nav::Back => self.go_home(now),
