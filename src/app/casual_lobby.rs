@@ -186,8 +186,9 @@ impl TypeFever {
         let Some(text) = casual::clean_chat(text) else { return };
         let Some(name) = self.online.members().iter().find(|m| m.id == from).map(|m| m.name.clone()) else { return };
         self.chat_push(ChatLine { from, name, text });
-        if matches!(self.screen, Screen::Lobby) {
-            self.ui_sound(UiSound::Hover, 1.3);
+        // Not mid-race: a chime there would break concentration.
+        if !matches!(self.screen, Screen::Racing) {
+            self.ui_sound(UiSound::ChatReceive, 1.0);
         }
     }
 
@@ -208,6 +209,7 @@ impl TypeFever {
         let input = std::mem::take(&mut self.casual.chat_input);
         let Some(text) = casual::clean_chat(&input) else { return };
         self.online.send(&Msg::Chat { text: text.clone() }, true);
+        self.ui_sound(UiSound::ChatSend, 1.0);
         let me = self.online.me();
         self.chat_push(ChatLine { from: me, name: self.username.clone(), text });
     }
