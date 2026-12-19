@@ -15,7 +15,7 @@ const GLYPHS = {
   house: "e2c2", users3: "e68e", confetti: "e81a", handshake: "e582", sword: "e5ba", shield: "e40a",
   flag: "ea38", lightning: "e2de", shuffle: "e422", timer: "e492", crown: "e614", chat: "e168",
   check: "e182", checksq: "e186", hourglass: "e2b2", play: "e3d0", signout: "e42a", plane: "e398",
-  userplus: "e4d0", trophy: "e67e", key: "e2d6", copy: "e1ca", caretr: "e13a", caretl: "e138",
+  userplus: "e4d0", minus: "e32a", plus: "e3d4", trophy: "e67e", key: "e2d6", copy: "e1ca", caretr: "e13a", caretl: "e138",
   arrowslr: "e0a0", gear: "e270", chart: "e156", target: "e47c", retry: "e038", stop: "e46e",
   user: "e4c2", globe: "e288", medal: "e320", x: "e4f6", dots: "e208", arrowr: "e06c",
   lock: "e308", move: "e0a4", keyboard: "e2d8", ghost: "e62a", film: "e792", users: "e4d6",
