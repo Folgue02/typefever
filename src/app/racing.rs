@@ -73,6 +73,26 @@ impl TypeFever {
         self.navigate(Screen::Racing, dir, now);
     }
 
+    /// You're in an online custom match (playing or between its rounds).
+    pub(super) fn in_custom_match(&self) -> bool {
+        self.custom_match.is_some() && self.net.as_ref().is_some_and(|n| n.round.is_some()) && self.online.in_lobby()
+    }
+
+    /// Leaving a custom match: the leader's next round would pull you back in,
+    /// so you leave the squad. The first press asks, a second within 2.5 s leaves.
+    pub(super) fn leave_custom_match(&mut self, now: f64) {
+        if self.leave_armed_at.is_some_and(|t| now - t < 2.5) {
+            self.leave_armed_at = None;
+            self.custom_match = None;
+            self.round_over_at = None;
+            self.leave_lobby(now);
+        } else {
+            self.leave_armed_at = Some(now);
+            self.ui_sound(UiSound::Back, 0.9);
+            self.toast("Press esc again to leave the match and the squad.", now);
+        }
+    }
+
     /// 0: next race, 1: retry the same text, 2: watch the replay. (Esc goes home.)
     pub(super) fn results_action(&mut self, action: usize, now: f64) {
         let in_round = self.net.as_ref().is_some_and(|n| n.round.is_some());
@@ -171,6 +191,13 @@ impl TypeFever {
                     // The leader keeps the match going.
                     self.ui_sound(UiSound::Back, 0.9);
                     self.toast("You lead this match. The round ends 50 s after the first finisher.", now);
+                }
+                egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() && self.in_custom_match() => {
+                    // The next round would pull you back in: leaving means leaving the squad.
+                    self.leave_custom_match(now);
+                    if !self.online.in_lobby() {
+                        return;
+                    }
                 }
                 egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() && self.net.as_ref().is_some_and(|n| n.set.is_some()) => {
                     // A casual round goes on without you; you race the next one.
@@ -558,7 +585,14 @@ impl TypeFever {
         // Esc home lives up here, like on every other page, not in the buttons.
         ui.add_space(12.0);
         let mut go_home = false;
-        let back = if self.is_casual() && self.net.as_ref().is_some_and(|n| n.set.is_some()) { "lobby" } else { "home" };
+        let in_match = self.in_custom_match();
+        let back = if in_match {
+            "leave squad"
+        } else if self.is_casual() && self.net.as_ref().is_some_and(|n| n.set.is_some()) {
+            "lobby"
+        } else {
+            "home"
+        };
         if breadcrumbs(ui, &pal, &[(icon::HOUSE, "Home"), (icon::FLAG_CHECKERED, "Results")], back) == Some(0) {
             go_home = true;
         }
@@ -638,7 +672,7 @@ impl TypeFever {
             });
             ui.add_space(6.0);
             if custom.is_some() && online {
-                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "match setup"), ("r", "next round"), ("w", "replay")]);
+                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "match setup"), ("r", "next round"), ("w", "replay"), ("esc", "leave squad")]);
             } else if casual {
                 key_hints(ui, &pal, &[("h l", "choose"), ("enter", "lobby"), ("x", "leave lobby"), ("w", "replay")]);
             } else if online {
@@ -666,7 +700,9 @@ impl TypeFever {
                 }
             });
         });
-        if go_home {
+        if go_home && in_match {
+            self.leave_custom_match(now);
+        } else if go_home {
             self.go_home(now);
         } else if let Some(i) = action {
             self.results_action(i, now);
