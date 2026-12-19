@@ -104,6 +104,27 @@ pub fn take_glass(ctx: &egui::Context) -> Vec<(Rect, f32, f32)> {
     ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Vec<(Rect, f32, f32)>>(glass_id())))
 }
 
+fn guard_id() -> egui::Id {
+    egui::Id::unique("text_guards")
+}
+
+/// Marks text drawn straight on the background: from the next frame on, the
+/// background lays a soft halo in its own color behind `rect`, so the lines
+/// can't burn through. Cards don't need it (they're glass).
+pub fn text_guard(ui: &egui::Ui, rect: Rect) {
+    let rect = rect.intersect(ui.clip_rect());
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let opacity = ui.opacity();
+    ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Vec<(Rect, f32)>>(guard_id()).push((rect, opacity)));
+}
+
+/// The text guards marked last frame (rect, opacity); clears the list.
+pub fn take_guards(ctx: &egui::Context) -> Vec<(Rect, f32)> {
+    ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Vec<(Rect, f32)>>(guard_id())))
+}
+
 /// A glass pane drawn with the painter: fill, edge and a faint top sheen.
 pub fn paint_glass(ui: &egui::Ui, rect: Rect, radius: f32, pal: &Palette) {
     glass(ui, rect, radius);
@@ -291,11 +312,12 @@ pub fn chip(ui: &mut egui::Ui, pal: &Palette, glyph: &str, text: &str) -> Respon
 }
 
 pub fn section_label(ui: &mut egui::Ui, pal: &Palette, glyph: &str, text: &str) {
-    ui.label(
+    let r = ui.label(
         egui::RichText::new(format!("{glyph}  {text}"))
             .size(size::SMALL)
             .color(pal.text_dim.color()),
     );
+    text_guard(ui, r.rect);
     ui.add_space(4.0);
 }
 

@@ -99,7 +99,7 @@ pub(super) fn action_button(ui: &mut egui::Ui, pal: &Palette, glyph: &str, label
 }
 
 pub(super) fn key_hints(ui: &mut egui::Ui, pal: &Palette, hints: &[(&str, &str)]) {
-    ui.horizontal_wrapped(|ui| {
+    let r = ui.horizontal_wrapped(|ui| {
         for (key, what) in hints {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(widgets::keycaps_width(ui.painter(), key, pal), widgets::CAP_H), Sense::hover());
             key_badge(ui.painter(), rect.left_center(), Align2::LEFT_CENTER, key, pal);
@@ -107,6 +107,7 @@ pub(super) fn key_hints(ui: &mut egui::Ui, pal: &Palette, hints: &[(&str, &str)]
             ui.add_space(14.0);
         }
     });
+    widgets::text_guard(ui, r.response.rect);
 }
 
 pub(super) fn format_time(secs: f64) -> String {
@@ -148,7 +149,7 @@ pub(super) fn page_header(
     let last = crumbs.len() - 1;
     // Crumb line: small, dim; hidden when narrow (the title says where you are).
     if !narrow && crumbs.len() > 1 {
-        ui.horizontal(|ui| {
+        let crumb_line = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, (glyph, label)) in crumbs[..last].iter().enumerate() {
                 let text = if i == 0 { format!("{glyph} {label}") } else { label.to_string() };
@@ -164,11 +165,12 @@ pub(super) fn page_header(
             }
             ui.label(egui::RichText::new(crumbs[last].1).size(size::CRUMB).color(pal.text_dim.color()));
         });
+        widgets::text_guard(ui, crumb_line.response.rect);
     }
     ui.horizontal(|ui| {
         let (glyph, title) = crumbs[last];
         let title_size = if narrow { size::TITLE } else { size::PAGE_TITLE };
-        ui.label(egui::RichText::new(glyph).size(title_size).color(pal.accent.color()));
+        let glyph_r = ui.label(egui::RichText::new(glyph).size(title_size).color(pal.accent.color())).rect;
         ui.add_space(4.0);
         // The title gives way (elides) to what's on the right.
         let right_w = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique(("header_right", title)))).unwrap_or(0.0);
@@ -176,10 +178,15 @@ pub(super) fn page_header(
         let g = widgets::elided(ui.painter(), title, FontId::proportional(title_size), pal.text.color(), max);
         let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
         ui.painter().galley(r.min, g, pal.text.color());
+        widgets::text_guard(ui, glyph_r.union(r));
         let used = ui
             .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 right(ui);
-                ui.min_rect().width()
+                let used = ui.min_rect();
+                if used.width() > 0.0 {
+                    widgets::text_guard(ui, used);
+                }
+                used.width()
             })
             .inner;
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("header_right", title)), used.max(0.0)));
@@ -188,6 +195,7 @@ pub(super) fn page_header(
         let g = widgets::elided(ui.painter(), status, FontId::proportional(size::SMALL), pal.text_dim.color(), ui.available_width());
         let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
         ui.painter().galley(r.min, g, pal.text_dim.color());
+        widgets::text_guard(ui, r);
     }
     ui.add_space(14.0);
     clicked
@@ -284,11 +292,14 @@ fn action_bar(ui: &mut egui::Ui, pal: &Palette, bar: &Bar) -> Option<BarHit> {
                 let g = widgets::elided(ui.painter(), &bar.status, FontId::proportional(size::SMALL), pal.text_dim.color(), (room * 0.5).min(280.0));
                 let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
                 ui.painter().galley(r.min, g, pal.text_dim.color());
+                widgets::text_guard(ui, r);
             }
             // Hints fill what's left, from the left edge, if they fit.
             let left = ui.available_rect_before_wrap();
             let mut x = left.left() + 12.0;
-            let painter = ui.painter();
+            let start = x;
+            let painter = ui.painter().clone();
+            let painter = &painter;
             for (key, what) in &bar.hints {
                 let kw = widgets::keycaps_width(painter, key, pal);
                 let g = painter.layout_no_wrap(what.to_string(), FontId::proportional(size::CAPTION), pal.text_dim.color());
@@ -298,6 +309,10 @@ fn action_bar(ui: &mut egui::Ui, pal: &Palette, bar: &Bar) -> Option<BarHit> {
                 key_badge(painter, Pos2::new(x, left.center().y), Align2::LEFT_CENTER, key, pal);
                 painter.galley(Pos2::new(x + kw + 6.0, left.center().y - g.size().y / 2.0), g, pal.text_dim.color());
                 x += kw + 6.0 + painter.layout_no_wrap(what.to_string(), FontId::proportional(size::CAPTION), pal.text_dim.color()).size().x + 16.0;
+            }
+            if x > start {
+                let c = left.center().y;
+                widgets::text_guard(ui, Rect::from_min_max(Pos2::new(start, c - 11.0), Pos2::new(x - 16.0, c + 11.0)));
             }
         });
     });

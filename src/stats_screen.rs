@@ -402,47 +402,62 @@ fn arrow(ui: &mut egui::Ui, pal: &Palette, glyph: &str) -> egui::Response {
 
 /// The six summary tiles. Skill tier and level are for the whole profile.
 fn tiles(ui: &mut egui::Ui, pal: &Palette, p: &Profile, other: Option<&Profile>, mine: &ModeStats, theirs: Option<&ModeStats>) {
-    let them = short(&other.map_or(String::new(), |o| o.name.clone()));
     let none = mine.races == 0;
     let v = |s: String| if none { "–".to_string() } else { s };
     let (level, _) = p.level();
-    type Tile<'a> = (&'a str, String, Option<(f64, f64, &'a str)>);
+    // (glyph, label, value, comparison: mine, theirs, number format)
+    type Tile<'a> = (&'a str, &'a str, String, Option<(f64, f64, &'a str)>);
     let items: [Tile; 6] = [
-        ("full avg", v(format!("{:.1}", mine.avg_wpm)), theirs.map(|t| (mine.avg_wpm, t.avg_wpm, "{:.1}"))),
-        ("best race", v(format!("{:.0}", mine.best_wpm)), theirs.map(|t| (mine.best_wpm, t.best_wpm, "{:.0}"))),
-        ("races", mine.races.to_string(), theirs.map(|t| (mine.races as f64, t.races as f64, "{:.0}"))),
-        ("accuracy", v(format!("{:.1}%", mine.accuracy * 100.0)), theirs.map(|t| (mine.accuracy * 100.0, t.accuracy * 100.0, "{:.1}"))),
-        ("skill tier", tier(p.overall.avg_wpm).to_string(), other.map(|o| (p.overall.avg_wpm, o.overall.avg_wpm, "tier"))),
-        ("exp level", format!("Lvl {level}"), other.map(|o| (level as f64, o.level().0 as f64, "{:.0}"))),
+        (icon::GAUGE, "full avg", v(format!("{:.1}", mine.avg_wpm)), theirs.map(|t| (mine.avg_wpm, t.avg_wpm, "{:.1}"))),
+        (icon::TROPHY, "best race", v(format!("{:.0}", mine.best_wpm)), theirs.map(|t| (mine.best_wpm, t.best_wpm, "{:.0}"))),
+        (icon::ROAD_HORIZON, "races", mine.races.to_string(), theirs.map(|t| (mine.races as f64, t.races as f64, "{:.0}"))),
+        (icon::CROSSHAIR, "accuracy", v(format!("{:.1}%", mine.accuracy * 100.0)), theirs.map(|t| (mine.accuracy * 100.0, t.accuracy * 100.0, "{:.1}"))),
+        (icon::RANKING, "skill tier", tier(p.overall.avg_wpm).to_string(), other.map(|o| (p.overall.avg_wpm, o.overall.avg_wpm, "tier"))),
+        (icon::STAR, "exp level", format!("Lvl {level}"), other.map(|o| (level as f64, o.level().0 as f64, "{:.0}"))),
     ];
     let gap = 10.0;
     let w = ui.available_width();
-    let per_row = if w > 900.0 { 6 } else if w > 520.0 { 3 } else { 2 };
+    // One breakpoint: six in a row, or three.
+    let per_row = if w < size::NARROW { 3 } else { 6 };
     let tile_w = (w - gap * (per_row as f32 - 1.0)) / per_row as f32;
-    let tile_h = if other.is_some() { 82.0 } else { 66.0 };
+    let tile_h = if other.is_some() { 92.0 } else { 66.0 };
+    let mark = (if other.is_some() { 100.0_f32 } else { tile_h * 1.15 }).min(tile_w * 0.9);
+    // The rival's line: their color, lifted toward the text so it reads.
+    let rival = them_color(pal).lerp_to_gamma(pal.text.color(), 0.4);
     for chunk in items.chunks(per_row) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for (label, value, cmp) in chunk {
+            for (glyph, label, value, cmp) in chunk {
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(tile_w, tile_h), Sense::hover());
                 widgets::paint_glass(ui, rect, 12.0, pal);
                 let painter = ui.painter();
-                painter.rect(rect, 12.0, pal.accent.alpha(0.06), Stroke::new(1.0, pal.accent.alpha(0.22)), StrokeKind::Inside);
+                // A big faint mark bleeding 10% off the right, 14% off the bottom.
+                let at = Pos2::new(rect.right() + mark * 0.10 - mark * 0.5, rect.bottom() + mark * 0.14 - mark * 0.5);
+                painter.with_clip_rect(rect.shrink(1.0)).text(at, Align2::CENTER_CENTER, *glyph, crate::fonts::icon_light(mark), pal.accent.alpha(0.13));
                 painter.text(rect.min + Vec2::new(14.0, 12.0), Align2::LEFT_TOP, value, FontId::proportional(size::HEADING + 2.0), pal.text.color());
                 painter.text(rect.min + Vec2::new(14.0, 40.0), Align2::LEFT_TOP, *label, FontId::proportional(size::CAPTION), pal.text_dim.color());
                 if let Some((a, b, fmt)) = cmp {
-                    let (text, d) = if *fmt == "tier" {
+                    let (theirs_text, d) = if *fmt == "tier" {
                         // Same tier counts as level, whatever the exact averages.
                         let d = if tier(*a) == tier(*b) { 0.0 } else { *a - *b };
-                        (format!("{}: {}", them, tier(*b)), d)
+                        (tier(*b).to_string(), d)
                     } else {
-                        (versus(&them, *a, *b, fmt), *a - *b)
+                        (fmt_num(*b, fmt), *a - *b)
                     };
-                    // Their number in their color; the gap in whoever leads.
-                    let at = rect.min + Vec2::new(14.0, 60.0);
-                    let (theirs_text, gap) = text.split_once("  ").unwrap_or((&text, ""));
-                    let w = painter.text(at, Align2::LEFT_TOP, theirs_text, FontId::proportional(size::CAPTION), them_color(pal)).width();
-                    painter.text(at + Vec2::new(w + 8.0, 0.0), Align2::LEFT_TOP, gap, FontId::proportional(size::CAPTION), delta_color(pal, d));
+                    let even = d.abs() <= 0.05;
+                    let gap_text = if even {
+                        "even".to_string()
+                    } else if *fmt == "tier" {
+                        String::new()
+                    } else {
+                        format!("{}{}", if d > 0.0 { "+" } else { "−" }, fmt_num(d.abs(), fmt))
+                    };
+                    let at = rect.min + Vec2::new(14.0, 62.0);
+                    let w = painter.text(at, Align2::LEFT_TOP, format!("rival {theirs_text}"), FontId::proportional(size::CAPTION), rival).width();
+                    painter.text(at + Vec2::new(w + 8.0, 0.0), Align2::LEFT_TOP, gap_text, FontId::proportional(size::CAPTION), delta_color(pal, d));
+                    // Who leads, at a glance.
+                    let bar = Rect::from_min_max(Pos2::new(rect.left() + 12.0, rect.bottom() - 3.0), Pos2::new(rect.right() - 12.0, rect.bottom() - 1.0));
+                    painter.rect_filled(bar, 1.0, if even { pal.text_dim.alpha(0.5) } else { delta_color(pal, d) });
                 }
             }
         });
@@ -485,11 +500,13 @@ fn badge_glyph(k: BadgeKind) -> &'static str {
 
 fn section(ui: &mut egui::Ui, pal: &Palette, glyph: &str, title: &str, hint: &str) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(glyph).size(size::HEADING).color(pal.accent.color()));
-        ui.label(egui::RichText::new(title).size(size::HEADING).strong());
+        let g = ui.label(egui::RichText::new(glyph).size(size::HEADING).color(pal.accent.color())).rect;
+        let t = ui.label(egui::RichText::new(title).size(size::HEADING).strong()).rect;
+        widgets::text_guard(ui, g.union(t));
         if !hint.is_empty() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(hint).size(size::CAPTION).color(pal.text_dim.color()));
+                let h = ui.label(egui::RichText::new(hint).size(size::CAPTION).color(pal.text_dim.color())).rect;
+                widgets::text_guard(ui, h);
             });
         }
     });
@@ -520,12 +537,6 @@ fn fmt_num(v: f64, fmt: &str) -> String {
         "{:.1}" => format!("{v:.1}"),
         _ => format!("{v:.0}"),
     }
-}
-
-fn versus(them: &str, mine: f64, theirs: f64, fmt: &str) -> String {
-    let d = mine - theirs;
-    let sign = if d > 0.0 { "+" } else if d < 0.0 { "−" } else { "" };
-    format!("{them} {}  ({sign}{})", fmt_num(theirs, fmt), fmt_num(d.abs(), fmt))
 }
 
 /// A name cut to fit the small comparison lines.

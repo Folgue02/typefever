@@ -681,6 +681,7 @@ impl TypeFever {
             self.bg_phase += dt * bg.speed * (0.3 + 0.7 * self.bg_calm);
         }
         let glass = widgets::take_glass(ctx);
+        let guards = widgets::take_guards(ctx);
         let painter = ctx.layer_painter(egui::LayerId::background());
         background::paint(
             &painter,
@@ -690,6 +691,7 @@ impl TypeFever {
                 phase: self.bg_phase,
                 intensity: bg.intensity * self.bg_calm,
                 glass: &glass,
+                guards: &guards,
             },
         );
     }

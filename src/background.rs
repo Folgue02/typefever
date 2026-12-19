@@ -26,6 +26,9 @@ pub struct Params<'a> {
     /// Frosted glass panes (rect, corner radius, opacity): lines behind them
     /// are drawn blurred.
     pub glass: &'a [(Rect, f32, f32)],
+    /// Text straight on the background (rect, opacity): a soft halo in the
+    /// background color goes behind each, so the lines never burn through.
+    pub guards: &'a [(Rect, f32)],
 }
 
 /// How far lines spread behind glass, in points.
@@ -67,6 +70,12 @@ pub fn paint(painter: &Painter, rect: Rect, p: &Params) {
     }
     vignette(&mut mesh, rect, p.palette.background.color());
     painter.add(Shape::mesh(mesh));
+    // Normal blending, on top of the additive lines: bounds the brightness
+    // behind the text.
+    for &(r, opacity) in p.guards {
+        let shadow = eframe::egui::epaint::Shadow { offset: [0, 0], blur: 36, spread: 6, color: p.palette.background.alpha(215.0 / 255.0 * opacity) };
+        painter.add(shadow.as_shape(r.expand(4.0), 10.0));
+    }
 }
 
 /// Color along the gradient, t in 0..1 (wraps smoothly).
@@ -204,9 +213,14 @@ fn ribbon(mesh: &mut Mesh, rect: Rect, p: &Params, r: usize) {
 
             // Fade out at the horizontal ends; a highlight band travels along.
             let band = 0.5 + 0.5 * (3.0 * x - 0.5 * t + rf * 2.0).sin();
-            let brightness = p.intensity * ribbon_gain * ribbon_bright * fade_at(x) * edge_light
+            let mut brightness = p.intensity * ribbon_gain * ribbon_bright * fade_at(x) * edge_light
                 * (0.35 + 0.65 * band)
                 * 0.9;
+            // Where the twist turns, the lines bunch up and their sum burns
+            // to white: dim each line by its spacing, so a fold is never
+            // brighter than an open stretch of ribbon.
+            let gap = spread(x) * h * angle.cos().abs() / (LINES - 1) as f32;
+            brightness *= (gap / 3.0).clamp(0.12, 1.0);
             colors.push(glow_color(gradient(p.palette, hue_at(x)), brightness));
         }
         // Thin lines: keep ~1px of geometry and dim instead, so they stay smooth.
