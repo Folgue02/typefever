@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layout system · typefever mockup</title>
+<link rel="stylesheet" href="mockups.css">
+<script src="mockups.js"></script>
+<style>
+  body { overflow: auto; }
+  .doc { position: relative; z-index: 1; max-width: 1100px; margin: 0 auto; padding: 32px 24px 80px; }
+  h1 { font-weight: normal; font-size: var(--page-title); margin: 0 0 6px; }
+  h2 { font-weight: normal; font-size: var(--title); margin: 48px 0 12px; }
+  p { color: var(--dim); max-width: 760px; }
+  /* Anatomy */
+  .anat { border: 1px solid rgb(236 238 243 / 10%); border-radius: var(--card-radius); padding: 14px; display: grid; gap: 10px; grid-template-rows: 44px 70px 260px 52px; background: rgb(5 11 14 / 60%); }
+  .zone { border-radius: 10px; border: 1px dashed color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 5%, transparent); padding: 8px 12px; font-size: var(--small); display: flex; align-items: center; gap: 10px; }
+  .zone b { color: var(--accent); font-weight: normal; }
+  .zone span { color: var(--dim); }
+  .body { display: grid; grid-template-columns: 1fr 260px; gap: 10px; }
+  .body .zone { align-items: flex-start; flex-direction: column; }
+  .legend { display: grid; grid-template-columns: 180px 1fr; gap: 10px 20px; margin-top: 16px; font-size: var(--body); }
+  .legend dt { color: var(--accent); }
+  .legend dd { margin: 0; color: var(--dim); }
+  .legend dd b { color: var(--text); font-weight: normal; }
+  .sheet { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .sheet .card { display: flex; flex-direction: column; gap: 12px; }
+  .sheet .card > .note:first-child { color: var(--accent); }
+  table { border-collapse: collapse; width: 100%; font-size: var(--small); }
+  td, th { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgb(236 238 243 / 6%); vertical-align: top; }
+  th { color: var(--dim); font-weight: normal; }
+  @media (max-width: 760px) { .sheet { grid-template-columns: 1fr; } .legend { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="doc">
+  <h1>Layout system</h1>
+  <p>Every screen except the race itself is built from the same four zones. A screen picks what goes in each zone; it doesn't invent its own arrangement. One breakpoint (860 px logical, today's <code>STACK_BELOW</code>) decides wide vs narrow.</p>
+
+  <h2>Anatomy</h2>
+  <div class="anat">
+    <div class="zone"><b>1 · Top bar</b><span>logo · session pill (lobby / squad / search state) · profile · settings</span></div>
+    <div class="zone"><b>2 · Page header</b><span>small crumbs · title (28) · one-line status · right: phase, timer, or page-level tools</span></div>
+    <div class="body">
+      <div class="zone"><b>3a · Main column</b><span>the one thing you do on this page: vote, pick teams, read the result. Cards stack.</span></div>
+      <div class="zone"><b>3b · Side panel (340)</b><span>people and context: roster, chat, your own stats, settings for the main thing. Same place on every screen.</span></div>
+    </div>
+    <div class="zone"><b>4 · Action bar</b><span>left: leave / back (quiet) · secondary actions · key hints · right: the ONE primary action, or a waiting state</span></div>
+  </div>
+  <dl class="legend">
+    <dt>Top bar</dt><dd>The lobby banner moves into it as a <b>session pill</b>. Saves a 40 px row on every screen and puts "where am I online" in one spot.</dd>
+    <dt>Page header</dt><dd>Crumbs drop to 13 px; the <b>title</b> gets the 28 px. Esc's destination is shown once, in the action bar. Timers and phase live here, never at the bottom of a card.</dd>
+    <dt>Main + side</dt><dd>Main is flexible, side is 340 px. Narrow: side goes under main, or behind <b>tabs</b> when it holds two things (players / chat).</dd>
+    <dt>Action bar</dt><dd>Pinned to the bottom, always visible. Exactly <b>one primary</b> (filled accent). Everything else is secondary or quiet. Narrow: primary goes full width on top.</dd>
+  </dl>
+
+  <h2>Components</h2>
+  <div class="sheet">
+    <div class="card">
+      <div class="note">Buttons: one primary per screen</div>
+      <div class="row" style="flex-wrap:wrap">
+        <button class="btn primary"><i data-i="play"></i>Start match<kbd>enter</kbd></button>
+        <button class="btn"><i data-i="shuffle"></i>Shuffle<kbd>s</kbd></button>
+        <button class="btn quiet danger"><i data-i="signout"></i>Leave<kbd>x</kbd></button>
+      </div>
+      <div class="note">Primary is filled, not just tinted, so it can't be mistaken for a selected option. When it isn't yours to press:</div>
+      <span class="waiting"><span class="spinner"></span>Waiting for Olu to start</span>
+    </div>
+    <div class="card">
+      <div class="note">Choices: segmented control and radio list</div>
+      <div class="seg"><button>1 round</button><button class="on">Best of 3</button><button>Best of 5</button></div>
+      <div class="seg"><button class="on"><i data-i="flag"></i>Classic</button><button><i data-i="shuffle"></i>Words</button><button><i data-i="lightning"></i>30s</button></div>
+      <div class="note">A choice never looks like a button. The chosen one gets an accent underline, not the primary fill.</div>
+    </div>
+    <div class="card flush">
+      <div class="note" style="padding:10px 12px 0">Player row: one design for every roster</div>
+      <div class="player me"><div class="av">FO<span class="lvl">8</span></div><div class="name"><b>Folgue <span class="tag muted">you</span> <span class="tag"><i data-i="crown"></i>leader</span></b><small>Level 8 · in the menu</small></div><div class="metric">104<small>wpm</small></div></div>
+      <div class="player sel"><div class="av s1">MA<span class="lvl">30</span></div><div class="name"><b>Marta</b><small>Level 30</small></div><div class="metric">121<small>wpm</small></div></div>
+      <div class="player"><div class="av s2">KE<span class="lvl">7</span></div><div class="name"><b>kenji_types</b><small><i data-i="hourglass"></i> in a solo race</small></div><div class="metric dim">–</div></div>
+      <div class="player"><div class="av slot"><i data-i="userplus"></i></div><div class="name"><b class="muted">Invite friends</b><small>4 seats left</small></div><kbd>i</kbd></div>
+      <div class="note" style="padding:0 12px 10px">avatar 36 + level badge · name + tags · one dim status line · one right-aligned metric. Tags: <b>you</b>, <b>leader</b> (one word, everywhere: no host / owner).</div>
+    </div>
+    <div class="card">
+      <div class="note">Phase and time</div>
+      <div class="phases"><span class="ph done">Vote</span><span class="bar"></span><span class="ph done">Round 1</span><span class="bar"></span><span class="ph now">2</span><span class="bar"></span><span class="ph">3</span></div>
+      <div class="clock"><div class="ring" style="--p:.55"><span>11</span></div><div><small>voting ends in</small><b>0:11</b></div></div>
+      <div class="note">Any screen in a timed cycle shows where in the cycle you are and how long is left, in the header.</div>
+      <div class="note">Stat tiles</div>
+      <div class="stats"><div class="stat hero"><small>wpm</small><b>108</b></div><div class="stat"><small>accuracy</small><b>96.4%</b></div><div class="stat"><small>time</small><b>0:33</b></div><div class="stat"><small>errors</small><b>2</b></div></div>
+    </div>
+  </div>
+
+  <h2>Which screen puts what where</h2>
+  <table>
+    <tr><th>Screen</th><th>Header right</th><th>Main</th><th>Side</th><th>Primary</th></tr>
+    <tr><td>Casual lobby</td><td>phase</td><td>chat</td><td>players (ranked by last round) · vote + timer</td><td>vote for selected</td></tr>
+    <tr><td>Squad</td><td>–</td><td>members, actions on the selected row</td><td>code · invite list</td><td>invite friends</td></tr>
+    <tr><td>Custom match setup</td><td>mode · length summary</td><td>teams + balance</td><td>mode · length · rules</td><td>start match (leader) / waiting</td></tr>
+    <tr><td>Custom match results</td><td>–</td><td>score · rounds · this round per team</td><td>your race · XP · replay</td><td>next round / match setup</td></tr>
+    <tr><td>Online results</td><td>phase + next-round timer</td><td>standings (live)</td><td>your race · XP · missed keys</td><td>lobby &amp; chat</td></tr>
+    <tr><td>Singleplayer (today)</td><td>–</td><td>mode list</td><td>detail + your stats</td><td>start</td></tr>
+    <tr><td>Solo results</td><td>–</td><td>your race + chart</td><td>XP · missed keys</td><td>next race</td></tr>
+  </table>
+</div>
+</body>
+</html>

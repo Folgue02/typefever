@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom match results · typefever mockup</title>
+<link rel="stylesheet" href="mockups.css">
+<script src="mockups.js"></script>
+<style>
+  .a { --tc: var(--team-a); }
+  .b { --tc: var(--team-b); }
+  .swatch { width: 12px; height: 12px; border-radius: 4px; background: var(--tc); box-shadow: 0 0 10px var(--tc); display: inline-block; }
+  /* Score: names sit right next to their number, not at the far edges. */
+  .score { display: flex; align-items: center; justify-content: center; gap: var(--s5); padding: var(--s3) 0 var(--s4); }
+  .score .side { display: flex; align-items: center; gap: var(--s3); font-size: var(--heading); }
+  .score .side.a { flex-direction: row-reverse; }
+  .score .num { font-size: 56px; line-height: 1; min-width: 48px; text-align: center; }
+  .score .side.win .num { color: var(--tc); text-shadow: 0 0 24px color-mix(in srgb, var(--tc) 50%, transparent); }
+  .score .dash { color: var(--dim); font-size: 28px; }
+  .pips { display: flex; justify-content: center; gap: var(--s2); flex-wrap: wrap; }
+  .pip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 8px; font-size: var(--small); background: rgb(5 11 14 / 50%); border: 1px solid rgb(236 238 243 / 6%); }
+  .pip.won { border-color: color-mix(in srgb, var(--tc) 55%, transparent); }
+  .pip.todo { color: var(--dim); border-style: dashed; }
+  .round { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s5); }
+  .tcol .head { display: flex; align-items: center; gap: 10px; margin: 0 4px 8px; font-size: var(--body); }
+  .tcol .head .avg { margin-left: auto; font-size: var(--heading); }
+  .tcol .head .avg small { color: var(--dim); font-size: var(--caption); margin-left: 3px; }
+  .tcol.win .head .avg { color: var(--tc); }
+  .bar-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 6px 8px; border-radius: 10px; align-items: center; }
+  .bar-row.me { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .bar-row .who { font-size: var(--body); }
+  .bar-row .w { text-align: right; font-size: var(--body); }
+  .bar-row .w small { color: var(--dim); font-size: var(--caption); margin-left: 3px; }
+  .bar-row .track { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: rgb(236 238 243 / 6%); }
+  .bar-row .track i { display: block; height: 100%; border-radius: 2px; background: var(--tc); opacity: .8; }
+  .xp { display: flex; align-items: center; gap: var(--s3); }
+  .xp .lv { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: rgb(236 238 243 / 8%); }
+  .xp .bar { flex: 1; height: 6px; border-radius: 3px; background: rgb(236 238 243 / 8%); position: relative; overflow: hidden; }
+  .xp .bar i { position: absolute; inset: 0 auto 0 0; background: var(--text); opacity: .7; }
+  .xp .bar i + i { background: var(--accent); opacity: 1; }
+  @container app (max-width: 860px) {
+    .round { grid-template-columns: 1fr; gap: var(--s4); }
+    .score .num { font-size: 44px; }
+    .score { gap: var(--s3); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="logo">type<b>fever</b></div>
+    <div class="spacer"></div>
+    <div class="session"><span class="dot"></span>Squad of 4<span class="dim long">· custom match</span></div>
+    <div class="profile wide-only"><div class="av">FO<span class="lvl">8</span></div><div class="who">Folgue<small>Level 8</small></div></div>
+    <div class="iconbox"><i data-i="gear"></i></div>
+  </header>
+
+  <main class="page">
+    <div class="page-head">
+      <div class="titles">
+        <div class="crumbs"><i data-i="house"></i><a>Home</a><span>›</span><a>Squad</a><span>›</span><a>Custom match</a><span>›</span><span>Results</span></div>
+        <h1 class="page-title"><i data-i="trophy"></i>Team B wins 2–0</h1>
+        <div class="page-sub">Classic race · best of 3 · decided after round 2</div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- MAIN: the match, then this round -->
+      <section class="col">
+        <div class="card">
+          <div class="score">
+            <div class="side a"><span class="num">0</span><span class="swatch"></span>Team A</div>
+            <span class="dash">–</span>
+            <div class="side b win"><span class="num">2</span><span class="swatch"></span>Team B <i data-i="trophy" class="accent"></i></div>
+          </div>
+          <div class="pips">
+            <span class="pip won b"><span class="swatch"></span>R1 · 84 vs 86</span>
+            <span class="pip won b"><span class="swatch"></span>R2 · 85 vs 93</span>
+            <span class="pip todo">R3 · not needed</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="sec"><i data-i="flag"></i>Round 2<span class="right">team average decides</span></div>
+          <div class="round">
+            <div class="tcol a">
+              <div class="head"><span class="swatch"></span>Team A<span class="avg">85.0<small>avg</small></span></div>
+              <div class="bar-row me"><span class="who">Folgue <span class="tag muted">you</span></span><span class="w">104<small>wpm</small></span><div class="track"><i style="width:84%"></i></div></div>
+              <div class="bar-row"><span class="who">kenji_types</span><span class="w">66<small>wpm</small></span><div class="track"><i style="width:53%"></i></div></div>
+            </div>
+            <div class="tcol b win">
+              <div class="head"><span class="swatch"></span>Team B<span class="avg">93.0<small>avg</small></span></div>
+              <div class="bar-row"><span class="who">Marta</span><span class="w">101<small>wpm</small></span><div class="track"><i style="width:81%"></i></div></div>
+              <div class="bar-row"><span class="who">Olu</span><span class="w">85<small>wpm</small></span><div class="track"><i style="width:68%"></i></div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SIDE: you. Personal numbers matter, but after the match. -->
+      <aside class="col side">
+        <div class="card">
+          <div class="sec"><i data-i="user"></i>Your race<span class="right"><span class="tag"><i data-i="medal"></i>fastest this round</span></span></div>
+          <div class="stats" style="grid-template-columns:1fr 1fr">
+            <div class="stat hero"><small>wpm</small><b>104</b></div>
+            <div class="stat"><small>accuracy</small><b>96.8%</b></div>
+            <div class="stat"><small>time</small><b>0:36</b></div>
+            <div class="stat"><small>errors</small><b>2</b></div>
+          </div>
+          <hr class="soft">
+          <div class="xp"><span class="lv">8</span><div style="flex:1"><div class="spread" style="font-size:var(--small);margin-bottom:6px"><span>Level 8</span><span class="accent">+300 XP</span></div><div class="bar"><i style="width:70%"></i><i style="left:70%;width:13%"></i></div></div></div>
+          <hr class="soft">
+          <button class="btn quiet" style="padding-left:0"><i data-i="film"></i>Watch replay<kbd>w</kbd></button>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="actionbar">
+      <button class="btn quiet"><i data-i="caretl"></i>Squad<kbd>esc</kbd></button>
+      <button class="btn"><i data-i="retry"></i>Rematch<kbd>r</kbd></button>
+      <div class="hints"><span><kbd>w</kbd> replay</span><span><kbd>x</kbd> leave squad</span></div>
+      <div class="primary-slot">
+        <button class="btn primary"><i data-i="sword"></i>Match setup<kbd>enter</kbd></button>
+      </div>
+    </footer>
+  </main>
+</div>
+</body>
+</html>

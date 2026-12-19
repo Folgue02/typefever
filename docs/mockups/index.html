@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>typefever UI mockups</title>
+<link rel="stylesheet" href="mockups.css">
+<style>
+  body { overflow: auto; background: #030607; }
+  .doc { max-width: 1900px; margin: 0 auto; padding: 28px; }
+  h1 { font-weight: normal; font-size: var(--page-title); margin: 0; }
+  h2 { font-weight: normal; font-size: var(--title); margin: 44px 0 6px; }
+  p { color: var(--dim); max-width: 900px; margin: 6px 0 14px; }
+  nav { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+  nav a, nav select { color: var(--text); text-decoration: none; padding: 6px 12px; border-radius: 8px; background: #0e181c; border: 1px solid rgb(236 238 243 / 8%); font: inherit; font-size: var(--small); }
+  .pair { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+  .frame { display: flex; flex-direction: column; gap: 6px; }
+  .frame small { color: var(--dim); }
+  iframe { border: 1px solid rgb(236 238 243 / 12%); border-radius: 12px; background: #050b0e; }
+  .wide iframe { width: 1300px; height: 860px; }
+  .narrow iframe { width: 470px; height: 860px; }
+</style>
+</head>
+<body>
+<div class="doc">
+  <h1>typefever UI mockups</h1>
+  <p>Companion to <a class="accent" href="../ui-review.md">docs/ui-review.md</a>. Each mockup is one responsive page, shown at 1300 × 860 and 470 × 860 (logical px). Static HTML, no build. The pages use the Phosphor Bold font the game embeds and the palette from <code>settings.rs</code>.</p>
+  <nav>
+    <a href="layout-system.html">Layout system</a>
+    <a href="#casual">Casual lobby</a><a href="#squad">Squad</a><a href="#custom">Custom setup</a><a href="#custom-results">Custom results</a><a href="#online-results">Online results</a><a href="#b">Direction B</a>
+    <select id="pal" aria-label="Palette"><option value="">Lagoon</option><option>nebula</option><option>ember</option><option>aurora</option><option>rose</option><option>graphite</option></select>
+  </nav>
+  <div id="frames"></div>
+</div>
+<script>
+  const PAGES = [
+    ["casual", "casual-lobby.html", "Casual lobby", "Direction A. Chat is the main column; on the right, players sorted by last round's place, then a compact vote with its clock. Phase in the header."],
+    ["squad", "squad-lobby.html", "Squad", "Manage the squad only: members, leader, kick, invites, code. Racing starts from the normal menus. Add ?as=member to see a member's view."],
+    ["custom", "custom-setup.html", "Custom match setup", "Teams with a balance bar in the main column; mode and length as choices in the side panel."],
+    ["custom-results", "custom-results.html", "Custom match results", "Score first, rounds next, then this round per team. Your own numbers and XP in the side panel."],
+    ["online-results", "online-results.html", "Online results (casual round)", "Your place is the page title. Standings stay live until the last finisher; next round's timer is in the header."],
+    ["b", "direction-b-stage.html", "Direction B: stage", "The alternative: one centered column, the phase as the hero, people as a strip, chat as a dock. Same layout at every width."],
+  ];
+  function render() {
+    const p = document.getElementById("pal").value;
+    const q = p ? "?p=" + p : "";
+    document.getElementById("frames").innerHTML = PAGES.map(([id, file, title, text]) => `
+      <h2 id="${id}">${title}</h2><p>${text} <a class="accent" href="${file}${q}">open</a></p>
+      <div class="pair">
+        <div class="frame wide"><small>1300 × 860</small><iframe loading="lazy" src="${file}${q}"></iframe></div>
+        <div class="frame narrow"><small>470 × 860</small><iframe loading="lazy" src="${file}${q}"></iframe></div>
+      </div>`).join("");
+  }
+  document.getElementById("pal").addEventListener("change", render);
+  render();
+</script>
+</body>
+</html>
