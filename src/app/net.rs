@@ -425,7 +425,7 @@ impl TypeFever {
         let Some(net) = &self.net else { return Vec::new() };
         let me = self.online.me();
         let timed = self.race.time_limit().is_some();
-        let you_done = self.race.result().map(|r| Finish { wpm: r.wpm as f32, accuracy: r.accuracy as f32, seconds: r.seconds as f32 });
+        let you_done = self.race.result().map(|r| Finish::of(&r));
         let mut rows: Vec<Standing> = std::iter::once(Standing {
             id: me,
             name: self.username.clone(),
@@ -460,7 +460,7 @@ impl TypeFever {
     pub(super) fn finish_online(&mut self, result: &RaceResult, now: f64) -> Option<(u8, u8)> {
         let me = self.online.me();
         let net = self.net.as_mut()?;
-        let done = Finish { wpm: result.wpm as f32, accuracy: result.accuracy as f32, seconds: result.seconds as f32 };
+        let done = Finish::of(result);
         if !net.finished.contains(&me) {
             net.finished.push(me);
         }

@@ -318,6 +318,12 @@ impl TypeFever {
                 self.results_replay = self.replays.has(timestamp).then_some(timestamp);
             }
             self.results_focus = 0;
+            // Custom matches: all rounds once it's over, else the round just raced.
+            let view = match &self.custom_match {
+                Some(m) if !m.is_over() => self.net.as_ref().and_then(|n| n.round.as_ref()).map_or(0, |r| r.round as usize),
+                _ => 0,
+            };
+            self.results_view = ResultsView { view, player: Some(self.online.me()), details: None };
             self.ui_sound(UiSound::Select, 1.12);
             self.navigate(Screen::Results(result), Vec2::Y, now);
         }
@@ -592,6 +598,10 @@ impl TypeFever {
     }
 
     pub(super) fn results_screen(&mut self, ui: &mut egui::Ui, now: f64) {
+        if self.custom_results_shown() {
+            self.custom_results(ui, now);
+            return;
+        }
         let pal = self.pal().clone();
         let Screen::Results(result) = &self.screen else { return };
         let text = pal.text.color();

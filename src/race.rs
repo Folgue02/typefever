@@ -64,6 +64,29 @@ pub struct RaceResult {
     pub inputs: Vec<Input>,
 }
 
+impl RaceResult {
+    /// Speed counting mistakes too: correct speed over accuracy.
+    pub fn raw_wpm(&self) -> f64 {
+        if self.accuracy > 0.0 { self.wpm / self.accuracy } else { self.wpm }
+    }
+
+    /// How steady the speed was over the race, 0..100: 100 minus the
+    /// spread of the speed samples as a share of their mean.
+    pub fn consistency(&self) -> f64 {
+        // The first couple of seconds swing wildly; leave them out.
+        let v: Vec<f64> = self.samples.iter().filter(|s| s.t >= 2.0).map(|s| s.wpm).collect();
+        if v.len() < 2 {
+            return 100.0;
+        }
+        let mean = v.iter().sum::<f64>() / v.len() as f64;
+        if mean <= 0.0 {
+            return 0.0;
+        }
+        let var = v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64;
+        (100.0 * (1.0 - var.sqrt() / mean)).clamp(0.0, 100.0)
+    }
+}
+
 impl Race {
     pub fn new(text: &str) -> Self {
         Self {

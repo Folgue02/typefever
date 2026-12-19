@@ -74,11 +74,25 @@ pub enum Msg {
     Profile(Box<crate::profile::Profile>),
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Finish {
     pub wpm: f32,
     pub accuracy: f32,
     pub seconds: f32,
+    #[serde(default)]
+    pub errors: u32,
+    /// Speed counting every keystroke, mistakes included.
+    #[serde(default)]
+    pub raw: f32,
+    /// How steady the speed was, 0..100.
+    #[serde(default)]
+    pub consistency: f32,
+}
+
+impl Finish {
+    pub fn of(r: &crate::race::RaceResult) -> Self {
+        Self { wpm: r.wpm as f32, accuracy: r.accuracy as f32, seconds: r.seconds as f32, errors: r.errors, raw: r.raw_wpm() as f32, consistency: r.consistency() as f32 }
+    }
 }
 
 /// Someone on your Steam friends list, for the invite list.

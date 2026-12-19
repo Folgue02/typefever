@@ -44,7 +44,7 @@ fn steam_lobby() {
 
 #[test]
 fn messages_round_trip() {
-    let m = Msg::Progress { race: 7, typed: 120, wpm: 88.5, done: Some(Finish { wpm: 90.0, accuracy: 0.97, seconds: 41.0 }) };
+    let m = Msg::Progress { race: 7, typed: 120, wpm: 88.5, done: Some(Finish { wpm: 90.0, accuracy: 0.97, seconds: 41.0, ..Default::default() }) };
     let back: Msg = serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
     assert!(matches!(back, Msg::Progress { race: 7, typed: 120, .. }));
 }

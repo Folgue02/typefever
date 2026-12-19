@@ -71,13 +71,7 @@ impl TypeFever {
         let pos = mine.iter().position(|&i| i == self.custom_sel);
         let selected = pos.map(|_| rows[self.custom_sel].0.id);
         match n {
-            Nav::Back => {
-                self.ui_sound(UiSound::Back, 1.0);
-                self.play_path = vec![Group::Squad];
-                self.play_selected = Group::Squad.entries().len() - 1;
-                self.play_page_since = now;
-                self.navigate(Screen::Play, -Vec2::X, now);
-            }
+            Nav::Back => self.open_squad_race(now),
             Nav::Up | Nav::Down if !mine.is_empty() => {
                 let len = mine.len();
                 let p = pos.unwrap_or(0);
@@ -119,6 +113,15 @@ impl TypeFever {
             },
             _ => {}
         }
+    }
+
+    /// The Squad race page, with Custom match selected.
+    pub(super) fn open_squad_race(&mut self, now: f64) {
+        self.ui_sound(UiSound::Back, 1.0);
+        self.play_path = vec![Group::Squad];
+        self.play_selected = Group::Squad.entries().len() - 1;
+        self.play_page_since = now;
+        self.navigate(Screen::Play, -Vec2::X, now);
     }
 
     /// Select `id` wherever it is now.

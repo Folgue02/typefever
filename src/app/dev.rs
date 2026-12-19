@@ -59,7 +59,7 @@ impl TypeFever {
                     self.open_match_dialog(None, 0.0);
                 }
             }
-            Some(which @ ("custom-race" | "custom-results")) => {
+            Some(which @ ("custom-race" | "custom-results" | "custom-details")) => {
                 let teams = vec![(1, 0), (3, 0), (2, 1), (4, 1)];
                 let m = custom::Match::from_setup(9, &custom::Setup::default(), teams.clone());
                 let mut m = m;
@@ -73,11 +73,21 @@ impl TypeFever {
                         if let Some(r) = net.racers.iter_mut().find(|r| r.id == id) {
                             r.wpm = wpm;
                             r.typed = 200;
-                            r.done = done.map(|seconds| Finish { wpm, accuracy: 0.96, seconds });
+                            r.done = done.map(|seconds| Finish { wpm, accuracy: 0.96, seconds, errors: (wpm as u32) % 7, raw: wpm * 1.04, consistency: 80.0 + (wpm % 15.0) });
                         }
                     }
                 }
-                if which == "custom-results" {
+                if which == "custom-results" || which == "custom-details" {
+                    // Made-up finishes for the player details dialog.
+                    let fin = |wpm: f32, acc: f32, secs: f32, errors: u32| Finish { wpm, accuracy: acc, seconds: secs, errors, raw: wpm / acc, consistency: 78.0 + wpm % 17.0 };
+                    let r1 = vec![(1, fin(98.0, 0.97, 38.0, 3)), (3, fin(71.0, 0.93, 52.0, 9)), (2, fin(92.0, 0.979, 40.0, 2)), (4, fin(81.0, 0.95, 46.0, 5))];
+                    let r2 = vec![(1, fin(104.0, 0.968, 36.0, 2)), (3, fin(66.0, 0.94, 55.0, 8)), (2, fin(101.0, 0.968, 37.0, 3)), (4, fin(85.0, 0.96, 44.0, 4))];
+                    self.round_log.push(RoundLog { key: (9, 1), finishes: r1 });
+                    self.round_log.push(RoundLog { key: (9, 2), finishes: r2 });
+                    if which == "custom-details" {
+                        self.results_view.player = Some(2);
+                        self.results_view.details = Some(2);
+                    }
                     let result = custom::RoundResult::new(2, &teams, vec![(1, 104.0), (3, 66.0), (2, 101.0), (4, 85.0)]);
                     self.apply_round(9, result, -2.0);
                     self.screen = Screen::Results(crate::race::RaceResult {
@@ -120,7 +130,7 @@ impl TypeFever {
                         if let Some(r) = net.racers.iter_mut().find(|r| r.id == id) {
                             r.wpm = wpm;
                             r.typed = 200;
-                            r.done = done.map(|seconds| Finish { wpm, accuracy: 0.96, seconds });
+                            r.done = done.map(|seconds| Finish { wpm, accuracy: 0.96, seconds, errors: (wpm as u32) % 7, raw: wpm * 1.04, consistency: 80.0 + (wpm % 15.0) });
                         }
                     }
                     net.finished = vec![2, 1, 3];
