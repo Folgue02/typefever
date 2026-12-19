@@ -20,6 +20,22 @@ A critique of the screens as they render on `develop` (762d8b8), multiplayer fir
   - **Enter** is a slightly wider rectangular cap with the ↵ glyph (Phosphor `ARROW_ELBOW_DOWN_LEFT`); **Space** is a wide cap with a small drawn bracket. On the filled main button the caps turn accent-colored.
   - In egui: a keycap is two rounded rects (lip, then face) plus the label; the space bracket is three line segments.
 
+- **Stats tiles get background glyphs** (`docs/mockups/stats-tiles.html`, `?compare` for the rival view). `tiles()` in `stats_screen.rs`:
+  - Glyphs, Phosphor Light via `fonts::icon_light`: full avg `GAUGE`, best race `TROPHY`, races `ROAD_HORIZON`, accuracy `CROSSHAIR`, skill tier `RANKING`, exp level `STAR`.
+  - Mark: font size 1.15 × tile height, `pal.accent` at 0.13 alpha, clipped to the tile, centered so 10% of it bleeds off the right edge and 14% off the bottom (less than the Multiplayer cards, so these small glyphs stay recognizable). Text stays left of it.
+  - Tiles are glass (`paint_glass`), no accent tint on top.
+  - Compare: same marks; compare tiles grow from 82 to 92 px (mark 100 px). The rival line is "rival 109.4" in `them_color` lifted 40% toward `text` (today's pure line color is too dark on most palettes), then the gap: accent when you lead, `them_color` when they lead, dim "even". A 2 px bar along the tile bottom in the leader's color (dim when even).
+  - Narrow (< `size::NARROW`): 3 per row, same tile and mark. One breakpoint instead of today's 900 / 520.
+- **Readability over the background: dim the folds, and veil the lines behind off-card text.** Tested in the real renderer with the headless screenshots (evidence: `shots/readability-*.png`; how: `ai/headless-screenshots.md`).
+  - Cause: each ribbon is 34 additive lines. Where the twist turns (`angle.cos()` near 0) the lines bunch up and their sum saturates to white. That's the "intertwine" the user sees, on cards too: dimming each line by a fixed factor doesn't help because the bunched sum still saturates.
+  - Fix 1, folds (`background.rs`, `ribbon()`, per point, before the color is pushed): keep light per area constant by dimming each line by its spacing:
+    `let gap = spread(x) * h * angle.cos().abs() / (LINES - 1) as f32; brightness *= (gap / 3.0).clamp(0.12, 1.0);`
+    Removes the hot spots on every palette, cards included; the ribbons keep their look elsewhere.
+  - Fix 2, veil: text drawn straight on the background reports its rect each frame, like glass does (`widgets::text_guard(ui, rect)`, collected and cleared next to `take_glass`). The background, after the ribbons and vignette, paints per rect `epaint::Shadow { offset: [0, 0], blur: 36, spread: 6, color: pal.background at alpha 215 }.as_shape(rect.expand(4.0), 10.0)`: a soft halo in the background color, normal (not additive) blending, so it bounds the brightness behind the text.
+    Guard: page header (crumb line, title galley, the right-hand side, status line), section headers and their hints, key hints, round switches / phase steppers and action-bar text. Not cards: they have glass.
+  - Checked on Lagoon, Graphite (worst: near-white lines), Ember and Aurora; Nebula and Rosé sit between them.
+  - Not chosen: a header scrim band (hides the lines across the whole top, heavy), per-palette brightness caps (the folds saturate whatever the cap), calming the background on text pages (loses the look the user likes), text outlines (egui has no cheap outline; shadows from offset copies look dirty at small sizes).
+
 ---
 
 ## The short version
