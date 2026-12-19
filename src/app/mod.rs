@@ -614,15 +614,10 @@ impl TypeFever {
                 // Ignore input right after a race ends, so keys still being
                 // pressed (a last backspace, a stray enter) don't leave the results.
                 Screen::Results(_) if now - self.screen_since < RESULTS_LOCK => {}
-                // Custom match results have their own keys (Esc only, as below).
-                Screen::Results(_) if self.custom_results_shown() || self.standings_shown() => {
-                    if !(n == Nav::Back && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.results_view.details.is_none()) {
-                        self.online_results_nav(n, now);
-                    }
-                }
+                // Custom match results have their own keys. Backspace goes back
+                // like Esc everywhere; the lock above covers a last stray one.
+                Screen::Results(_) if self.custom_results_shown() || self.standings_shown() => self.online_results_nav(n, now),
                 Screen::Results(_) => match n {
-                    // Only Esc leaves; backspace is too easy to hit while finishing.
-                    Nav::Back if !ctx.input(|i| i.key_pressed(egui::Key::Escape)) => {}
                     Nav::Left | Nav::Right => {
                         let step = if n == Nav::Right { 1 } else { RESULT_ACTIONS - 1 };
                         self.results_focus = (self.results_focus + step) % RESULT_ACTIONS;
