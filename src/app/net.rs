@@ -275,10 +275,20 @@ impl TypeFever {
         }
 
         // A profile that never answered.
-        if self.profile_wanted.is_some_and(|(_, at)| now - at >= PROFILE_WAIT) {
+        if let Some((id, at)) = self.profile_wanted
+            && now - at >= PROFILE_WAIT
+        {
             self.profile_wanted = None;
             self.ui_sound(UiSound::Back, 0.9);
-            self.toast("Couldn't load their profile. Try again in a moment.", now);
+            let in_lobby = self.online.members().iter().any(|m| m.id == id);
+            let text = if in_lobby {
+                "Couldn't load their profile. Try again in a moment.".to_string()
+            } else {
+                let name = self.friends.iter().find(|f| f.id == id).map_or("They", |f| f.name.as_str()).to_string();
+                format!("No answer. {name} needs the latest typefever to show profiles outside a lobby.")
+            };
+            eprintln!("typefever: no profile from {id} after {PROFILE_WAIT} s");
+            self.toast(&text, now);
         }
 
         // Squad races skip whoever is in a solo race.
@@ -379,10 +389,12 @@ impl TypeFever {
                 }
             }
             Msg::ProfileRequest => {
+                eprintln!("typefever: profile asked by {from}, answering");
                 let profile = Profile::from_history(&self.username, &self.history);
                 self.online.send_to(from, &Msg::Profile(Box::new(profile)), true);
             }
             Msg::Profile(profile) => {
+                eprintln!("typefever: profile from {from}");
                 // Only a fresh answer, and never in the middle of a race.
                 let fresh = self.profile_wanted.is_some_and(|(id, at)| id == from && now - at < PROFILE_WAIT);
                 if fresh && matches!(self.screen, Screen::Racing) {

@@ -259,6 +259,7 @@ impl TypeFever {
             self.navigate(Screen::Stats, Vec2::X, now);
             return;
         }
+        eprintln!("typefever: asking {id} for their profile");
         self.online.send_to(id, &Msg::ProfileRequest, true);
         self.profile_wanted = Some((id, now));
         self.ui_sound(UiSound::Select, 1.0);
