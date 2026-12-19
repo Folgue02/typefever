@@ -19,7 +19,8 @@
   .online-dot { position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--card); background: var(--accent); }
   .online-dot.off { background: var(--dim); }
   .code { font-size: var(--label); letter-spacing: .06em; white-space: nowrap; }
-  .codebox { display: flex; align-items: center; gap: var(--s3); padding: 10px 12px; border-radius: var(--radius); background: rgb(5 11 14 / 55%); border: 1px dashed rgb(111 117 133 / 40%); }
+  .codebox .btn.sm { padding: 6px 10px; min-height: 0; flex: none; }
+  .codebox { display: flex; align-items: center; gap: var(--s2); padding: 8px 8px 8px 12px; min-width: 0; border-radius: var(--radius); background: rgb(5 11 14 / 55%); border: 1px dashed rgb(111 117 133 / 40%); }
   body:not(.as-member) .member-only { display: none; }
   body.as-member .leader-only { display: none; }
   @container app (max-width: 860px) {
@@ -81,7 +82,7 @@
       <aside class="col side">
         <div class="card">
           <div class="sec"><i data-i="key"></i>Squad code</div>
-          <div class="codebox"><span class="code">31G0-003V-1TNX</span><span style="flex:1"></span><button class="btn"><i data-i="copy"></i>Copy<kbd>c</kbd></button></div>
+          <div class="codebox"><span class="code">31G0-003V-1TNX</span><span style="flex:1"></span><button class="btn sm"><i data-i="copy"></i>Copy<kbd>c</kbd></button></div>
           <div class="note" style="margin-top:8px">Friends paste it under Join code. <kbd>p</kbd> join another squad.</div>
         </div>
         <div class="card flush">
