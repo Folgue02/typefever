@@ -274,6 +274,8 @@ impl TypeFever {
             }
         }
 
+        self.custom_setup_sync(now);
+
         // A profile that never answered.
         if let Some((id, at)) = self.profile_wanted
             && now - at >= PROFILE_WAIT
@@ -373,7 +375,7 @@ impl TypeFever {
                     self.apply_round(id, result, now);
                 }
             }
-            Msg::Hello => {}
+            Msg::Hello | Msg::Here => {}
             Msg::Kick { who } => {
                 if from == self.online.host() && who == self.online.me() {
                     self.online.leave();

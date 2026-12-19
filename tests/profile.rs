@@ -1,5 +1,5 @@
 use typefever::profile::*;
-use typefever::history::{History, RaceRecord};
+use typefever::history::{History, MATCH_MODE, RaceRecord};
 
 fn rec(day: u64, wpm: f64, mode: &str) -> RaceRecord {
     RaceRecord { timestamp: day * 86_400 + 100, passage: 0, wpm, accuracy: 0.97, seconds: 30.0, mode: mode.into(), place: None }
@@ -21,4 +21,15 @@ fn training_earns_no_points_and_stays_out_of_overall() {
     assert_eq!(p.overall.best_wpm, 60.0);
     assert_eq!(p.modes.len(), 2);
     assert_eq!(p.recent[0].number, 2);
+}
+
+#[test]
+fn custom_rounds_show_up_in_stats() {
+    // A player who only played custom matches still has numbers.
+    let mut h = History::default();
+    h.records = vec![rec(1, 70.0, MATCH_MODE), rec(1, 80.0, MATCH_MODE)];
+    let p = Profile::from_history("me", &h);
+    assert_eq!(p.overall.races, 2);
+    assert_eq!(p.stats(MATCH_MODE).map(|s| s.races), Some(2));
+    assert!(points(&h.records[0]) > 0, "match rounds earn points");
 }
