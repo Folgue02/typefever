@@ -124,6 +124,22 @@ impl TypeFever {
                 self.online.fake_casual(&[None; 4], &[Some(104.0), Some(121.0), Some(88.0), Some(76.0)]);
                 self.begin_net_race(3, GameMode::Classic, text, None, &[1, 2, 3, 4], None, -60.0);
                 self.casual_started(casual::SetRound { id: 8, round: 2 }, GameMode::Classic);
+                // You finished: type the whole text, so the standings have your result.
+                let go = self.net.as_ref().map_or(0.0, |n| n.go_at);
+                self.race.start_at(go);
+                let you = crate::replay::demo(&self.race_text, &self.username, 108.0);
+                for &i in &you.inputs {
+                    match i.1 {
+                        crate::race::BACKSPACE => self.race.backspace(go + i.t()),
+                        crate::race::DELETE_WORD => self.race.delete_word(go + i.t()),
+                        c => {
+                            self.race.type_char(c, go + i.t());
+                        }
+                    }
+                }
+                // Round 1 of the set, for the view switch and details.
+                let fin = |wpm: f32, secs: f32| Finish { wpm, accuracy: 0.96, seconds: secs, errors: 3, raw: wpm * 1.04, consistency: 84.0 };
+                self.round_log.push(RoundLog { key: (8, 1), finishes: vec![(2, fin(118.0, 30.0)), (3, fin(95.0, 38.0)), (1, fin(92.0, 39.0)), (4, fin(76.0, 47.0))] });
                 let peers = [(2, Some(28.0), 124.0), (3, Some(41.0), 90.0), (4, None, 71.0)];
                 if let Some(net) = &mut self.net {
                     for (id, done, wpm) in peers {

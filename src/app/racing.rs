@@ -320,8 +320,9 @@ impl TypeFever {
             self.results_focus = 0;
             // Custom matches: all rounds once it's over, else the round just raced.
             let view = match &self.custom_match {
-                Some(m) if !m.is_over() => self.net.as_ref().and_then(|n| n.round.as_ref()).map_or(0, |r| r.round as usize),
-                _ => 0,
+                Some(m) if !m.is_over() && self.net.as_ref().is_some_and(|n| n.round.is_some()) => self.net.as_ref().and_then(|n| n.round.as_ref()).map_or(0, |r| r.round as usize),
+                // Casual: the round just raced.
+                _ => self.net.as_ref().and_then(|n| n.set.as_ref()).map_or(0, |s| s.round as usize),
             };
             self.results_view = ResultsView { view, player: Some(self.online.me()), details: None };
             self.ui_sound(UiSound::Select, 1.12);
@@ -602,6 +603,11 @@ impl TypeFever {
             self.custom_results(ui, now);
             return;
         }
+        if self.standings_shown() {
+            self.standings_results(ui, now);
+            return;
+        }
+        // Solo results.
         let pal = self.pal().clone();
         let Screen::Results(result) = &self.screen else { return };
         let text = pal.text.color();
@@ -610,56 +616,12 @@ impl TypeFever {
         let focus = self.results_focus;
         let (xp_before, xp_after) = self.results_xp;
         let since = now - self.screen_since;
-        let online = self.net.is_some() && self.online.in_lobby();
-        let host = self.online.is_host();
-        let public_lobby = self.online.visibility() == Visibility::Public;
-        let next_race_label = match (host, self.still_racing(now)) {
-            (true, Some((n, left))) => format!("Next race · {n} still typing · {:.0} s", left.ceil()),
-            (true, None) => "Next race".to_string(),
-            (false, _) => "Next race (host)".to_string(),
-        };
-        let casual_line = self.net.as_ref().filter(|n| n.set.is_some()).and_then(|_| self.casual_line(now));
-        let casual = casual_line.is_some() && online;
-        let standings = if self.net.is_some() { self.standings(now) } else { Vec::new() };
-        // A custom match round: the scoreboard instead of the standings.
-        let round = self.net.as_ref().and_then(|n| n.round.clone());
-        let custom = round.as_ref().and(self.custom_match.clone());
-        let match_status = custom.as_ref().map(|m| self.match_status(m, round.as_ref().map_or(1, |r| r.round), now));
-        let mut names: HashMap<u64, String> = self.online.members().iter().map(|m| (m.id, m.name.clone())).collect();
-        names.insert(self.online.me(), format!("{} (you)", self.username));
-        let avatars: HashMap<u64, egui::TextureId> = self.avatars.iter().map(|(k, v)| (*k, v.id())).collect();
-        // Esc home lives up here, like on every other page, not in the buttons.
         ui.add_space(12.0);
         let mut go_home = false;
-        let in_match = self.in_custom_match();
-        let back = if in_match {
-            "leave squad"
-        } else if self.is_casual() && self.net.as_ref().is_some_and(|n| n.set.is_some()) {
-            "lobby"
-        } else {
-            "home"
-        };
-        if breadcrumbs(ui, &pal, &[(icon::HOUSE, "Home"), (icon::FLAG_CHECKERED, "Results")], back) == Some(0) {
+        if breadcrumbs(ui, &pal, &[(icon::HOUSE, "Home"), (icon::FLAG_CHECKERED, "Results")], "home") == Some(0) {
             go_home = true;
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.add_space(20.0);
-            let t = if self.settings.reduce_motion { 1.0 } else { ease_out(((since - 0.3) / (XP_ANIM - 0.3)) as f32) };
-            level_card(ui, &pal, xp_before, xp_after, t);
-            ui.add_space(20.0);
-            if let (Some(m), Some(status)) = (&custom, &match_status) {
-                let round_no = round.as_ref().map_or(1, |r| r.round);
-                match_card(ui, &pal, m, round_no, &names, &standings, status);
-                ui.add_space(20.0);
-            } else if !standings.is_empty() {
-                if let Some(line) = &casual_line {
-                    ui.label(egui::RichText::new(line).size(size::BODY).color(pal.text_dim.color()));
-                    ui.add_space(10.0);
-                }
-                standings_card(ui, &pal, &standings, &avatars);
-                ui.add_space(20.0);
-            }
-
             widgets::chip(ui, &pal, mode.glyph(), mode.label());
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
@@ -677,67 +639,27 @@ impl TypeFever {
                     ui.multiply_opacity(0.35 + 0.4 * unlock);
                     ui.disable();
                 }
-                let buttons = if let Some(m) = custom.as_ref().filter(|_| online) {
-                    match (m.is_over(), host) {
-                        (false, true) => [
-                            (icon::FLAG_CHECKERED, "Next round now", "enter"),
-                            (icon::STOP_CIRCLE, "End match", "e"),
-                            (icon::PLAY, "Watch replay", "w"),
-                        ],
-                        (false, false) => [
-                            (icon::HOURGLASS, "Next round (leader)", "enter"),
-                            (icon::SIGN_OUT, "Leave match", "esc"),
-                            (icon::PLAY, "Watch replay", "w"),
-                        ],
-                        (true, _) => [
-                            (icon::SWORD, "Match setup", "enter"),
-                            (icon::FLAG_CHECKERED, if host { "Rematch" } else { "Rematch (leader)" }, "r"),
-                            (icon::PLAY, "Watch replay", "w"),
-                        ],
-                    }
-                } else if casual {
-                    [
-                        (icon::HANDSHAKE, "Back to lobby", "enter"),
-                        (icon::SIGN_OUT, "Leave lobby", "x"),
-                        (icon::PLAY, "Watch replay", "w"),
-                    ]
-                } else if online {
-                    [
-                        (icon::HANDSHAKE, if public_lobby { "Back to lobby" } else { "Squad menu" }, "enter"),
-                        (icon::FLAG_CHECKERED, next_race_label.as_str(), "r"),
-                        (icon::PLAY, "Watch replay", "w"),
-                    ]
-                } else {
-                    [
-                        (icon::FLAG_CHECKERED, "Next race", "enter"),
-                        (icon::ARROW_COUNTER_CLOCKWISE, "Retry text", "r"),
-                        (icon::PLAY, "Watch replay", "w"),
-                    ]
-                };
+                let buttons = [
+                    (icon::FLAG_CHECKERED, "Next race", "enter"),
+                    (icon::ARROW_COUNTER_CLOCKWISE, "Retry text", "r"),
+                    (icon::PLAY, "Watch replay", "w"),
+                ];
                 for (i, (glyph, label, key)) in buttons.into_iter().enumerate() {
                     let resp = action_button(ui, &pal, glyph, label, key, i == 0);
                     let ft = ui.ctx().animate_bool_with_time(egui::Id::unique(("results_focus", i)), i == focus && unlock >= 1.0, 0.12);
-                    widgets::focus_ring(ui.painter(), resp.rect, 10.0, ft, &pal);
+                    widgets::focus_ring(ui.painter(), resp.rect, 11.0, ft, &pal);
                     if resp.clicked() {
                         action = Some(i);
                     }
                 }
             });
             ui.add_space(6.0);
-            if custom.is_some() && online {
-                if custom.as_ref().is_some_and(|m| !m.is_over()) {
-                    let second = if host { ("e", "end match") } else { ("esc", "leave match and squad") };
-                    key_hints(ui, &pal, &[("h l", "choose"), ("enter", "next round"), second, ("w", "replay")]);
-                } else {
-                    key_hints(ui, &pal, &[("h l", "choose"), ("enter", "match setup"), ("r", "rematch"), ("w", "replay"), ("esc", "leave squad")]);
-                }
-            } else if casual {
-                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "lobby"), ("x", "leave lobby"), ("w", "replay")]);
-            } else if online {
-                key_hints(ui, &pal, &[("h l", "choose"), ("enter", if public_lobby { "lobby" } else { "squad menu" }), ("r", "next race"), ("w", "replay")]);
-            } else {
-                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "select"), ("r", "retry"), ("w", "replay")]);
-            }
+            key_hints(ui, &pal, &[("h l", "choose"), ("r", "retry"), ("w", "replay")]);
+
+            // Your numbers first, the reward after.
+            ui.add_space(20.0);
+            let t = if self.settings.reduce_motion { 1.0 } else { ease_out(((since - 0.3) / (XP_ANIM - 0.3)) as f32) };
+            level_card(ui, &pal, xp_before, xp_after, t);
 
             ui.add_space(20.0);
             widgets::section_label(ui, &pal, icon::CHART_LINE_UP, "speed over this race");
@@ -758,9 +680,7 @@ impl TypeFever {
                 }
             });
         });
-        if go_home && in_match {
-            self.leave_custom_match(now);
-        } else if go_home {
+        if go_home {
             self.go_home(now);
         } else if let Some(i) = action {
             self.results_action(i, now);

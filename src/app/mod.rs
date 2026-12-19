@@ -547,7 +547,7 @@ impl TypeFever {
                 // pressed (a last backspace, a stray enter) don't leave the results.
                 Screen::Results(_) if now - self.screen_since < RESULTS_LOCK => {}
                 // Custom match results have their own keys (Esc only, as below).
-                Screen::Results(_) if self.custom_results_shown() => {
+                Screen::Results(_) if self.custom_results_shown() || self.standings_shown() => {
                     if !(n == Nav::Back && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.results_view.details.is_none()) {
                         self.online_results_nav(n, now);
                     }

@@ -505,16 +505,6 @@ fn players_card(ui: &mut egui::Ui, pal: &Palette, members: &[online::Member], me
     });
 }
 
-fn ordinal(n: usize) -> String {
-    let suffix = match (n % 10, n % 100) {
-        (1, x) if x != 11 => "st",
-        (2, x) if x != 12 => "nd",
-        (3, x) if x != 13 => "rd",
-        _ => "th",
-    };
-    format!("{n}{suffix}")
-}
-
 /// The vote: a clock bar on top, then slim options, each with a thin share
 /// bar and its voters' pictures. Keyboard selection is the accent outline;
 /// your vote is a "✓ your vote" line and a soft inner edge.

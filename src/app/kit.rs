@@ -362,11 +362,13 @@ pub(super) struct PlayerRow<'a> {
     pub(super) actions: Vec<(&'a str, &'a str, &'a str)>,
     /// Row height (default 52).
     pub(super) height: f32,
+    /// Extra right-aligned columns after the value (accuracy, time...).
+    pub(super) cols: Vec<String>,
 }
 
 impl Default for PlayerRow<'_> {
     fn default() -> Self {
-        Self { id: 0, name: "", avatar: None, level: None, lead: None, tags: Vec::new(), status: None, value: None, trailing: None, bar: None, selected: false, you: false, gone: false, actions: Vec::new(), height: 0.0 }
+        Self { id: 0, name: "", avatar: None, level: None, lead: None, tags: Vec::new(), status: None, value: None, trailing: None, bar: None, selected: false, you: false, gone: false, actions: Vec::new(), height: 0.0, cols: Vec::new() }
     }
 }
 
@@ -428,6 +430,10 @@ pub(super) fn player_row(ui: &mut egui::Ui, pal: &Palette, r: &PlayerRow) -> Row
             right = b.left() - 6.0;
         }
         right -= 6.0;
+    }
+    for col in r.cols.iter().rev() {
+        painter.text(Pos2::new(right, rect.center().y), Align2::RIGHT_CENTER, col, FontId::proportional(size::BODY), pal.text.color());
+        right -= 76.0;
     }
     if let Some(glyph) = r.trailing {
         paint_icon(&painter, Rect::from_center_size(Pos2::new(right - 10.0, rect.center().y), Vec2::splat(20.0)), glyph, size::ICON, pal.accent.color());

@@ -542,45 +542,6 @@ pub(super) struct Standing {
     pub(super) order: Option<usize>,
 }
 
-/// Online results: everyone's place, speed and accuracy, filling in as
-/// racers finish.
-pub(super) fn standings_card(ui: &mut egui::Ui, pal: &Palette, rows: &[Standing], avatars: &HashMap<u64, egui::TextureId>) {
-    widgets::section_label(ui, pal, icon::TROPHY, "standings");
-    widgets::card(pal).inner_margin(Margin::same(14)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        for (i, s) in rows.iter().enumerate() {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::hover());
-            let painter = ui.painter();
-            if s.you {
-                painter.rect_filled(rect.expand2(Vec2::new(6.0, 2.0)), 8.0, pal.accent.alpha(0.08));
-            }
-            let done = s.done.is_some();
-            let place = if done { ordinal(i + 1) } else { "–".into() };
-            let place_color = if done && i == 0 { pal.accent.color() } else { pal.text_dim.color() };
-            painter.text(Pos2::new(rect.left() + 4.0, rect.center().y), Align2::LEFT_CENTER, place, FontId::proportional(size::BODY), place_color);
-            let av = Rect::from_min_size(Pos2::new(rect.left() + 48.0, rect.top() + 2.0), Vec2::splat(36.0));
-            match avatars.get(&s.id) {
-                Some(&tex) => widgets::avatar_image(painter, av, tex),
-                None => {
-                    let initials: String = s.name.chars().take(2).collect::<String>().to_uppercase();
-                    widgets::avatar(painter, av, &initials, pal, (s.id % 3) as usize);
-                }
-            }
-            if s.gone && !done {
-                super::racing::crossed_out(painter, av, pal);
-            }
-            let name = if s.you { format!("{} (you)", s.name) } else { s.name.clone() };
-            painter.text(Pos2::new(av.right() + 12.0, rect.center().y), Align2::LEFT_CENTER, name, FontId::proportional(size::BODY), pal.text.color());
-            let right = match s.done {
-                Some(f) => format!("{:.0} wpm   {:.1}%   {}", f.wpm, f.accuracy * 100.0, format_time(f.seconds as f64)),
-                None if s.gone => "left".into(),
-                None => "still racing…".into(),
-            };
-            let color = if done { pal.text.color() } else { pal.text_dim.color() };
-            painter.text(Pos2::new(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, right, FontId::proportional(size::BODY), color);
-        }
-    });
-}
 
 /// 1st, 2nd, 3rd, 4th...
 pub(super) fn ordinal(n: usize) -> String {
