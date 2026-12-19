@@ -16,7 +16,7 @@ use typefever::app::TypeFever;
 const ALL: &[&str] = &[
     "home", "home-friends", "play", "multiplayer", "race", "results", "stats", "compare", "settings",
     "squad", "squad-home", "squad-play", "custom", "custom-settings", "custom-results", "custom-details",
-    "casual", "casual-solo", "casual-home", "casual-results",
+    "casual", "casual-solo", "casual-leave", "casual-home", "casual-results",
 ];
 
 /// Frames to run before the picture, at 60 per second: enough for the

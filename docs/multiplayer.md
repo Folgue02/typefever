@@ -50,7 +50,7 @@ change `APP_ID` and `steam_appid.txt`, and the rest stays the same.
      squad page.
    The squad is a page (the squad corner or `f`): members with their actions
    on the selected row, the code and online friends on the side. The leader
-   can make someone else leader (`m`) or kick them (`d`, twice). `x` leaves the squad (twice), like on every screen. Kicked players are put on a list in the lobby data and
+   can make someone else leader (`m`) or kick them (`d`, twice). `x` leaves the squad (a Leave / Stay dialog asks first), like on every screen. Kicked players are put on a list in the lobby data and
    can't rejoin. Enter on a member opens their profile, compared with yours.
 4. With someone in your squad, the home menu gets **Squad race** (`t`) on
    top. The leader picks a mode there and presses Enter. Everyone not in a
@@ -197,7 +197,7 @@ owner. Logic in `src/casual.rs`, screen in `src/app/casual_lobby.rs`.
   next round starts by itself.
 - **Esc never leaves a lobby or squad**, anywhere: in the casual lobby it
   goes home and you stay in (the banner and Multiplayer › Casual bring you
-  back). `x` leaves, after a second press, from the lobby, its results, the
+  back). `x` leaves (a dialog asks: Enter or `y` leaves, Esc or `n` stays) from the lobby, its results, the
   squad page or home; the leave button is outlined in red. Esc during a
   custom round leaves that round only.
 

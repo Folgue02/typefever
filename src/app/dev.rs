@@ -111,7 +111,10 @@ impl TypeFever {
                 self.online.fake_casual(&[None], &[None]);
                 self.online.fake_alone();
             }
-            Some("casual" | "casual-home") => {
+            Some("casual" | "casual-home" | "casual-leave") => {
+                if screen == Some("casual-leave") {
+                    self.leave_dialog = Some("the lobby");
+                }
                 let ballot = casual::Ballot { id: 5, options: vec!["classic".into(), "sprint30".into(), "words".into()] };
                 self.online.fake_casual(
                     &[Some((5, "classic")), Some((5, "classic")), Some((5, "sprint30")), None],
