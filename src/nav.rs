@@ -25,30 +25,87 @@ pub enum Nav {
     Shortcut(Key, Modifiers),
 }
 
+/// Held movement keys start repeating after this long...
+pub const REPEAT_DELAY: f64 = 0.25;
+/// ...then step this often. The game times this itself instead of using the
+/// system's key repeat (often 500+ ms before it starts), so menus feel the
+/// same on every computer.
+pub const REPEAT_EVERY: f64 = 1.0 / 25.0;
+
+/// The movement key being held, and when it next repeats.
+#[derive(Clone, Copy)]
+struct Held {
+    key: Key,
+    next: f64,
+}
+
+fn held_id() -> egui::Id {
+    egui::Id::unique("nav_held")
+}
+
 /// Collects navigation actions from this frame's input. Returns nothing while a
 /// text field has keyboard focus, so typing in a search box doesn't navigate.
 pub fn collect(ctx: &egui::Context) -> Vec<Nav> {
     if ctx.egui_wants_keyboard_input() {
+        ctx.data_mut(|d| d.remove::<Held>(held_id()));
         return Vec::new();
     }
+    let mut held = ctx.data(|d| d.get_temp::<Held>(held_id()));
+    let mut out = Vec::new();
     ctx.input(|i| {
-        i.events
-            .iter()
-            .filter_map(|e| match *e {
-                egui::Event::Key {
-                    key,
-                    pressed: true,
-                    repeat,
-                    modifiers,
-                    ..
-                } => map(key, repeat, modifiers),
-                _ => None,
-            })
-            .collect()
-    })
+        let now = i.time;
+        for e in &i.events {
+            let egui::Event::Key { key, pressed, repeat, modifiers, .. } = *e else {
+                continue;
+            };
+            if !pressed {
+                if held.is_some_and(|h| h.key == key) {
+                    held = None;
+                }
+                continue;
+            }
+            // The system's repeats are ignored: ours come below.
+            if repeat {
+                continue;
+            }
+            if let Some(nav) = map(key, modifiers) {
+                held = moves(nav).then_some(Held { key, next: now + REPEAT_DELAY });
+                out.push(nav);
+            }
+        }
+        if let Some(h) = held.as_mut() {
+            if !i.key_down(h.key) {
+                held = None;
+            } else if now >= h.next {
+                // Current modifiers: letting go of shift mid-hold slows down.
+                if let Some(nav) = map(h.key, i.modifiers).filter(|n| moves(*n)) {
+                    out.push(nav);
+                }
+                h.next = now + REPEAT_EVERY;
+            }
+        }
+    });
+    ctx.data_mut(|d| match held {
+        Some(h) => {
+            d.insert_temp(held_id(), h);
+        }
+        None => {
+            d.remove::<Held>(held_id());
+        }
+    });
+    if held.is_some() {
+        // Keep frames coming while the key is down, so the repeat runs on time.
+        ctx.request_repaint();
+    }
+    out
 }
 
-fn map(key: Key, repeat: bool, m: Modifiers) -> Option<Nav> {
+/// Movement repeats while held; activations and shortcuts never do.
+fn moves(nav: Nav) -> bool {
+    matches!(nav, Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::BigLeft | Nav::BigRight | Nav::NextSection | Nav::PrevSection)
+}
+
+fn map(key: Key, m: Modifiers) -> Option<Nav> {
     let plain = !m.ctrl && !m.alt && !m.command;
     let nav = match key {
         Key::ArrowUp | Key::K if plain && m.shift => Nav::PrevSection,
@@ -61,8 +118,6 @@ fn map(key: Key, repeat: bool, m: Modifiers) -> Option<Nav> {
         Key::ArrowRight | Key::L if plain => Nav::Right,
         Key::PageUp => Nav::PrevSection,
         Key::PageDown => Nav::NextSection,
-        // Activations and shortcuts shouldn't auto-repeat when a key is held.
-        _ if repeat => return None,
         Key::Enter | Key::Space => Nav::Activate,
         Key::Escape | Key::Backspace => Nav::Back,
         other => Nav::Shortcut(other, m),

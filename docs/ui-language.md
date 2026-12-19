@@ -24,13 +24,14 @@ this file changes first.
 | `h j k l` / arrows | Move between items. Lists move with `j k`, tile rows with `h l`. |
 | `l` / → | Open the selected item (in lists). |
 | `Enter` / `Space` | Activate the selected item. |
-| `Esc` | Up one level. Backspace does the same in menus. |
+| `Esc` / `Backspace` | Up one level, everywhere except while typing (a race, a text field). |
 | `1`…`9` | Jump straight to the n-th item and activate it. |
 | Letters | Shortcuts on Home only (`p` singleplayer, `m` multiplayer, `s` stats, `,` settings, `q` quit). |
 
-- Right after typing (the results screen), input is ignored for a moment and
-  only Esc leaves. Backspace never navigates there: it's what you press while
-  finishing a race.
+- Right after typing (the results screen), input is ignored for a second, so
+  a last Backspace from finishing the race doesn't leave the results.
+- Holding a movement key repeats it on the game's own clock: after 250 ms,
+  then 25 steps a second, whatever the system's key repeat is.
 - Every page shows its keys: as `key hints` under the content, or as badges on
   the items themselves.
 
