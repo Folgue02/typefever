@@ -6,7 +6,9 @@
 <title>Custom match results · typefever mockup</title>
 <link rel="stylesheet" href="mockups.css">
 <script src="mockups.js"></script>
+<script>if (new URLSearchParams(location.search).has("dialog")) document.addEventListener("DOMContentLoaded", () => document.body.classList.add("dialog"));</script>
 <style>
+  .app { position: relative; }
   .a { --tc: var(--team-a); }
   .b { --tc: var(--team-b); }
   .swatch { width: 12px; height: 12px; border-radius: 4px; background: var(--tc); box-shadow: 0 0 10px var(--tc); display: inline-block; }
@@ -33,12 +35,45 @@
   .bar-row .w small { color: var(--dim); font-size: var(--caption); margin-left: 3px; }
   .bar-row .track { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: rgb(236 238 243 / 6%); }
   .bar-row .track i { display: block; height: 100%; border-radius: 2px; background: var(--tc); opacity: .8; }
+  /* Round switch: q / e step through All rounds, R1, R2. */
+  .roundswitch { display: flex; align-items: center; justify-content: center; gap: var(--s2); flex-wrap: wrap; }
+  .roundswitch .seg button { gap: 8px; }
+  .roundswitch .seg button small { color: var(--dim); font-size: var(--caption); }
+  .roundswitch .seg button.todo { opacity: .45; border: 1px dashed rgb(111 117 133 / 45%); }
+  .bar-row { grid-template-columns: auto 1fr auto; gap: 4px 12px; padding: 8px 10px; }
+  .bar-row .av { grid-row: span 2; }
+  .bar-row .track { grid-column: 2 / -1; }
+  .bar-row.sel { outline: 2px solid var(--accent); background: rgb(236 238 243 / 8%); }
+  .bar-row .open { color: var(--dim); font-size: var(--caption); display: inline-flex; gap: 6px; align-items: center; margin-left: 10px; }
+  .tcol .rounds { color: var(--dim); font-size: var(--caption); margin-left: 8px; }
+  /* Player details: a dialog over the page. */
+  .scrim { position: absolute; inset: 0; z-index: 5; background: rgb(5 11 14 / 65%); backdrop-filter: blur(2px); display: none; place-items: center; padding: var(--gutter); }
+  body.dialog .scrim { display: grid; }
+  .dialog-card { width: min(560px, 100%); background: var(--card); border: 1px solid rgb(236 238 243 / 8%); border-radius: var(--card-radius); padding: var(--s5); display: flex; flex-direction: column; gap: var(--s4); box-shadow: 0 20px 60px rgb(0 0 0 / 50%); }
+  .dialog-card .who { display: flex; align-items: center; gap: var(--s3); }
+  .dialog-card .who .av { width: 52px; height: 52px; font-size: 16px; border-radius: 12px; }
+  .dialog-card .who .av .lvl { font-size: 11px; line-height: 14px; right: -8px; bottom: -8px; }
+  .dialog-card .who b { font-weight: normal; font-size: var(--heading); display: block; }
+  .dialog-card .who small { color: var(--dim); font-size: var(--small); }
+  .dialog-card .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .perround { width: 100%; border-collapse: collapse; font-size: var(--small); }
+  .perround th { color: var(--dim); font-weight: normal; text-align: right; padding: 4px 8px; font-size: var(--caption); }
+  .perround td { text-align: right; padding: 6px 8px; border-top: 1px solid rgb(236 238 243 / 6%); }
+  .perround th:first-child, .perround td:first-child { text-align: left; }
+  .perround tr.on td { color: var(--text); background: rgb(236 238 243 / 5%); }
+  .dialog-card .acts { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+  .dialog-card .acts .sp { flex: 1; }
   .xp { display: flex; align-items: center; gap: var(--s3); }
   .xp .lv { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: rgb(236 238 243 / 8%); }
   .xp .bar { flex: 1; height: 6px; border-radius: 3px; background: rgb(236 238 243 / 8%); position: relative; overflow: hidden; }
   .xp .bar i { position: absolute; inset: 0 auto 0 0; background: var(--text); opacity: .7; }
   .xp .bar i + i { background: var(--accent); opacity: 1; }
   @container app (max-width: 860px) {
+    .roundswitch { flex-wrap: nowrap; }
+    .roundswitch .seg { flex-wrap: nowrap; min-width: 0; }
+    .roundswitch .seg button { padding: 0 9px; }
+    .roundswitch .seg button small { display: none; }
+    .dialog-card .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .round { grid-template-columns: 1fr; gap: var(--s4); }
     .score .num { font-size: 44px; }
     .score { gap: var(--s3); }
@@ -67,10 +102,11 @@
         <h1 class="page-title"><i data-i="trophy"></i>Team B wins 2–0</h1>
         <div class="page-sub">Classic race · best of 3 · decided after round 2</div>
       </div>
+      <div class="spacer"></div>
+      <span class="tag muted" style="font-size:var(--small);padding:4px 10px">Level 8 <span class="accent">+300 XP</span></span>
     </div>
 
-    <div class="grid">
-      <!-- MAIN: the match, then this round -->
+    <div class="grid single">
       <section class="col">
         <div class="card">
           <div class="score">
@@ -78,57 +114,73 @@
             <span class="dash">–</span>
             <div class="side b win"><span class="num">2</span><span class="swatch"></span>Team B <i data-i="trophy" class="accent"></i></div>
           </div>
-          <div class="pips">
-            <span class="pip won b"><span class="swatch"></span>R1 · 84 vs 86</span>
-            <span class="pip won b"><span class="swatch"></span>R2 · 85 vs 93</span>
-            <span class="pip todo">R3 · not needed</span>
+          <!-- The round pips are the switch: q / e step through them. -->
+          <div class="roundswitch">
+            <kbd>q</kbd>
+            <div class="seg">
+              <button class="on">All rounds <small>84.5 vs 89.5</small></button>
+              <button><span class="swatch b"></span>R1 <small>84 vs 86</small></button>
+              <button><span class="swatch b"></span>R2 <small>85 vs 93</small></button>
+              <button class="todo">R3 <small>not needed</small></button>
+            </div>
+            <kbd>e</kbd>
           </div>
         </div>
 
         <div class="card">
-          <div class="sec"><i data-i="flag"></i>Round 2<span class="right">team average decides</span></div>
+          <div class="sec"><i data-i="flag"></i>All rounds<span class="right">average of 2 rounds per player</span></div>
           <div class="round">
             <div class="tcol a">
-              <div class="head"><span class="swatch"></span>Team A<span class="avg">85.0<small>avg</small></span></div>
-              <div class="bar-row me"><span class="who">Folgue <span class="tag muted">you</span></span><span class="w">104<small>wpm</small></span><div class="track"><i style="width:84%"></i></div></div>
-              <div class="bar-row"><span class="who">kenji_types</span><span class="w">66<small>wpm</small></span><div class="track"><i style="width:53%"></i></div></div>
+              <div class="head"><span class="swatch"></span>Team A<span class="rounds">0 rounds won</span><span class="avg">84.5<small>avg</small></span></div>
+              <div class="bar-row me"><div class="av">FO<span class="lvl">8</span></div><span class="who">Folgue <span class="tag muted">you</span></span><span class="w">103<small>wpm</small></span><div class="track"><i style="width:83%"></i></div></div>
+              <div class="bar-row"><div class="av s2">KE<span class="lvl">7</span></div><span class="who">kenji_types</span><span class="w">66<small>wpm</small></span><div class="track"><i style="width:53%"></i></div></div>
             </div>
             <div class="tcol b win">
-              <div class="head"><span class="swatch"></span>Team B<span class="avg">93.0<small>avg</small></span></div>
-              <div class="bar-row"><span class="who">Marta</span><span class="w">101<small>wpm</small></span><div class="track"><i style="width:81%"></i></div></div>
-              <div class="bar-row"><span class="who">Olu</span><span class="w">85<small>wpm</small></span><div class="track"><i style="width:68%"></i></div></div>
+              <div class="head"><span class="swatch"></span>Team B<span class="rounds">2 rounds won</span><span class="avg">89.5<small>avg</small></span></div>
+              <div class="bar-row sel"><div class="av s1">MA<span class="lvl">30</span></div><span class="who">Marta<span class="open"><kbd>enter</kbd> details</span></span><span class="w">100<small>wpm</small></span><div class="track"><i style="width:80%"></i></div></div>
+              <div class="bar-row"><div class="av s3">OL<span class="lvl">19</span></div><span class="who">Olu</span><span class="w">79<small>wpm</small></span><div class="track"><i style="width:63%"></i></div></div>
             </div>
           </div>
         </div>
       </section>
-
-      <!-- SIDE: you. Personal numbers matter, but after the match. -->
-      <aside class="col side">
-        <div class="card">
-          <div class="sec"><i data-i="user"></i>Your race<span class="right"><span class="tag"><i data-i="medal"></i>fastest this round</span></span></div>
-          <div class="stats" style="grid-template-columns:1fr 1fr">
-            <div class="stat hero"><small>wpm</small><b>104</b></div>
-            <div class="stat"><small>accuracy</small><b>96.8%</b></div>
-            <div class="stat"><small>time</small><b>0:36</b></div>
-            <div class="stat"><small>errors</small><b>2</b></div>
-          </div>
-          <hr class="soft">
-          <div class="xp"><span class="lv">8</span><div style="flex:1"><div class="spread" style="font-size:var(--small);margin-bottom:6px"><span>Level 8</span><span class="accent">+300 XP</span></div><div class="bar"><i style="width:70%"></i><i style="left:70%;width:13%"></i></div></div></div>
-          <hr class="soft">
-          <button class="btn quiet" style="padding-left:0"><i data-i="film"></i>Watch replay<kbd>w</kbd></button>
-        </div>
-      </aside>
     </div>
 
     <footer class="actionbar">
       <button class="btn quiet"><i data-i="caretl"></i>Squad race<kbd>esc</kbd></button>
       <button class="btn"><i data-i="retry"></i>Rematch<kbd>r</kbd></button>
-      <div class="hints"><span><kbd>w</kbd> replay</span><span><kbd>x</kbd> leave squad</span></div>
+      <div class="hints"><span><kbd>q</kbd><kbd>e</kbd> round</span><span><kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd> player</span><span><kbd>x</kbd> leave squad</span></div>
       <div class="primary-slot">
-        <button class="btn primary"><i data-i="sword"></i>Match setup<kbd>enter</kbd></button>
+        <button class="btn primary"><i data-i="sword"></i>Match setup<kbd>s</kbd></button>
       </div>
     </footer>
   </main>
+
+  <!-- Player details: enter on a player row. Shows the selected round, or all rounds. -->
+  <div class="scrim">
+    <div class="dialog-card">
+      <div class="who"><div class="av s1">MA<span class="lvl">30</span></div><div><b>Marta</b><small>Team B · all rounds · fastest on her team</small></div><span class="tag" style="margin-left:auto"><i data-i="medal"></i>MVP</span></div>
+      <div class="stats">
+        <div class="stat hero"><small>wpm</small><b>100</b></div>
+        <div class="stat"><small>accuracy</small><b>97.4%</b></div>
+        <div class="stat"><small>errors</small><b>5</b></div>
+        <div class="stat"><small>raw wpm</small><b>106</b></div>
+        <div class="stat"><small>time</small><b>1:14</b></div>
+        <div class="stat"><small>consistency</small><b>88%</b></div>
+      </div>
+      <table class="perround">
+        <tr><th>round</th><th>wpm</th><th>accuracy</th><th>errors</th><th>time</th></tr>
+        <tr class="on"><td>R1</td><td>99</td><td>97.9%</td><td>2</td><td>0:38</td></tr>
+        <tr><td>R2</td><td>101</td><td>96.8%</td><td>3</td><td>0:36</td></tr>
+      </table>
+      <div class="note" style="margin-top:-8px"><kbd>j</kbd><kbd>k</kbd> pick a round · <kbd>w</kbd> watches its replay</div>
+      <div class="acts">
+        <button class="btn"><i data-i="user"></i>Profile<kbd>p</kbd></button>
+        <button class="btn"><i data-i="film"></i>Watch replay<kbd>w</kbd></button>
+        <span class="sp"></span>
+        <button class="btn quiet">Close<kbd>esc</kbd></button>
+      </div>
+    </div>
+  </div>
 </div>
 </body>
 </html>
