@@ -186,6 +186,8 @@ pub struct TypeFever {
     custom_team: u8,
     /// Match settings dialog on the custom setup page (leader).
     match_dialog: Option<custom_match::MatchDraft>,
+    /// Asking "leave?" (x): what you'd leave, e.g. "the lobby".
+    leave_dialog: Option<&'static str>,
     /// Casual lobby state (votes, rounds, chat).
     casual: CasualLobby,
     /// Level and progress (in %) last told to the squad.
@@ -252,7 +254,7 @@ impl TypeFever {
             Some("play" | "modes" | "multiplayer") => Screen::Play,
             Some("stats" | "compare") => Screen::Stats,
             Some("settings") => Screen::Settings,
-            Some("lobby" | "invite" | "casual" | "casual-solo") => Screen::Lobby,
+            Some("lobby" | "invite" | "casual" | "casual-solo" | "casual-leave") => Screen::Lobby,
             Some("squad" | "squad-home" | "home-friends") => Screen::Home,
             Some("squad-play" | "squad-multiplayer" | "solo-squad-menu") => Screen::Play,
             Some("custom" | "custom-settings") => Screen::Custom,
@@ -280,7 +282,7 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "home-friends" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-solo" | "casual-home" | "casual-results") => {
+            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "home-friends" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-solo" | "casual-leave" | "casual-home" | "casual-results") => {
                 Online::fake(&username)
             }
             Some(_) => Online::offline("Online play is off on test screens"),
@@ -352,6 +354,7 @@ impl TypeFever {
             custom_sel: 0,
             custom_team: 0,
             match_dialog: None,
+            leave_dialog: None,
             casual: CasualLobby::default(),
             level_sent: None,
             squad_open: false,
@@ -425,14 +428,73 @@ impl TypeFever {
         false
     }
 
-    /// Leave the lobby or squad you're in, after a second press.
-    pub(super) fn ask_leave_lobby(&mut self, now: f64) {
-        let what = if self.is_casual() { "the lobby" } else { "the squad" };
-        if self.confirm("leave", &format!("Press again to leave {what}."), now) {
-            self.squad_open = false;
-            self.custom_match = None;
-            self.round_over_at = None;
-            self.leave_lobby(now);
+    /// Leave the lobby or squad you're in: asks first, in a dialog.
+    pub(super) fn ask_leave_lobby(&mut self, _now: f64) {
+        let what = if self.in_custom_match() {
+            "the match and the squad"
+        } else if self.is_casual() {
+            "the lobby"
+        } else {
+            "the squad"
+        };
+        self.ui_sound(UiSound::Select, 0.9);
+        self.leave_dialog = Some(what);
+    }
+
+    /// The dialog said yes.
+    fn leave_now(&mut self, now: f64) {
+        self.leave_dialog = None;
+        self.squad_open = false;
+        self.custom_match = None;
+        self.round_over_at = None;
+        self.leave_lobby(now);
+    }
+
+    /// Keys while the leave dialog is open: enter or y leaves, esc or n stays.
+    fn leave_dialog_nav(&mut self, n: Nav, now: f64) {
+        match n {
+            Nav::Activate | Nav::Shortcut(egui::Key::Y, _) => self.leave_now(now),
+            Nav::Back | Nav::Shortcut(egui::Key::N, _) => {
+                self.leave_dialog = None;
+                self.ui_sound(UiSound::Back, 1.0);
+            }
+            _ => {}
+        }
+    }
+
+    fn leave_dialog_ui(&mut self, ctx: &egui::Context, now: f64) {
+        let Some(what) = self.leave_dialog else { return };
+        let pal = self.pal().clone();
+        let choice = std::cell::Cell::new(None);
+        let title = format!("Leave {what}?");
+        let closed = dialog(ctx, &pal, "leave", icon::SIGN_OUT, &title, 460.0, |ui| {
+            let line = if self.is_casual() {
+                "You can find a casual lobby again from Multiplayer."
+            } else {
+                "To race with them again, someone has to invite you back."
+            };
+            ui.label(egui::RichText::new(line).size(size::BODY).color(pal.text_dim.color()));
+        }, |ui| {
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if action_button(ui, &pal, icon::SIGN_OUT, "Leave", "enter", true).clicked() {
+                        choice.set(Some(true));
+                    }
+                    if action_button(ui, &pal, icon::X, "Stay", "esc", false).clicked() {
+                        choice.set(Some(false));
+                    }
+                });
+            });
+        });
+        match choice.get() {
+            Some(true) => self.leave_now(now),
+            Some(false) => {
+                self.leave_dialog = None;
+                self.ui_sound(UiSound::Back, 1.0);
+            }
+            None if closed => self.leave_dialog = None,
+            None => {}
         }
     }
 
@@ -529,6 +591,12 @@ impl TypeFever {
         }
 
         let navs = nav::collect(ctx);
+        if self.leave_dialog.is_some() {
+            for n in navs {
+                self.leave_dialog_nav(n, now);
+            }
+            return Vec::new();
+        }
         if self.squad_page_shown() {
             for n in navs {
                 self.squad_nav(n, now);
@@ -742,6 +810,7 @@ impl eframe::App for TypeFever {
         if self.squad_page_shown() {
             self.squad_dialogs(&ctx, now);
         }
+        self.leave_dialog_ui(&ctx, now);
         self.paint_toast(&ctx, now);
 
         // Typing and transitions need every frame; the slow background alone

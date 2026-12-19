@@ -89,13 +89,9 @@ impl TypeFever {
     }
 
     /// Leaving a custom match: the leader's next round would pull you back in,
-    /// so you leave the squad. The first press asks, a second within 2.5 s leaves.
+    /// so you leave the squad (after the leave dialog).
     pub(super) fn leave_custom_match(&mut self, now: f64) {
-        if self.confirm("leave", "Press x again to leave the match and the squad.", now) {
-            self.custom_match = None;
-            self.round_over_at = None;
-            self.leave_lobby(now);
-        }
+        self.ask_leave_lobby(now);
     }
 
     /// 0: next race, 1: retry the same text, 2: watch the replay. (Esc goes home.)
