@@ -1,6 +1,7 @@
 //! The squad dialog, invites and the public lobby screen.
 
 use super::*;
+use crate::widgets::GlassFrame;
 
 impl TypeFever {
     /// The lobby screen outside a lobby: connecting, or nothing to show yet.
@@ -82,7 +83,7 @@ impl TypeFever {
         let in_lobby = self.online.in_lobby();
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            widgets::card(&pal).inner_margin(Margin::same(24)).show(ui, |ui| {
+            widgets::card(&pal).inner_margin(Margin::same(24)).show_glass(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if let Some(why) = self.online.unavailable() {
                     ui.label(egui::RichText::new(format!("{}  Online play is off", icon::WIFI_SLASH)).size(size::TITLE).strong());
@@ -354,7 +355,7 @@ impl TypeFever {
         let hit = page_with_bar(ui, &pal, &bar, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let members_card = |ui: &mut egui::Ui, act: &mut Option<SquadAct>| {
-                    widgets::card(&pal).inner_margin(Margin::same(10)).show(ui, |ui| {
+                    widgets::card(&pal).inner_margin(Margin::same(10)).show_glass(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.add_space(8.0);
@@ -429,7 +430,7 @@ impl TypeFever {
                 };
                 let side = |ui: &mut egui::Ui, act: &mut Option<SquadAct>| {
                     // Squad code.
-                    widgets::card(&pal).inner_margin(Margin::same(18)).show(ui, |ui| {
+                    widgets::card(&pal).inner_margin(Margin::same(18)).show_glass(ui, |ui| {
                         ui.set_width(ui.available_width());
                         widgets::section_label(ui, &pal, icon::KEY, "Squad code");
                         match self.online.code().filter(|_| self.online.visibility() == Visibility::Friends) {
@@ -462,7 +463,7 @@ impl TypeFever {
                     });
                     ui.add_space(12.0);
                     // A few online friends to invite.
-                    widgets::card(&pal).inner_margin(Margin::same(18)).show(ui, |ui| {
+                    widgets::card(&pal).inner_margin(Margin::same(18)).show_glass(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             widgets::section_label(ui, &pal, icon::PAPER_PLANE_TILT, "Invite");

@@ -438,6 +438,11 @@ impl Online {
         self.visibility = Visibility::Public;
     }
 
+    /// Debug builds: everyone but you leaves the made-up lobby.
+    pub fn fake_alone(&mut self) {
+        self.members.truncate(1);
+    }
+
     /// Tell the lobby your level, progress to the next one and recent speed.
     pub fn set_level(&mut self, level: u32, progress: f32, recent: Option<f32>) {
         if let (Some(s), Some(l)) = (&self.steam, self.lobby) {

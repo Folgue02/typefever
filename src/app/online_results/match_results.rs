@@ -2,6 +2,7 @@
 //! round switch (q / e), then every player by team.
 
 use super::*;
+use crate::widgets::GlassFrame;
 
 impl TypeFever {
     /// The custom match results page is showing (rather than solo results).
@@ -106,7 +107,7 @@ impl TypeFever {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let narrow = ui.available_width() < size::NARROW;
                 // ---- score and round switch
-                widgets::card(&pal).inner_margin(Margin::same(18)).show(ui, |ui| {
+                widgets::card(&pal).inner_margin(Margin::same(18)).show_glass(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 64.0), Sense::hover());
                     let painter = ui.painter();
@@ -208,7 +209,7 @@ impl TypeFever {
                 // ---- players by team
                 let view_label = if view == 0 { "All rounds".to_string() } else { format!("Round {view}") };
                 let selected = self.results_view.player;
-                widgets::card(&pal).inner_margin(Margin::same(12)).show(ui, |ui| {
+                widgets::card(&pal).inner_margin(Margin::same(12)).show_glass(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.add_space(6.0);

@@ -4,6 +4,7 @@
 //! round of it.
 
 use super::*;
+use crate::widgets::GlassFrame;
 
 /// One ranked row.
 struct Ranked {
@@ -226,7 +227,7 @@ impl TypeFever {
                     ui.add_space(10.0);
                 }
                 // ---- standings
-                widgets::card(&pal).inner_margin(Margin::same(10)).show(ui, |ui| {
+                widgets::card(&pal).inner_margin(Margin::same(10)).show_glass(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if !narrow {
                         let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());

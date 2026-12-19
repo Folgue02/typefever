@@ -252,7 +252,7 @@ impl TypeFever {
             Some("play" | "modes" | "multiplayer") => Screen::Play,
             Some("stats" | "compare") => Screen::Stats,
             Some("settings") => Screen::Settings,
-            Some("lobby" | "invite" | "casual") => Screen::Lobby,
+            Some("lobby" | "invite" | "casual" | "casual-solo") => Screen::Lobby,
             Some("squad" | "squad-home") => Screen::Home,
             Some("squad-play" | "squad-multiplayer" | "solo-squad-menu") => Screen::Play,
             Some("custom" | "custom-settings") => Screen::Custom,
@@ -280,7 +280,7 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-home" | "casual-results") => {
+            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-solo" | "casual-home" | "casual-results") => {
                 Online::fake(&username)
             }
             Some(_) => Online::offline("Online play is off on test screens"),
@@ -614,6 +614,7 @@ impl TypeFever {
         if bg.animated && !self.settings.reduce_motion {
             self.bg_phase += dt * bg.speed * (0.3 + 0.7 * self.bg_calm);
         }
+        let glass = widgets::take_glass(ctx);
         let painter = ctx.layer_painter(egui::LayerId::background());
         background::paint(
             &painter,
@@ -622,6 +623,7 @@ impl TypeFever {
                 palette: &self.settings.palette,
                 phase: self.bg_phase,
                 intensity: bg.intensity * self.bg_calm,
+                glass: &glass,
             },
         );
     }

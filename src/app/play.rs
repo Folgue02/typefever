@@ -1,6 +1,7 @@
 //! Play menus: group tiles, mode lists and the details panel.
 
 use super::*;
+use crate::widgets::GlassFrame;
 
 impl TypeFever {
     /// Open a sub-menu on the Play screen.
@@ -182,7 +183,7 @@ impl TypeFever {
             let mut start_clicked = false;
             if stacked {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    widgets::card(&pal).inner_margin(Margin::same(14)).show(ui, |ui| {
+                    widgets::card(&pal).inner_margin(Margin::same(14)).show_glass(ui, |ui| {
                         ui.set_width(ui.available_width());
                         list(ui);
                     });
@@ -192,7 +193,7 @@ impl TypeFever {
             } else {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(Vec2::new(380.0, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        widgets::card(&pal).inner_margin(Margin::same(14)).show(ui, |ui| {
+                        widgets::card(&pal).inner_margin(Margin::same(14)).show_glass(ui, |ui| {
                             ui.set_min_size(Vec2::new(ui.available_width(), height - 28.0));
                             list(ui);
                         });
@@ -228,7 +229,7 @@ impl TypeFever {
 /// `squad`: for squad races, (you lead, leader's name, racers).
 pub(super) fn entry_panel(ui: &mut egui::Ui, pal: &Palette, entry: Entry, history: &History, height: f32, squad: Option<(bool, &str, usize)>) -> bool {
     let mut start = false;
-    widgets::card(pal).inner_margin(Margin::same(24)).show(ui, |ui| {
+    widgets::card(pal).inner_margin(Margin::same(24)).show_glass(ui, |ui| {
         ui.set_min_size(Vec2::new(ui.available_width(), height - 48.0));
 
         // Header: big icon, name, status.
@@ -380,8 +381,8 @@ pub(super) fn group_tiles(ui: &mut egui::Ui, pal: &Palette, entries: &[Entry], s
         let ctx = ui.ctx();
         let t = ctx.animate_bool_with_time(egui::Id::unique(("play_tile_sel", group.label())), i == selected && !off, 0.15);
         let hover = ctx.animate_bool_with_time(egui::Id::unique(("play_tile_hover", group.label())), resp.hovered() && !off, 0.1);
+        widgets::paint_glass(ui, rect, size::CARD_RADIUS as f32, pal);
         let painter = ui.painter();
-        painter.rect(rect, size::CARD_RADIUS as f32, pal.card.alpha(0.85), Stroke::new(1.0, pal.text.alpha(0.06)), StrokeKind::Inside);
         widgets::highlight(painter, rect, size::CARD_RADIUS as f32, hover, t, pal);
 
         let modes = group.entries();

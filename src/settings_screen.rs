@@ -10,6 +10,7 @@ use eframe::egui::{
     self, Align2, FontId, Key, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 use egui_phosphor::bold as icon;
+use crate::widgets::GlassFrame;
 
 use crate::fonts::FontLibrary;
 use crate::nav::Nav;
@@ -288,7 +289,7 @@ impl SettingsScreen {
         let (card, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
         let radius = size::CARD_RADIUS as f32;
         let painter = ui.painter().clone();
-        painter.rect(card, radius, pal.card.alpha(0.86), Stroke::NONE, StrokeKind::Inside);
+        widgets::paint_glass(ui, card, radius, &pal);
         let pad = if narrow { 8.0 } else { 14.0 };
         let strip = Rect::from_min_max(card.min, Pos2::new(card.left() + sidebar_w + 2.0 * pad, card.bottom()));
         // Only the card's own (left) corners are rounded on the strip.
@@ -748,7 +749,7 @@ impl SettingsScreen {
                 *target = chosen.clone();
             }
         if picker.row == Row::RaceFont {
-            widgets::card(pal).inner_margin(Margin::same(12)).show(ui, |ui| {
+            widgets::card(pal).inner_margin(Margin::same(12)).show_glass(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
                     egui::RichText::new("The quick brown fox jumps over the lazy dog. 0123456789")
