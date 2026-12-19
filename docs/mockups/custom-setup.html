@@ -44,6 +44,9 @@
   .stepper.focus .val { border-bottom: 2px solid var(--accent); }
   .setting .seg.block { margin-top: var(--s2); }
   .setting .hint { color: var(--dim); font-size: var(--caption); margin-top: var(--s2); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .settings .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s5); }
+  .teams .team { min-height: 260px; }
+  @container app (max-width: 860px) { .teams .team { min-height: 0; } }
 </style>
 </head>
 <body>
@@ -69,12 +72,12 @@
         <div class="page-sub">Two teams type the same text. The higher <b>team average</b> takes the round.</div>
       </div>
       <div class="head-aside">
-        <span class="tag muted" style="font-size:var(--small);padding:4px 10px"><i data-i="flag"></i>Classic race · Best of 5 · 50 s grace</span>
+        <button class="btn"><i data-i="flag"></i>Classic race · Best of 5 · 50 s grace<kbd>s</kbd></button>
       </div>
     </div>
 
-    <div class="grid">
-      <!-- MAIN: the teams, with how even they are -->
+    <div class="grid single">
+      <!-- The teams get the whole page; settings live in a dialog (s)., with how even they are -->
       <section class="col">
         <div class="card" style="padding:12px 16px">
           <div class="balance"><span>Team A <b>94</b></span><div class="meter"></div><span><b>103</b> Team B</span><span class="narrow-hide">· recent average wpm · fairly even</span></div>
@@ -96,9 +99,23 @@
         <div class="note" style="padding:0 4px">kenji is in a solo race. They join from the next round if they finish in time.</div>
       </section>
 
-      <!-- SIDE: the match settings, as choices (not buttons) -->
-      <aside class="col side">
-        <div class="card">
+    </div>
+
+    <footer class="actionbar">
+      <button class="btn quiet"><i data-i="caretl"></i>Squad race<kbd>esc</kbd></button>
+      <button class="btn"><i data-i="shuffle"></i>Shuffle teams<kbd>t</kbd></button>
+      <div class="hints"><span><kbd>j</kbd><kbd>k</kbd> player</span><span><kbd>shift</kbd>+<kbd>h</kbd><kbd>l</kbd> move to team</span></div>
+      <div class="primary-slot">
+        <button class="btn primary"><i data-i="play"></i>Start match<kbd>enter</kbd></button>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Match settings: s opens it, enter saves, esc cancels. -->
+  <div class="scrim">
+    <div class="dialog-card settings">
+      <div class="dhead"><i data-i="gear"></i>Match settings</div>
+
           <div class="setting modes">
             <div class="sec"><i data-i="flag"></i>Mode<span class="right"><kbd>m</kbd></span></div>
             <div class="opt on"><span class="radio"></span><i class="glyph" data-i="flag"></i><div class="txt"><b>Classic race</b></div></div>
@@ -122,19 +139,9 @@
               <div class="stepper"><button><i data-i="minus"></i></button><span class="val">50<small>s</small></span><button><i data-i="plus"></i></button></div>
             </div>
           </div>
-        </div>
-      </aside>
+      <div class="acts"><span class="sp"></span><button class="btn quiet">Cancel<kbd>esc</kbd></button><button class="btn primary"><i data-i="check"></i>Save<kbd>enter</kbd></button></div>
     </div>
-
-    <footer class="actionbar">
-      <button class="btn quiet"><i data-i="caretl"></i>Squad race<kbd>esc</kbd></button>
-      <button class="btn"><i data-i="shuffle"></i>Shuffle teams<kbd>s</kbd></button>
-      <div class="hints"><span><kbd>j</kbd><kbd>k</kbd> player</span><span><kbd>shift</kbd>+<kbd>h</kbd><kbd>l</kbd> move to team</span></div>
-      <div class="primary-slot">
-        <button class="btn primary"><i data-i="play"></i>Start match<kbd>enter</kbd></button>
-      </div>
-    </footer>
-  </main>
+  </div>
 </div>
 </body>
 </html>

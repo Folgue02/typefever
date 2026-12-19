@@ -312,3 +312,13 @@ hr.soft { border: 0; height: 1px; background: rgb(236 238 243 / 6%); margin: var
 @container app (max-width: 640px) { .squadcard .slot, .squadcard .divider { display: none; } }
 @container app (max-width: 520px) { .squadcard .me .who, .squadcard .me .rank { display: none; } .squadcard { padding: 6px; } }
 @container app (max-width: 860px) { .topbar { height: 88px; } }
+
+/* ---------- dialog: over the page, scrim behind. ?dialog shows it. ---------- */
+.app { position: relative; }
+.scrim { position: absolute; inset: 0; z-index: 5; background: rgb(5 11 14 / 65%); backdrop-filter: blur(2px); display: none; place-items: center; padding: var(--gutter); }
+body.dialog .scrim { display: grid; }
+.dialog-card { width: min(560px, 100%); background: var(--card); border: 1px solid rgb(236 238 243 / 8%); border-radius: var(--card-radius); padding: var(--s5); display: flex; flex-direction: column; gap: var(--s4); box-shadow: 0 20px 60px rgb(0 0 0 / 50%); }
+.dialog-card .dhead { display: flex; align-items: center; gap: var(--s3); font-size: var(--heading); }
+.dialog-card .dhead .i { color: var(--accent); }
+.dialog-card .acts { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+.dialog-card .acts .sp { flex: 1; }

@@ -92,4 +92,5 @@ document.addEventListener("DOMContentLoaded", () => {
   background();
   glyphs();
   keycaps();
+  if (new URLSearchParams(location.search).has("dialog")) document.body.classList.add("dialog");
 });
