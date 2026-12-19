@@ -50,7 +50,9 @@ impl TypeFever {
                 (icon::LIST, if self.stats_screen.showing_all() { "Latest races" } else { "All races" }, "a"),
             ],
             hints: vec![("q e", "mode"), ("j k", "race"), ("enter", "details")],
-            primary: Some((icon::USERS, if comparing { "Stop comparing" } else { "Compare" }, "/")),
+            // Narrow: the secondary buttons are icons only, and so is this,
+            // or it covers them.
+            primary: Some((icon::USERS, if narrow { "" } else if comparing { "Stop comparing" } else { "Compare" }, "/")),
             quiet_primary: true,
             ..Default::default()
         };
@@ -83,7 +85,8 @@ impl TypeFever {
                 |ui| {
                     if recorded {
                         ui.add_space(12.0);
-                        ui.horizontal(|ui| {
+                        // Wraps: two buttons don't fit side by side on narrow windows.
+                        ui.horizontal_wrapped(|ui| {
                             if action_button(ui, &pal, icon::FILM_STRIP, "Watch replay", "w", false).clicked() {
                                 out.replay = Some((ts, number));
                             }
