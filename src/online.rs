@@ -875,7 +875,7 @@ impl Drop for Online {
 }
 
 /// "+connect_lobby 1234" from Steam's "Join game".
-fn parse_connect(connect: &str) -> Option<LobbyId> {
+pub fn parse_connect(connect: &str) -> Option<LobbyId> {
     let mut parts = connect.split_whitespace();
     (parts.next()? == "+connect_lobby").then_some(())?;
     parts.next()?.parse().ok().map(LobbyId::from_raw)
@@ -910,6 +910,3 @@ pub fn decode_code(code: &str) -> Option<u64> {
     }
     any.then_some(id)
 }
-
-#[cfg(test)]
-mod tests;

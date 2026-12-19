@@ -1,5 +1,8 @@
-use super::*;
-use crate::history::RaceRecord;
+use typefever::replay::*;
+use std::collections::BTreeSet;
+use typefever::history::History;
+use typefever::race::Race;
+use typefever::history::RaceRecord;
 
 fn rec(ts: u64, wpm: f64, mode: &str) -> RaceRecord {
     RaceRecord { timestamp: ts, passage: 0, wpm, accuracy: 1.0, seconds: 10.0, mode: mode.into(), place: None }

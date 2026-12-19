@@ -359,3 +359,9 @@ fn synth(v: &Voice) -> StaticSoundData {
         slice: None,
     }
 }
+
+impl Default for Sfx {
+    fn default() -> Self {
+        Self::new()
+    }
+}

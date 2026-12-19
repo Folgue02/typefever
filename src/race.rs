@@ -45,8 +45,8 @@ pub struct Race {
     keystrokes: u32,
     errors: u32,
     /// Expected character -> times it was mistyped.
-    missed: BTreeMap<char, u32>,
-    samples: Vec<Sample>,
+    pub missed: BTreeMap<char, u32>,
+    pub samples: Vec<Sample>,
     /// Timed modes end when this many seconds have passed.
     time_limit: Option<f64>,
     /// Every input that changed the race, for replays and ghosts.
@@ -318,6 +318,3 @@ impl Race {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

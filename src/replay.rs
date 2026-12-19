@@ -180,7 +180,7 @@ impl ReplayStore {
 
 /// Timestamps to keep: the latest `KEEP_LATEST` races, and each mode's
 /// fastest race among those that have a replay.
-fn keep_set(history: &History, have: &BTreeSet<u64>) -> BTreeSet<u64> {
+pub fn keep_set(history: &History, have: &BTreeSet<u64>) -> BTreeSet<u64> {
     let mut keep: BTreeSet<u64> = history.records.iter().rev().take(KEEP_LATEST).map(|r| r.timestamp).collect();
     let mut modes: Vec<&str> = history.records.iter().map(|r| r.mode.as_str()).collect();
     modes.sort_unstable();
@@ -228,6 +228,3 @@ pub fn demo(text: &str, name: &str, wpm: f64) -> Replay {
         inputs: r.inputs,
     }
 }
-
-#[cfg(test)]
-mod tests;

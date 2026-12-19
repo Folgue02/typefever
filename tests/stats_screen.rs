@@ -1,4 +1,4 @@
-use super::date;
+use typefever::stats_screen::date;
 
 #[test]
 fn dates() {

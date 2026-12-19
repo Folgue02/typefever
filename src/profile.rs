@@ -133,7 +133,7 @@ fn mode_stats(mode: &str, records: &[&RaceRecord]) -> ModeStats {
 }
 
 /// Longest run of consecutive days with at least one race.
-fn longest_streak(records: &[RaceRecord]) -> usize {
+pub fn longest_streak(records: &[RaceRecord]) -> usize {
     let mut days: Vec<u64> = records.iter().map(|r| r.timestamp / 86_400).collect();
     days.sort_unstable();
     days.dedup();
@@ -249,6 +249,3 @@ pub fn dev_rival(p: &Profile) -> Profile {
     r.xp *= 2.0;
     r
 }
-
-#[cfg(test)]
-mod tests;

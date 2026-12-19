@@ -610,6 +610,3 @@ pub fn date(ts: u64) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     format!("{} {day}, {year}", MONTHS[(month - 1) as usize])
 }
-
-#[cfg(test)]
-mod tests;

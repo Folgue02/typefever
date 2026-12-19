@@ -1,0 +1,21 @@
+//! typefever, a competitive typing game. The game is this library;
+//! `main.rs` only opens the window. Tests live in `tests/`.
+
+pub mod app;
+pub mod background;
+pub mod casual;
+pub mod custom;
+pub mod fonts;
+pub mod history;
+pub mod modes;
+pub mod nav;
+pub mod online;
+pub mod profile;
+pub mod race;
+pub mod ranking;
+pub mod replay;
+pub mod settings;
+pub mod settings_screen;
+pub mod sound;
+pub mod stats_screen;
+pub mod widgets;
