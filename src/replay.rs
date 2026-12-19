@@ -54,7 +54,10 @@ impl Replay {
                 mistakes.push(t);
             }
         }
-        race.tick(self.seconds);
+        // The clock starts at the first keystroke, so a timed race ends
+        // `seconds` after it, not after zero.
+        let start = self.inputs.first().map_or(0.0, |i| i.t());
+        race.tick(start + self.seconds + 0.001);
         let samples = race.result().map(|r| r.samples).unwrap_or_default();
         (samples, mistakes)
     }

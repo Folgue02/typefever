@@ -14,7 +14,7 @@ use egui_kittest::Harness;
 use typefever::app::TypeFever;
 
 const ALL: &[&str] = &[
-    "home", "home-friends", "play", "multiplayer", "race", "results", "stats", "compare", "settings",
+    "home", "home-friends", "play", "multiplayer", "race", "results", "stats", "compare", "stats-race", "settings",
     "squad", "squad-home", "squad-play", "custom", "custom-settings", "custom-results", "custom-details",
     "casual", "casual-solo", "casual-leave", "casual-home", "casual-results",
 ];

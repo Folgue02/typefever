@@ -13,21 +13,92 @@ impl TypeFever {
                 self.compare_with = Some(crate::profile::dev_rival(&self.profile));
             }
         }
-        ui.add_space(12.0);
-        let mut crumbs = vec![(icon::HOUSE, "Home"), (icon::CHART_LINE_UP, "Stats")];
-        if let Some(o) = &self.compare_with {
-            crumbs.push((icon::USER, o.name.as_str()));
-        }
-        if breadcrumbs(ui, &pal, &crumbs, "home") == Some(0) {
-            self.go_home(now);
-        }
-        ui.add_space(20.0);
         let now_unix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
+        let mut out = self.stats_screen.handle(nav, &self.profile);
         let picture = |id: Option<u64>| id.and_then(|id| self.avatars.get(&id)).map(|t| t.id());
         let pictures = [picture(Some(self.online.me()).filter(|&id| id != 0)), picture(self.compare_id.filter(|_| self.compare_with.is_some()))];
-        let out = self.stats_screen.ui(ui, &pal, &self.profile, self.compare_with.as_ref(), pictures, self.replays.timestamps(), nav, now_unix);
+
+        ui.add_space(12.0);
+        let narrow = ui.available_width() < size::NARROW;
+        let title = self.compare_with.as_ref().map_or("Stats".to_string(), |o| format!("You vs {}", o.name));
+        let mut crumbs = vec![(icon::HOUSE, "Home")];
+        if self.compare_with.is_some() {
+            crumbs.push((icon::CHART_LINE_UP, "Stats"));
+        }
+        crumbs.push((icon::CHART_LINE_UP, title.as_str()));
+        let status = crate::stats_screen::status_line(&self.profile);
+        let (screen, profile) = (&mut self.stats_screen, &self.profile);
+        let mut switched = false;
+        let crumb = page_header(ui, &pal, &crumbs, &status, |ui| switched = screen.mode_switch(ui, &pal, profile, narrow));
+        if switched {
+            out.sounds.push(UiSound::Move);
+        }
+        match crumb {
+            Some(0) => out.back = true,
+            // "Stats" while comparing: just your own stats.
+            Some(1) => out.compare = true,
+            _ => {}
+        }
+
+        let comparing = self.compare_with.is_some();
+        let bar = Bar {
+            back: Some((icon::CARET_LEFT, "Home", "esc")),
+            secondary: vec![
+                (icon::DOWNLOAD_SIMPLE, "Export history", "s"),
+                (icon::LIST, if self.stats_screen.showing_all() { "Latest races" } else { "All races" }, "a"),
+            ],
+            hints: vec![("q e", "mode"), ("j k", "race"), ("enter", "details")],
+            primary: Some((icon::USERS, if comparing { "Stop comparing" } else { "Compare" }, "/")),
+            quiet_primary: true,
+            ..Default::default()
+        };
+        let (screen, profile, other) = (&mut self.stats_screen, &self.profile, self.compare_with.as_ref());
+        match page_with_bar(ui, &pal, &bar, |ui| screen.body(ui, &pal, profile, other, pictures, now_unix, &mut out)) {
+            Some(BarHit::Back) => out.back = true,
+            Some(BarHit::Secondary(0)) => out.export = true,
+            Some(BarHit::Secondary(_)) => {
+                screen.toggle_all();
+                out.sounds.push(UiSound::Select);
+            }
+            Some(BarHit::Primary) => out.compare = true,
+            None => {}
+        }
+
+        // Race details.
+        if screen.details_open
+            && let (Some((glyph, title)), Some((ts, number, recorded))) = (screen.details_title(profile), screen.details_race(profile, &self.replays))
+        {
+            let replays = &self.replays;
+            let ctx = ui.ctx().clone();
+            let closed = dialog(
+                &ctx,
+                &pal,
+                "race_details",
+                glyph,
+                &title,
+                560.0,
+                |ui| screen.details_body(ui, &pal, profile, replays, now_unix),
+                |ui| {
+                    if recorded {
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if action_button(ui, &pal, icon::FILM_STRIP, "Watch replay", "w", false).clicked() {
+                                out.replay = Some((ts, number));
+                            }
+                            if action_button(ui, &pal, icon::GHOST, "Race this ghost", "g", false).clicked() {
+                                out.ghost = Some(ts);
+                            }
+                        });
+                    }
+                },
+            );
+            if closed {
+                screen.details_open = false;
+            }
+        }
+
         for s in out.sounds {
             self.ui_sound(s, 1.0);
         }
@@ -35,8 +106,18 @@ impl TypeFever {
             self.ui_sound(UiSound::Back, 0.9);
             self.toast(&t, now);
         }
+        if out.compare {
+            if self.compare_with.take().is_some() {
+                self.ui_sound(UiSound::Back, 0.9);
+            } else {
+                self.toast("To compare, open a friend's profile: from Home or your squad.", now);
+            }
+        }
         if out.export {
             self.export_history(now);
+        }
+        if out.replay.is_some() || out.ghost.is_some() {
+            self.stats_screen.details_open = false;
         }
         if let Some((ts, number)) = out.replay {
             self.open_replay(ts, Some(number), now);

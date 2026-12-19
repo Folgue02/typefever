@@ -52,3 +52,15 @@ fn playhead_matches_a_full_run_and_can_go_back() {
     p.seek(&replay, 0.1);
     assert_eq!(p.race.typed_len(), 1);
 }
+
+#[test]
+fn timed_replays_have_a_speed_curve() {
+    let mut replay = demo("the quick brown fox jumps over the lazy dog and keeps on running far away", "me", 80.0);
+    // A 5 second sprint whose first key came late.
+    replay.time_limit = Some(5.0);
+    replay.seconds = 5.0;
+    let late = 700;
+    replay.inputs = replay.inputs.iter().map(|i| typefever::race::Input(i.0 + late, i.1)).filter(|i| i.0 < 5000 + late).collect();
+    let (samples, _) = replay.analyse();
+    assert!(samples.len() >= 4, "got {} samples", samples.len());
+}

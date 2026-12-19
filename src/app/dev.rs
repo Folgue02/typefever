@@ -11,6 +11,7 @@ impl TypeFever {
         }
         let text = self.passages[self.passage].clone();
         match screen {
+            Some("stats-race") => self.stats_screen.open_details(1),
             Some("replay") => {
                 let replay = crate::replay::demo(&text, &self.username, 92.0);
                 let (samples, mistakes) = replay.analyse();
