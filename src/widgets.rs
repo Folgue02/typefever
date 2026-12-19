@@ -198,7 +198,8 @@ pub fn keycaps(painter: &egui::Painter, pos: Pos2, align: Align2, keys: &str, pa
             parts.push(Part::Sep("+"));
         }
     }
-    let text_color = if accent { pal.background.color() } else { pal.text.color().gamma_multiply(0.85) };
+    // On the filled primary button the caps stay dark keys, so they read as keys.
+    let text_color = if accent { pal.text.color() } else { pal.text.color().gamma_multiply(0.85) };
     let sep_color = if accent { pal.background.alpha(0.8) } else { pal.text_dim.color() };
     // Measure.
     let mut layouts = Vec::new();
@@ -220,7 +221,7 @@ pub fn keycaps(painter: &egui::Painter, pos: Pos2, align: Align2, keys: &str, pa
     }
     let rect = align.anchor_size(pos, Vec2::new(width, CAP_H));
     let (face, lip) = if accent {
-        (pal.accent.color().lerp_to_gamma(Color32::WHITE, 0.25), pal.accent.color().lerp_to_gamma(Color32::BLACK, 0.35))
+        (pal.background.color().lerp_to_gamma(pal.text.color(), 0.1), pal.background.color().lerp_to_gamma(Color32::BLACK, 0.6))
     } else {
         let face = pal.card.color().lerp_to_gamma(pal.text.color(), 0.16);
         (face, pal.card.color().lerp_to_gamma(Color32::BLACK, 0.45))
