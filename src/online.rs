@@ -863,6 +863,7 @@ impl Online {
             let member = self.members.iter().any(|x| x.id == from);
             let friend = !member && s.client.friends().get_friend(SteamId::from_raw(from)).has_friend(steamworks::FriendFlags::IMMEDIATE);
             if !member && !friend {
+                eprintln!("typefever: dropped a message from {from} (not in the lobby, not a friend)");
                 continue;
             }
             if let Ok(msg) = serde_json::from_slice::<Msg>(&data) {
