@@ -218,6 +218,9 @@ pub(super) struct Bar<'a> {
     pub(super) status: String,
     /// The one filled button.
     pub(super) primary: Option<(&'a str, &'a str, &'a str)>,
+    /// Draw the primary as a normal (unfilled) button: the page's main
+    /// action isn't one you'd take by default.
+    pub(super) quiet_primary: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -282,7 +285,7 @@ fn action_bar(ui: &mut egui::Ui, pal: &Palette, bar: &Bar) -> Option<BarHit> {
         // Right side: the primary button, then the status before it.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some((glyph, label, key)) = bar.primary
-                && action_button(ui, pal, glyph, label, key, true).clicked()
+                && action_button(ui, pal, glyph, label, key, !bar.quiet_primary).clicked()
             {
                 hit = Some(BarHit::Primary);
             }

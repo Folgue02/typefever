@@ -252,7 +252,7 @@ impl TypeFever {
         let screen = match dev_screen.as_deref() {
             Some("race") => Screen::Racing,
             Some("play" | "modes" | "multiplayer") => Screen::Play,
-            Some("stats" | "compare") => Screen::Stats,
+            Some("stats" | "compare" | "stats-race") => Screen::Stats,
             Some("settings") => Screen::Settings,
             Some("lobby" | "invite" | "casual" | "casual-solo" | "casual-leave") => Screen::Lobby,
             Some("squad" | "squad-home" | "home-friends") => Screen::Home,
