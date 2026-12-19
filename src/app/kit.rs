@@ -78,7 +78,7 @@ pub(super) fn action_button(ui: &mut egui::Ui, pal: &Palette, glyph: &str, label
     let text_color = if primary { pal.background.color() } else { pal.text.color() };
     let galley = ui
         .painter()
-        .layout_no_wrap(format!("{glyph}  {label}"), FontId::proportional(size::BODY + 1.0), text_color);
+        .layout_no_wrap(format!("{glyph}  {label}").trim_end().to_string(), FontId::proportional(size::BODY + 1.0), text_color);
     let key_w = if key.is_empty() { -8.0 } else { widgets::keycaps_width(ui.painter(), key, pal) };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + key_w + 38.0, size::ROW_SMALL + 4.0), Sense::click());
     let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() && ui.is_enabled(), 0.1);

@@ -412,18 +412,19 @@ impl StatsScreen {
                 // theirs), races; the name gets what's left.
                 let y = rect.center().y;
                 let best_x = rect.right() - 12.0;
-                let avg_x = best_x - if theirs.is_some() { 92.0 } else { 64.0 };
-                let races_x = avg_x - 66.0;
+                let avg_x = best_x - if theirs.is_some() { 80.0 } else { 64.0 };
+                let races_x = avg_x - if theirs.is_some() { 48.0 } else { 66.0 };
                 let num = |x: f32, s: String| painter.text(Pos2::new(x, y), Align2::RIGHT_CENTER, s, body.clone(), dim);
                 num(best_x, format!("{:.0}", m.best_wpm));
-                num(avg_x, format!("{:.1}", m.avg_wpm));
+                // Comparing: whole numbers, so the gap fits beside them.
+                num(avg_x, if theirs.is_some() { format!("{:.0}", m.avg_wpm) } else { format!("{:.1}", m.avg_wpm) });
                 num(races_x, m.races.to_string());
                 if let Some(t) = theirs {
                     let d = m.avg_wpm - t.avg_wpm;
                     let s = if d.abs() <= 0.05 { "=".to_string() } else { format!("{}{:.0}", if d > 0.0 { "+" } else { "−" }, d.abs()) };
                     painter.text(Pos2::new(avg_x + 5.0, y + 1.0), Align2::LEFT_CENTER, s, FontId::proportional(size::CAPTION), delta_color(pal, d));
                 }
-                let name_w = races_x - 28.0 - x.right() - 10.0;
+                let name_w = races_x - 22.0 - x.right() - 10.0;
                 let g = widgets::elided(painter, short_label(&m.mode), body.clone(), dim, name_w.max(20.0));
                 painter.galley(Pos2::new(x.right() + 10.0, y - g.size().y / 2.0), g, dim);
                 if widgets::hover_started(ui.ctx(), &resp) {
