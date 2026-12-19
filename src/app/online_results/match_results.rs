@@ -171,6 +171,7 @@ impl TypeFever {
                         let (row, _) = ui.allocate_exact_size(Vec2::new(total.max(ui.available_width()), 36.0), Sense::hover());
                         let mut x = row.center().x - total / 2.0;
                         x = x.max(row.left());
+                        widgets::text_guard(ui, Rect::from_min_size(Pos2::new(x, row.top()), Vec2::new(total, row.height())));
                         key_badge(ui.painter(), Pos2::new(x, row.center().y), Align2::LEFT_CENTER, "q", &pal);
                         x += cap_w + 10.0;
                         for (i, ((label, nums, color, live), w)) in pips.iter().zip(&widths).enumerate() {

@@ -187,6 +187,7 @@ impl TypeFever {
                 if casual {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(Vec2::new(widgets::keycaps_width(ui.painter(), "q", &pal), 30.0), Sense::hover());
+                        let switch_start = r.left();
                         key_badge(ui.painter(), r.left_center(), Align2::LEFT_CENTER, "q", &pal);
                         let mut labels: Vec<(String, String, bool)> = vec![("This set".into(), format!("{current} round{}", if current == 1 { "" } else { "s" }), true)];
                         for v in 1..=casual::ROUNDS as usize {
@@ -217,6 +218,7 @@ impl TypeFever {
                             }
                         }
                         let (r, _) = ui.allocate_exact_size(Vec2::new(widgets::keycaps_width(ui.painter(), "e", &pal), 30.0), Sense::hover());
+                        widgets::text_guard(ui, Rect::from_min_max(Pos2::new(switch_start, r.top()), r.max));
                         key_badge(ui.painter(), r.left_center(), Align2::LEFT_CENTER, "e", &pal);
                         if !narrow && still > 0 && view == current {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
