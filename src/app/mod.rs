@@ -518,7 +518,7 @@ impl TypeFever {
         }
 
         let navs = nav::collect(ctx);
-        if self.squad_open {
+        if self.squad_page_shown() {
             for n in navs {
                 self.squad_nav(n, now);
             }
@@ -684,6 +684,7 @@ impl eframe::App for TypeFever {
                 ui.multiply_opacity(alpha);
                 let rect = ui.available_rect_before_wrap().translate(offset);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| match self.screen {
+                    _ if self.squad_page_shown() => centered(ui, PAGE_WIDTH, |ui| self.squad_page(ui, now)),
                     Screen::Home => centered(ui, PAGE_WIDTH, |ui| self.home_screen(ui, now)),
                     Screen::Play => centered(ui, PAGE_WIDTH, |ui| self.play_screen(ui, now)),
                     Screen::Racing => centered(ui, CONTENT_WIDTH, |ui| self.race_screen(ui, now)),
@@ -718,12 +719,11 @@ impl eframe::App for TypeFever {
         if let Some(text) = self.copy_text.take() {
             ctx.copy_text(text);
         }
-        if self.squad_open {
-            if matches!(self.screen, Screen::Racing) {
-                self.squad_open = false;
-            } else {
-                self.squad_dialog(&ctx, now);
-            }
+        if self.squad_open && matches!(self.screen, Screen::Racing) {
+            self.squad_open = false;
+        }
+        if self.squad_page_shown() {
+            self.squad_dialogs(&ctx, now);
         }
         self.paint_toast(&ctx, now);
 

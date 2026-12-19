@@ -23,8 +23,14 @@ pub mod size {
     pub const HEADING: f32 = 18.0;
     /// Screen and card titles.
     pub const TITLE: f32 = 22.0;
-    /// Breadcrumb trail above a screen.
-    pub const CRUMB: f32 = 28.0;
+    /// Breadcrumb trail above a page title.
+    pub const CRUMB: f32 = 13.0;
+    /// Page titles.
+    pub const PAGE_TITLE: f32 = 28.0;
+    /// Below this width pages stack their side panel (one breakpoint for all).
+    pub const NARROW: f32 = 860.0;
+    /// Side panel width on wide pages.
+    pub const SIDE: f32 = 340.0;
     /// Big numbers.
     pub const DISPLAY: f32 = 38.0;
     /// Icons next to labels.
@@ -80,18 +86,131 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, glyph: &str, size: f32, c
 
 /// Small keyboard-key badge, e.g. `r` or `ctrl ,`.
 pub fn key_badge(painter: &egui::Painter, pos: Pos2, align: Align2, key: &str, pal: &Palette) -> Rect {
-    let galley = painter.layout_no_wrap(key.to_string(), FontId::monospace(size::CAPTION - 1.0), pal.text_dim.color());
-    let size = galley.size() + Vec2::new(10.0, 4.0);
-    let rect = align.anchor_size(pos, size);
-    painter.rect(
-        rect,
-        5.0,
-        pal.background.alpha(0.6),
-        Stroke::new(1.0, pal.text_dim.alpha(0.35)),
-        StrokeKind::Inside,
-    );
-    painter.galley(rect.min + Vec2::new(5.0, 2.0), galley, pal.text_dim.color());
+    keycaps(painter, pos, align, key, pal, false)
+}
+
+/// Height of a keycap, lip included.
+pub const CAP_H: f32 = 20.0;
+const CAP_LIP: f32 = 3.0;
+
+/// One cap's label: a word or a Phosphor glyph, and how wide the cap is.
+fn cap_label(token: &str) -> (&str, bool, f32) {
+    // (label, is_glyph, minimum width)
+    match token {
+        "enter" | "↵" | "return" => (icon::ARROW_ELBOW_DOWN_LEFT, true, 30.0),
+        "tab" => (icon::ARROW_LINE_RIGHT, true, 24.0),
+        "shift" | "⇧" => (icon::ARROW_FAT_UP, true, 22.0),
+        "backspace" | "⌫" => (icon::BACKSPACE, true, 24.0),
+        "left" | "←" => (icon::ARROW_LEFT, true, 20.0),
+        "right" | "→" => (icon::ARROW_RIGHT, true, 20.0),
+        "up" | "↑" => (icon::ARROW_UP, true, 20.0),
+        "down" | "↓" => (icon::ARROW_DOWN, true, 20.0),
+        "space" => ("", false, 46.0),
+        other => (other, false, 20.0),
+    }
+}
+
+/// Raised keycaps for a key or a combo: one cap per key, separated by spaces
+/// in `keys` ("j k", "ctrl ,", "shift l", "1-3" for a range). Modifiers get a
+/// "+" after them. `accent` draws the caps for the filled primary button.
+pub fn keycaps(painter: &egui::Painter, pos: Pos2, align: Align2, keys: &str, pal: &Palette, accent: bool) -> Rect {
+    enum Part<'a> {
+        Cap(&'a str, bool, f32),
+        Sep(&'static str),
+    }
+    let font = FontId::monospace(size::CAPTION - 1.0);
+    let glyph_font = FontId::proportional(size::CAPTION + 1.0);
+    let mut parts = Vec::new();
+    for (n, token) in keys.split_whitespace().enumerate() {
+        if n > 0 && !matches!(parts.last(), Some(Part::Sep(_))) {
+            parts.push(Part::Sep(""));
+        }
+        // "1-3": two caps with a dash.
+        if let Some((a, b)) = token.split_once('-').filter(|(a, b)| !a.is_empty() && !b.is_empty()) {
+            let (la, ga, wa) = cap_label(a);
+            let (lb, gb, wb) = cap_label(b);
+            parts.push(Part::Cap(la, ga, wa));
+            parts.push(Part::Sep("–"));
+            parts.push(Part::Cap(lb, gb, wb));
+            continue;
+        }
+        let (l, g, w) = cap_label(token);
+        parts.push(Part::Cap(l, g, w));
+        if matches!(token, "ctrl" | "alt" | "shift" | "cmd") && keys.split_whitespace().count() > n + 1 {
+            parts.push(Part::Sep("+"));
+        }
+    }
+    let text_color = if accent { pal.background.color() } else { pal.text.color().gamma_multiply(0.85) };
+    let sep_color = if accent { pal.background.alpha(0.8) } else { pal.text_dim.color() };
+    // Measure.
+    let mut layouts = Vec::new();
+    let mut width = 0.0;
+    for p in &parts {
+        match p {
+            Part::Cap(label, glyph, min_w) => {
+                let g = painter.layout_no_wrap(label.to_string(), if *glyph { glyph_font.clone() } else { font.clone() }, text_color);
+                let w = (g.size().x + 10.0).max(*min_w);
+                width += w;
+                layouts.push((Some(g), w));
+            }
+            Part::Sep(t) => {
+                let w = if t.is_empty() { 4.0 } else { 12.0 };
+                width += w;
+                layouts.push((None, w));
+            }
+        }
+    }
+    let rect = align.anchor_size(pos, Vec2::new(width, CAP_H));
+    let (face, lip) = if accent {
+        (pal.accent.color().lerp_to_gamma(Color32::WHITE, 0.25), pal.accent.color().lerp_to_gamma(Color32::BLACK, 0.35))
+    } else {
+        let face = pal.card.color().lerp_to_gamma(pal.text.color(), 0.16);
+        (face, pal.card.color().lerp_to_gamma(Color32::BLACK, 0.45))
+    };
+    let mut x = rect.left();
+    for (p, (g, w)) in parts.iter().zip(layouts) {
+        match (p, g) {
+            (Part::Cap(label, _, _), Some(g)) => {
+                let cap = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(w, CAP_H));
+                // Soft shadow, lip, then the face sitting on it.
+                painter.rect_filled(cap.translate(Vec2::new(0.0, 1.5)), 5.0, Color32::from_black_alpha(60));
+                painter.rect_filled(cap, 5.0, lip);
+                let face_rect = Rect::from_min_max(cap.min, Pos2::new(cap.right(), cap.bottom() - CAP_LIP));
+                painter.rect_filled(face_rect, 5.0, face);
+                if label.is_empty() {
+                    // Space: a small drawn bracket.
+                    let y = face_rect.center().y + 2.0;
+                    let (l, r) = (face_rect.left() + 12.0, face_rect.right() - 12.0);
+                    let st = Stroke::new(1.2, text_color);
+                    painter.line_segment([Pos2::new(l, y - 3.0), Pos2::new(l, y)], st);
+                    painter.line_segment([Pos2::new(l, y), Pos2::new(r, y)], st);
+                    painter.line_segment([Pos2::new(r, y), Pos2::new(r, y - 3.0)], st);
+                } else {
+                    painter.galley(face_rect.center() - g.size() / 2.0, g, text_color);
+                }
+            }
+            (Part::Sep(t), _) if !t.is_empty() => {
+                painter.text(Pos2::new(x + w / 2.0, rect.center().y - 1.0), Align2::CENTER_CENTER, *t, FontId::proportional(size::CAPTION), sep_color);
+            }
+            _ => {}
+        }
+        x += w;
+    }
     rect
+}
+
+/// Width `keycaps` will take for `keys`.
+pub fn keycaps_width(painter: &egui::Painter, keys: &str, pal: &Palette) -> f32 {
+    keycaps(&painter.clone().with_clip_rect(Rect::NOTHING), Pos2::ZERO, Align2::LEFT_TOP, keys, pal, false).width()
+}
+
+/// The level chip on a player's picture, bottom-right (as in the squad corner).
+pub fn level_badge(painter: &egui::Painter, avatar: Rect, level: u32, pal: &Palette) {
+    let galley = painter.layout_no_wrap(level.to_string(), FontId::proportional(10.0), pal.background.color());
+    let size = Vec2::new(galley.size().x + 8.0, 14.0);
+    let badge = Rect::from_center_size(avatar.max - Vec2::new(size.x / 2.0 - 4.0, 2.0), size);
+    painter.rect(badge, 5.0, pal.text.color(), Stroke::new(2.0, pal.card.color()), StrokeKind::Outside);
+    painter.galley(badge.center() - galley.size() / 2.0, galley, pal.background.color());
 }
 
 pub fn big_stat(ui: &mut egui::Ui, pal: &Palette, label: &str, value: &str, color: Color32) {
