@@ -44,7 +44,7 @@ change `APP_ID` and `steam_appid.txt`, and the rest stays the same.
    - Friends can also use **Join game** on you in their Steam friends list
      while their game is running.
    In the dialog the leader can also make someone else leader (`m`) or kick
-   them (`x`, twice). Kicked players are put on a list in the lobby data and
+   them (`d`, twice). `x` leaves the squad (twice), like on every screen. Kicked players are put on a list in the lobby data and
    can't rejoin. Enter on a member opens their profile, compared with yours.
 4. With someone in your squad, the home menu gets **Squad race** (`t`) on
    top. The leader picks a mode there and presses Enter. Everyone not in a
@@ -73,8 +73,13 @@ joins.
 - When someone joins, every member sends a `Hello`, so Steam opens the
   peer-to-peer sessions before the first race. The game also connects to
   Steam's relays at startup.
-- Esc during a race leaves it (back to the lobby). The others see you as
-  "still racing".
+- Esc during a race leaves it (back to the lobby) and sends `Quit`: the others
+  see you dimmed with an X, and rounds stop waiting for you.
+- The leader's next squad race waits until everyone has finished or left, or
+  45 s after the leader finished.
+- Joining another lobby leaves the current one only once the new one has let
+  you in. While in a lobby, match or search, a banner under the top bar says
+  so on other screens (ctrl+L opens it).
 - Nothing is checked by a server: a modified game could report any speed.
   That's fine for casual play. Ranked play needs server-side checks, for
   example replaying the keystroke log.
