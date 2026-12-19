@@ -84,7 +84,8 @@ impl TypeFever {
         let text = self.text_for(mode);
         let race: u32 = rand::random();
         let time_limit = mode.time_limit();
-        let racers: Vec<u64> = self.online.members().iter().map(|m| m.id).collect();
+        // Whoever is in a solo race sits this round out instead of losing it.
+        let racers: Vec<u64> = self.online.members().iter().filter(|m| !m.busy).map(|m| m.id).collect();
         let msg = Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit, racers: racers.clone(), round: None, set: Some(set.clone()) };
         self.online.send(&msg, true);
         self.online.set_lobby_value("phase", &casual::phase(set.round, mode.id()));
@@ -217,7 +218,7 @@ impl TypeFever {
     pub(super) fn casual_nav(&mut self, n: Nav, now: f64) {
         let options = self.casual.ballot.as_ref().map_or(0, |(b, _)| b.options.len());
         match n {
-            Nav::Back => self.leave_lobby(now),
+            Nav::Back => self.ask_leave_lobby(now),
             Nav::Down | Nav::Up if options > 0 => {
                 let step = if n == Nav::Down { 1 } else { options - 1 };
                 self.casual.sel = (self.casual.sel + step) % options;
@@ -226,7 +227,7 @@ impl TypeFever {
             Nav::Activate if options > 0 => self.casual_vote(self.casual.sel, now),
             Nav::Shortcut(key, m) if !m.ctrl && !m.alt && !m.command => match key {
                 egui::Key::T => self.casual.chat_focus = true,
-                egui::Key::X => self.leave_lobby(now),
+                egui::Key::X => self.ask_leave_lobby(now),
                 _ => {
                     if let Some(i) = number_index(key).filter(|&i| i < options) {
                         self.casual_vote(i, now);
@@ -284,7 +285,7 @@ impl TypeFever {
             });
         }
         ui.add_space(12.0);
-        key_hints(ui, &pal, &[("1-3", "vote"), ("j k", "move"), ("enter", "vote"), ("t", "chat"), ("x", "leave")]);
+        key_hints(ui, &pal, &[("1-3", "vote"), ("j k", "move"), ("enter", "vote"), ("t", "chat"), ("x", "leave lobby")]);
 
         if send {
             self.chat_send();
@@ -293,7 +294,7 @@ impl TypeFever {
             self.casual_vote(i, now);
         }
         if leave {
-            self.leave_lobby(now);
+            self.ask_leave_lobby(now);
         }
     }
 
@@ -361,8 +362,11 @@ impl TypeFever {
             if std::mem::take(&mut self.casual.chat_focus) {
                 edit.request_focus();
             }
+            // Enter sends and keeps the box focused, so the next keys stay chat;
+            // only Esc (or clicking away) hands the keys back to the lobby.
             if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 send = true;
+                self.casual.chat_focus = true;
             }
         });
         send

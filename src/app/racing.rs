@@ -73,6 +73,15 @@ impl TypeFever {
         self.navigate(Screen::Racing, dir, now);
     }
 
+    /// Tells the others you stopped racing, so they show you as left.
+    pub(super) fn send_quit(&mut self) {
+        if let Some(net) = &self.net
+            && !self.race.is_finished()
+        {
+            self.online.send(&Msg::Quit { race: net.id }, true);
+        }
+    }
+
     /// You're in an online custom match (playing or between its rounds).
     pub(super) fn in_custom_match(&self) -> bool {
         self.custom_match.is_some() && self.net.as_ref().is_some_and(|n| n.round.is_some()) && self.online.in_lobby()
@@ -81,15 +90,10 @@ impl TypeFever {
     /// Leaving a custom match: the leader's next round would pull you back in,
     /// so you leave the squad. The first press asks, a second within 2.5 s leaves.
     pub(super) fn leave_custom_match(&mut self, now: f64) {
-        if self.leave_armed_at.is_some_and(|t| now - t < 2.5) {
-            self.leave_armed_at = None;
+        if self.confirm("leave", "Press esc again to leave the match and the squad.", now) {
             self.custom_match = None;
             self.round_over_at = None;
             self.leave_lobby(now);
-        } else {
-            self.leave_armed_at = Some(now);
-            self.ui_sound(UiSound::Back, 0.9);
-            self.toast("Press esc again to leave the match and the squad.", now);
         }
     }
 
@@ -97,25 +101,39 @@ impl TypeFever {
     pub(super) fn results_action(&mut self, action: usize, now: f64) {
         let in_round = self.net.as_ref().is_some_and(|n| n.round.is_some());
         if in_round && self.online.in_lobby() {
-            match action {
-                0 => {
+            let running = self.custom_match.as_ref().is_some_and(|m| !m.is_over());
+            match (running, action) {
+                // Mid-match, Enter plays on: setup (and its "Start match") only once it's over.
+                (true, 0) => {
+                    if !self.online.is_host() {
+                        self.ui_sound(UiSound::Back, 0.9);
+                        self.toast(&format!("The next round starts on its own, or when {} starts it.", self.leader_name()), now);
+                    } else if self.round_over_at.is_some() {
+                        self.start_round(now);
+                    } else {
+                        self.ui_sound(UiSound::Back, 0.9);
+                        self.toast("This round isn't over yet.", now);
+                    }
+                    return;
+                }
+                (true, 1) => {
+                    if self.online.is_host() {
+                        self.end_match(now);
+                    } else {
+                        self.leave_custom_match(now);
+                    }
+                    return;
+                }
+                (false, 0) => {
                     self.ui_sound(UiSound::Select, 1.0);
                     self.custom_sel = 0;
                     self.custom_team = 0;
                     self.navigate(Screen::Custom, -Vec2::X, now);
                     return;
                 }
-                1 => {
+                (false, 1) => {
                     if self.leader_check(now) {
-                        let m = self.custom_match.as_ref();
-                        if m.is_some_and(|m| m.is_over()) {
-                            self.custom_start(now);
-                        } else if self.round_over_at.is_some() {
-                            self.start_round(now);
-                        } else {
-                            self.ui_sound(UiSound::Back, 0.9);
-                            self.toast("This round isn't over yet.", now);
-                        }
+                        self.custom_start(now);
                     }
                     return;
                 }
@@ -130,7 +148,7 @@ impl TypeFever {
                     return;
                 }
                 1 => {
-                    self.leave_lobby(now);
+                    self.ask_leave_lobby(now);
                     return;
                 }
                 _ => {}
@@ -190,7 +208,7 @@ impl TypeFever {
                 {
                     // The leader keeps the match going.
                     self.ui_sound(UiSound::Back, 0.9);
-                    self.toast("You lead this match. The round ends 50 s after the first finisher.", now);
+                    self.toast("You lead this match, so you finish the round. You can end the match from the results.", now);
                 }
                 egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() && self.in_custom_match() => {
                     // The next round would pull you back in: leaving means leaving the squad.
@@ -201,6 +219,7 @@ impl TypeFever {
                 }
                 egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() && self.net.as_ref().is_some_and(|n| n.set.is_some()) => {
                     // A casual round goes on without you; you race the next one.
+                    self.send_quit();
                     if let Some(net) = &mut self.net {
                         net.quit = true;
                     }
@@ -211,6 +230,7 @@ impl TypeFever {
                 }
                 egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() => {
                     // Leaving an online race; the others race on.
+                    self.send_quit();
                     self.net = None;
                     self.ui_sound(UiSound::Back, 1.0);
                     self.leave_net_race(now);
@@ -439,7 +459,7 @@ impl TypeFever {
             let names: Vec<String> = standings
                 .iter()
                 .map(|s| {
-                    let name = if s.gone { format!("{} (left)", s.name) } else { s.name.clone() };
+                    let name = if s.gone { format!("{} · left", s.name) } else { s.name.clone() };
                     match team(s.id) {
                         Some(t) => format!("{name}  ·  {}", custom::TEAMS[t as usize]),
                         None => name,
@@ -472,6 +492,7 @@ impl TypeFever {
                         you: s.you,
                         avatar: self.avatars.get(&s.id).map(|t| t.id()),
                         place: s.done.map(|_| i + 1),
+                        gone: s.gone && s.done.is_none(),
                     },
                 );
                 ui.add_space(10.0);
@@ -486,6 +507,7 @@ impl TypeFever {
                 you: true,
                 avatar: self.avatars.get(&self.online.me()).map(|t| t.id()),
                 place: None,
+                gone: false,
             }];
             if let Some(g) = &self.ghost {
                 let gt = g.head.now(&g.replay);
@@ -497,6 +519,7 @@ impl TypeFever {
                     you: false,
                     avatar: None,
                     place: None,
+                    gone: false,
                 });
             }
             for r in &racers {
@@ -550,7 +573,15 @@ impl TypeFever {
             );
         }
         ui.add_space(24.0);
-        let hints: &[(&str, &str)] = if self.net.is_some() {
+        let leads_round = self.online.is_host() && self.net.as_ref().is_some_and(|n| n.round.is_some());
+        let casual_round = self.net.as_ref().is_some_and(|n| n.set.is_some());
+        let hints: &[(&str, &str)] = if leads_round {
+            &[("ctrl ⌫", "delete word")]
+        } else if casual_round {
+            &[("esc", "sit this round out"), ("ctrl ⌫", "delete word")]
+        } else if self.in_custom_match() {
+            &[("esc esc", "leave match and squad"), ("ctrl ⌫", "delete word")]
+        } else if self.net.is_some() {
             &[("esc", "leave race"), ("ctrl ⌫", "delete word")]
         } else if race.has_started() {
             &[("tab", "new text"), ("esc", "restart"), ("ctrl ⌫", "delete word")]
@@ -572,6 +603,11 @@ impl TypeFever {
         let online = self.net.is_some() && self.online.in_lobby();
         let host = self.online.is_host();
         let public_lobby = self.online.visibility() == Visibility::Public;
+        let next_race_label = match (host, self.still_racing(now)) {
+            (true, Some((n, left))) => format!("Next race · {n} still typing · {:.0} s", left.ceil()),
+            (true, None) => "Next race".to_string(),
+            (false, _) => "Next race (host)".to_string(),
+        };
         let casual_line = self.net.as_ref().filter(|n| n.set.is_some()).and_then(|_| self.casual_line(now));
         let casual = casual_line.is_some() && online;
         let standings = if self.net.is_some() { self.standings(now) } else { Vec::new() };
@@ -632,16 +668,23 @@ impl TypeFever {
                     ui.disable();
                 }
                 let buttons = if let Some(m) = custom.as_ref().filter(|_| online) {
-                    let next = match (host, m.is_over()) {
-                        (true, true) => "Rematch",
-                        (true, false) => "Next round now",
-                        (false, _) => "Next round (leader)",
-                    };
-                    [
-                        (icon::SWORD, "Match setup", "enter"),
-                        (icon::FLAG_CHECKERED, next, "r"),
-                        (icon::PLAY, "Watch replay", "w"),
-                    ]
+                    match (m.is_over(), host) {
+                        (false, true) => [
+                            (icon::FLAG_CHECKERED, "Next round now", "enter"),
+                            (icon::STOP_CIRCLE, "End match", "e"),
+                            (icon::PLAY, "Watch replay", "w"),
+                        ],
+                        (false, false) => [
+                            (icon::HOURGLASS, "Next round (leader)", "enter"),
+                            (icon::SIGN_OUT, "Leave match", "esc"),
+                            (icon::PLAY, "Watch replay", "w"),
+                        ],
+                        (true, _) => [
+                            (icon::SWORD, "Match setup", "enter"),
+                            (icon::FLAG_CHECKERED, if host { "Rematch" } else { "Rematch (leader)" }, "r"),
+                            (icon::PLAY, "Watch replay", "w"),
+                        ],
+                    }
                 } else if casual {
                     [
                         (icon::HANDSHAKE, "Back to lobby", "enter"),
@@ -651,7 +694,7 @@ impl TypeFever {
                 } else if online {
                     [
                         (icon::HANDSHAKE, if public_lobby { "Back to lobby" } else { "Squad menu" }, "enter"),
-                        (icon::FLAG_CHECKERED, if host { "Next race" } else { "Next race (host)" }, "r"),
+                        (icon::FLAG_CHECKERED, next_race_label.as_str(), "r"),
                         (icon::PLAY, "Watch replay", "w"),
                     ]
                 } else {
@@ -672,7 +715,12 @@ impl TypeFever {
             });
             ui.add_space(6.0);
             if custom.is_some() && online {
-                key_hints(ui, &pal, &[("h l", "choose"), ("enter", "match setup"), ("r", "next round"), ("w", "replay"), ("esc", "leave squad")]);
+                if custom.as_ref().is_some_and(|m| !m.is_over()) {
+                    let second = if host { ("e", "end match") } else { ("esc", "leave match and squad") };
+                    key_hints(ui, &pal, &[("h l", "choose"), ("enter", "next round"), second, ("w", "replay")]);
+                } else {
+                    key_hints(ui, &pal, &[("h l", "choose"), ("enter", "match setup"), ("r", "rematch"), ("w", "replay"), ("esc", "leave squad")]);
+                }
             } else if casual {
                 key_hints(ui, &pal, &[("h l", "choose"), ("enter", "lobby"), ("x", "leave lobby"), ("w", "replay")]);
             } else if online {
@@ -752,12 +800,18 @@ pub(super) struct Racer<'a> {
     pub(super) avatar: Option<egui::TextureId>,
     /// Finishing place, online.
     pub(super) place: Option<usize>,
+    /// Left the race: dimmed, with an X over the picture.
+    pub(super) gone: bool,
 }
 
 /// Avatar, name, progress bar and wpm on the right.
 pub(super) fn racer_row(ui: &mut egui::Ui, pal: &Palette, r: &Racer) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::hover());
-    let painter = ui.painter();
+    let mut painter = ui.painter().clone();
+    if r.gone {
+        painter.set_opacity(0.35);
+    }
+    let painter = &painter;
     let av = Rect::from_min_size(rect.min, Vec2::splat(rect.height()));
     match r.avatar {
         Some(tex) => widgets::avatar_image(painter, av, tex),
@@ -791,11 +845,24 @@ pub(super) fn racer_row(ui: &mut egui::Ui, pal: &Palette, r: &Racer) {
     if w > 0.5 {
         painter.rect_filled(Rect::from_min_size(track.min, Vec2::new(w.max(8.0), track.height())), 4.0, fill);
     }
+    if r.gone {
+        crossed_out(&ui.painter().clone(), av, pal);
+    }
     if let Some(wpm) = r.wpm {
         let x = rect.right();
         painter.text(Pos2::new(x - 34.0, y - 2.0), Align2::RIGHT_BOTTOM, format!("{wpm:.0}"), FontId::proportional(size::HEADING + 4.0), if r.you { pal.accent.color() } else { pal.text_dim.color() });
         painter.text(Pos2::new(x, y - 4.0), Align2::RIGHT_BOTTOM, "wpm", FontId::proportional(size::CAPTION), pal.text_dim.color());
     }
+}
+
+/// An X over someone's picture: they left the race.
+pub(super) fn crossed_out(painter: &egui::Painter, av: Rect, pal: &Palette) {
+    let c = av.center();
+    let d = av.width() * 0.28;
+    painter.circle_filled(c, av.width() * 0.42, pal.background.alpha(0.55));
+    let stroke = Stroke::new(3.0, pal.error.color());
+    painter.line_segment([c + Vec2::new(-d, -d), c + Vec2::new(d, d)], stroke);
+    painter.line_segment([c + Vec2::new(-d, d), c + Vec2::new(d, -d)], stroke);
 }
 
 /// Big "3, 2, 1, go" over the middle of the window. `left` is seconds to go.

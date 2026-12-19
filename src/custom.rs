@@ -122,11 +122,13 @@ pub struct Match {
     pub rounds: u8,
     pub teams: Vec<(u64, u8)>,
     pub results: Vec<RoundResult>,
+    /// Stopped before all its rounds were played (by the leader, or a team emptied).
+    pub ended: bool,
 }
 
 impl Match {
     pub fn from_round(r: &Round, mode: &str) -> Self {
-        Self { id: r.id, mode: mode.to_string(), rounds: r.rounds, teams: r.teams.clone(), results: Vec::new() }
+        Self { id: r.id, mode: mode.to_string(), rounds: r.rounds, teams: r.teams.clone(), results: Vec::new(), ended: false }
     }
 
     pub fn team_of(&self, id: u64) -> Option<u8> {
@@ -151,6 +153,9 @@ impl Match {
 
     /// Over once a team can't be caught, or every round is played.
     pub fn is_over(&self) -> bool {
+        if self.ended {
+            return true;
+        }
         let s = self.score();
         let left = self.rounds as usize - self.results.len().min(self.rounds as usize);
         self.results.len() >= self.rounds as usize || s[0] as usize > s[1] as usize + left || s[1] as usize > s[0] as usize + left

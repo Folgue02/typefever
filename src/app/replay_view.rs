@@ -142,6 +142,7 @@ impl TypeFever {
                 you: true,
                 avatar: None,
                 place: None,
+                gone: false,
             },
         );
         ui.add_space(20.0);

@@ -38,7 +38,7 @@ fn rounds_go_to_the_higher_average() {
 
 fn played(rounds: u8, avgs: &[[f32; 2]]) -> Match {
     let teams = vec![(1, 0), (2, 1)];
-    let mut m = Match { id: 1, mode: "classic".into(), rounds, teams: teams.clone(), results: Vec::new() };
+    let mut m = Match { id: 1, mode: "classic".into(), rounds, teams: teams.clone(), results: Vec::new(), ended: false };
     for (i, a) in avgs.iter().enumerate() {
         m.results.push(RoundResult::new(i as u8 + 1, &teams, vec![(1, a[0]), (2, a[1])]));
     }
@@ -71,4 +71,13 @@ fn round_end_after_first_finish() {
     assert_eq!(round_end(10.0, Some(40.0)), 100.0);
     assert_eq!(round_end(10.0, None), 310.0);
     assert_eq!(round_end(10.0, Some(290.0)), 310.0);
+}
+
+#[test]
+fn ended_match_is_over_and_starts_no_round() {
+    let mut m = played(5, &[[80.0, 70.0]]);
+    assert!(!m.is_over());
+    m.ended = true;
+    assert!(m.is_over());
+    assert_eq!(m.next_round(), None);
 }

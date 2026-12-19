@@ -9,6 +9,12 @@ impl TypeFever {
         }
         let in_lobby = self.online.in_lobby();
         match n {
+            Nav::Back if self.online.busy() => {
+                self.online.cancel();
+                self.ui_sound(UiSound::Back, 1.0);
+                self.toast("Stopped looking for a lobby.", now);
+                self.go_home(now);
+            }
             Nav::Back => self.go_home(now),
             Nav::Activate if in_lobby => self.host_start(now),
             Nav::Activate if !self.online.busy() => self.open_squad(now),
@@ -26,7 +32,7 @@ impl TypeFever {
                     self.open_squad(now);
                     self.code_entry = Some(String::new());
                 }
-                egui::Key::X if in_lobby => self.leave_lobby(now),
+                egui::Key::X if in_lobby => self.ask_leave_lobby(now),
                 _ => {
                     if let Some(i) = number_index(key).filter(|&i| i < ONLINE_MODES.len() && in_lobby) {
                         self.set_lobby_mode(ONLINE_MODES[i], now);
@@ -264,7 +270,7 @@ impl TypeFever {
                 self.open_squad(now);
                 self.code_entry = Some(String::new());
             }
-            Some(Act::Leave) => self.leave_lobby(now),
+            Some(Act::Leave) => self.ask_leave_lobby(now),
             Some(Act::Mode(m)) => self.set_lobby_mode(m, now),
             None => {}
         }
@@ -359,14 +365,12 @@ impl TypeFever {
                         self.make_leader(id, now);
                     }
                 }
-                egui::Key::X => match selected {
+                // d removes someone; x leaves, like on every other screen.
+                egui::Key::D => match selected {
                     Some(id) if id != self.online.me() => self.kick(id, now),
                     _ => {}
                 },
-                egui::Key::Q if self.online.in_lobby() => {
-                    self.squad_open = false;
-                    self.leave_lobby(now);
-                }
+                egui::Key::X if self.online.in_lobby() => self.ask_leave_lobby(now),
                 _ => {}
             },
             _ => {}
@@ -654,7 +658,7 @@ impl TypeFever {
                     act = Some(SquadAct::Code);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.online.in_lobby() && action_button(ui, &pal, icon::SIGN_OUT, "Leave squad", "q", false).clicked() {
+                    if self.online.in_lobby() && action_button(ui, &pal, icon::SIGN_OUT, "Leave squad", "x", false).clicked() {
                         act = Some(SquadAct::Leave);
                     }
                 });
@@ -671,7 +675,7 @@ impl TypeFever {
                         legend.push(("m", icon::CROWN, "make leader".into(), Some(SquadAct::Leader(m.id))));
                         let armed = self.kick_armed.is_some_and(|(who, at)| who == m.id && now - at < 3.0);
                         let kick = if armed { format!("kick {}? press again", m.name) } else { "kick".into() };
-                        legend.push(("x", icon::USER_MINUS, kick, Some(SquadAct::Kick(m.id))));
+                        legend.push(("d", icon::USER_MINUS, kick, Some(SquadAct::Kick(m.id))));
                     }
                 }
                 None => legend.push(("enter", icon::PAPER_PLANE_TILT, "invite".into(), Some(SquadAct::Invite))),
@@ -695,10 +699,7 @@ impl TypeFever {
             Some(SquadAct::Profile(id)) => self.view_profile(id, now),
             Some(SquadAct::Leader(id)) => self.make_leader(id, now),
             Some(SquadAct::Kick(id)) => self.kick(id, now),
-            Some(SquadAct::Leave) => {
-                self.squad_open = false;
-                self.leave_lobby(now);
-            }
+            Some(SquadAct::Leave) => self.ask_leave_lobby(now),
             Some(SquadAct::Invite) => self.open_invites(now),
             Some(SquadAct::InviteFriend(i)) => self.invite_friend(i, now),
             Some(SquadAct::CloseInvites) => {

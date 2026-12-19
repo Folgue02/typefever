@@ -130,9 +130,40 @@ impl TypeFever {
         }
     }
 
+    /// Leader: end the running match for everyone (asks first).
+    pub(super) fn end_match(&mut self, now: f64) {
+        if !self.leader_check(now) {
+            return;
+        }
+        let Some(id) = self.custom_match.as_ref().filter(|m| !m.is_over()).map(|m| m.id) else { return };
+        if self.confirm("end_match", "Press again to end the match for everyone.", now) {
+            self.online.send(&Msg::EndMatch { id }, true);
+            self.match_ended(now, "You ended the match.");
+        }
+    }
+
+    /// The match stops early: no more rounds start.
+    pub(super) fn match_ended(&mut self, now: f64, why: &str) {
+        if let Some(m) = &mut self.custom_match {
+            m.ended = true;
+        }
+        self.round_over_at = None;
+        if self.online.is_host() {
+            self.online.set_racing(false);
+        }
+        self.ui_sound(UiSound::Back, 1.0);
+        self.toast(why, now);
+    }
+
     /// Leader: start a new match with the current setup.
     pub(super) fn custom_start(&mut self, now: f64) {
         if !self.leader_check(now) {
+            return;
+        }
+        // Starting over mid-match would wipe the score: ask first.
+        if self.custom_match.as_ref().is_some_and(|m| !m.is_over())
+            && !self.confirm("restart_match", "A match is still running. Press again to abandon it and start a new one.", now)
+        {
             return;
         }
         let setup = self.custom_setup();
@@ -144,7 +175,7 @@ impl TypeFever {
             self.toast("Both teams need someone who isn't in a solo race.", now);
             return;
         }
-        self.custom_match = Some(custom::Match { id: rand::random(), mode: setup.mode, rounds: setup.rounds, teams, results: Vec::new() });
+        self.custom_match = Some(custom::Match { id: rand::random(), mode: setup.mode, rounds: setup.rounds, teams, results: Vec::new(), ended: false });
         self.start_round(now);
     }
 
@@ -201,6 +232,16 @@ impl TypeFever {
         if !self.online.is_host() {
             return;
         }
+        // A team with nobody left in the squad ends the match.
+        if let Some(m) = self.custom_match.as_ref().filter(|m| !m.is_over()) {
+            let members: Vec<u64> = self.online.members().iter().map(|m| m.id).collect();
+            let empty = (0..2u8).find(|t| !m.teams.iter().any(|(id, team)| team == t && members.contains(id)));
+            if let Some(t) = empty {
+                let id = m.id;
+                self.online.send(&Msg::EndMatch { id }, true);
+                self.match_ended(now, &format!("Nobody is left on {}, so the match ended.", custom::TEAMS[t as usize]));
+            }
+        }
         let pending = match (&self.net, &self.custom_match) {
             (Some(net), Some(m)) => net.round.as_ref().filter(|r| r.id == m.id && m.results.len() + 1 == r.round as usize).cloned(),
             _ => None,
@@ -231,6 +272,9 @@ impl TypeFever {
                 Some(end) if end > now => format!("Waiting for everyone to finish · round ends in {:.0} s", (end - now).ceil()),
                 _ => "Waiting for the round's results…".into(),
             };
+        }
+        if m.ended {
+            return "The match ended early".into();
         }
         if m.is_over() {
             let [a, b] = m.score();

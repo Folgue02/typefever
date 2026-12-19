@@ -58,7 +58,7 @@ impl TypeFever {
             }
             Some(which @ ("custom-race" | "custom-results")) => {
                 let teams = vec![(1, 0), (3, 0), (2, 1), (4, 1)];
-                let m = custom::Match { id: 9, mode: "classic".into(), rounds: 3, teams: teams.clone(), results: Vec::new() };
+                let m = custom::Match { id: 9, mode: "classic".into(), rounds: 3, teams: teams.clone(), results: Vec::new(), ended: false };
                 let mut m = m;
                 m.results.push(custom::RoundResult::new(1, &teams, vec![(1, 98.0), (3, 71.0), (2, 92.0), (4, 81.0)]));
                 self.custom_match = Some(m);
@@ -90,7 +90,7 @@ impl TypeFever {
                     self.screen = Screen::Racing;
                 }
             }
-            Some("casual") => {
+            Some("casual" | "casual-home") => {
                 let ballot = casual::Ballot { id: 5, options: vec!["classic".into(), "sprint30".into(), "words".into()] };
                 self.online.fake_casual(
                     &[Some((5, "classic")), Some((5, "classic")), Some((5, "sprint30")), None],

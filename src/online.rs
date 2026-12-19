@@ -58,10 +58,14 @@ pub enum Msg {
     NextRound { left: f64 },
     /// A chat line, to everyone in the lobby.
     Chat { text: String },
+    /// From the leader: the custom match `id` is over before all its rounds.
+    EndMatch { id: u32 },
     /// From the host: how a custom match round went.
     RoundOver { id: u32, result: crate::custom::RoundResult },
     /// From every racer, a few times a second, and once more on finishing.
     Progress { race: u32, typed: u32, wpm: f32, done: Option<Finish> },
+    /// You stopped racing `race` (Esc or leaving): the others mark you as left.
+    Quit { race: u32 },
     /// From the leader: `who` has to leave the squad.
     Kick { who: u64 },
     /// Asks for the receiver's profile, to view or compare it.
@@ -114,7 +118,8 @@ pub enum Event {
     /// Creating, finding or joining a lobby failed.
     Failed(String),
     Joined(String),
-    Left(String),
+    /// Steam id and name.
+    Left(u64, String),
     /// You became the host because the old one left.
     NowHost,
     /// From, message, and how many seconds ago it arrived (it may wait for
@@ -183,6 +188,8 @@ pub struct Online {
     members: Vec<Member>,
     /// Creating, searching or joining.
     busy: bool,
+    /// The player cancelled the search or join in progress: its results are dropped.
+    cancelled: bool,
     /// Avatars that changed since the app last loaded them.
     avatar_changed: Vec<u64>,
     /// Debug screenshots: a made-up lobby, no Steam.
@@ -253,6 +260,7 @@ impl Online {
             owner: 0,
             members: Vec::new(),
             busy: false,
+            cancelled: false,
             avatar_changed: Vec::new(),
             fake: false,
             fake_data: Default::default(),
@@ -433,6 +441,7 @@ impl Online {
         self.leave();
         let Some(s) = &self.steam else { return };
         self.busy = true;
+        self.cancelled = false;
         let pending = s.pending.clone();
         let mode = mode.to_string();
         let ty = if visibility == Visibility::Public { LobbyType::Public } else { LobbyType::FriendsOnly };
@@ -442,13 +451,11 @@ impl Online {
     }
 
     /// Quick match: join an open public lobby of `mode`, or make one.
+    /// The current lobby is left only once the new one has let you in.
     pub fn quick_match(&mut self, mode: &str) {
-        if self.steam.is_none() {
-            return;
-        }
-        self.leave();
         let Some(s) = &self.steam else { return };
         self.busy = true;
+        self.cancelled = false;
         let mm = s.client.matchmaking();
         let version = PROTOCOL.to_string();
         mm.set_lobby_list_filter(LobbyListFilter {
@@ -473,9 +480,11 @@ impl Online {
         if self.steam.is_none() || self.lobby.map(|l| l.raw()) == Some(lobby) {
             return;
         }
-        self.leave();
+        // Stay in the current lobby until the new one lets you in (see
+        // `entered`), so a bad code or a full lobby doesn't leave you alone.
         let Some(s) = &self.steam else { return };
         self.busy = true;
+        self.cancelled = false;
         let pending = s.pending.clone();
         s.client.matchmaking().join_lobby(LobbyId::from_raw(lobby), move |r| {
             pending.lock().unwrap().push(Pending::Entered(r));
@@ -490,6 +499,15 @@ impl Online {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Stop a search, create or join in progress. A lobby it gets into anyway
+    /// is left straight away; the lobby you're in (if any) is kept.
+    pub fn cancel(&mut self) {
+        if self.busy {
+            self.busy = false;
+            self.cancelled = true;
         }
     }
 
@@ -688,6 +706,20 @@ impl Online {
     fn handle(&mut self, p: Pending, events: &mut Vec<Event>) {
         let Some(s) = &self.steam else { return };
         let mm = s.client.matchmaking();
+        if self.cancelled {
+            match p {
+                Pending::Created(Ok(l), ..) | Pending::Entered(Ok(l)) => {
+                    if self.lobby != Some(l) {
+                        mm.leave_lobby(l);
+                    }
+                    return;
+                }
+                Pending::Created(..) | Pending::Found(..) | Pending::Entered(_) => return,
+                // A new request from Steam (a friend's invite) ends the cancel.
+                Pending::Join(_) => self.cancelled = false,
+                Pending::Persona(_) => {}
+            }
+        }
         match p {
             Pending::Created(Ok(l), visibility, mode) => {
                 mm.set_lobby_data(l, "game", GAME_TAG);
@@ -744,6 +776,10 @@ impl Online {
 
     fn entered(&mut self, l: LobbyId, events: &mut Vec<Event>) {
         let Some(s) = &self.steam else { return };
+        // Now that the new lobby has us, leave the old one.
+        if let Some(old) = self.lobby.filter(|old| *old != l) {
+            s.client.matchmaking().leave_lobby(old);
+        }
         self.lobby = Some(l);
         self.busy = false;
         self.members.clear();
@@ -783,7 +819,7 @@ impl Online {
             }
             for (id, name) in &old {
                 if !members.iter().any(|m| m.id == *id) {
-                    events.push(Event::Left(name.clone()));
+                    events.push(Event::Left(*id, name.clone()));
                 }
             }
         }
