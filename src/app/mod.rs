@@ -35,6 +35,7 @@ mod dev;
 mod home;
 mod kit;
 mod net;
+mod online_results;
 mod play;
 mod racing;
 mod replay_view;
@@ -48,6 +49,7 @@ use custom_match::*;
 use home::*;
 use kit::*;
 use net::*;
+use online_results::*;
 use racing::*;
 use replay_view::*;
 
@@ -146,6 +148,10 @@ pub struct TypeFever {
     replay_view: Option<ReplayView>,
     /// Replay of the race on the results screen, if it was saved.
     results_replay: Option<u64>,
+    /// Multiplayer results: round in view, selected player, details dialog.
+    results_view: ResultsView,
+    /// Each online round's finishes, for player details.
+    round_log: Vec<RoundLog>,
     toast: Option<(String, f64)>,
 
     /// Steam: lobby, invites and race messages.
@@ -181,10 +187,12 @@ pub struct TypeFever {
     custom_sel: usize,
     /// Team the selection is in (it may be empty).
     custom_team: u8,
+    /// Match settings dialog on the custom setup page (leader).
+    match_dialog: Option<custom_match::MatchDraft>,
     /// Casual lobby state (votes, rounds, chat).
     casual: CasualLobby,
     /// Level and progress (in %) last told to the squad.
-    level_sent: Option<(u32, u32)>,
+    level_sent: Option<(u32, u32, u32)>,
     /// Squad dialog over the current screen: open, and the selected row
     /// (members, then the invite slot).
     squad_open: bool,
@@ -247,8 +255,8 @@ impl TypeFever {
             Some("lobby" | "invite" | "casual") => Screen::Lobby,
             Some("squad" | "squad-home") => Screen::Home,
             Some("squad-play" | "squad-multiplayer" | "solo-squad-menu") => Screen::Play,
-            Some("custom") => Screen::Custom,
-            Some("custom-results") => Screen::Results(crate::race::RaceResult {
+            Some("custom" | "custom-settings") => Screen::Custom,
+            Some("custom-results" | "custom-details") => Screen::Results(crate::race::RaceResult {
                 wpm: 104.0,
                 accuracy: 0.968,
                 seconds: 36.0,
@@ -272,7 +280,7 @@ impl TypeFever {
         let history = History::load();
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-race" | "custom-results" | "casual" | "casual-home" | "casual-results") => {
+            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-home" | "casual-results") => {
                 Online::fake(&username)
             }
             Some(_) => Online::offline("Online play is off on test screens"),
@@ -324,6 +332,8 @@ impl TypeFever {
             ghost: None,
             replay_view: None,
             results_replay: None,
+            results_view: ResultsView::default(),
+            round_log: Vec::new(),
             toast: None,
             online,
             net: None,
@@ -342,6 +352,7 @@ impl TypeFever {
             armed: None,
             custom_sel: 0,
             custom_team: 0,
+            match_dialog: None,
             casual: CasualLobby::default(),
             level_sent: None,
             squad_open: false,
@@ -518,7 +529,7 @@ impl TypeFever {
         }
 
         let navs = nav::collect(ctx);
-        if self.squad_open {
+        if self.squad_page_shown() {
             for n in navs {
                 self.squad_nav(n, now);
             }
@@ -535,6 +546,12 @@ impl TypeFever {
                 // Ignore input right after a race ends, so keys still being
                 // pressed (a last backspace, a stray enter) don't leave the results.
                 Screen::Results(_) if now - self.screen_since < RESULTS_LOCK => {}
+                // Custom match results have their own keys (Esc only, as below).
+                Screen::Results(_) if self.custom_results_shown() || self.standings_shown() => {
+                    if !(n == Nav::Back && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.results_view.details.is_none()) {
+                        self.online_results_nav(n, now);
+                    }
+                }
                 Screen::Results(_) => match n {
                     // Only Esc leaves; backspace is too easy to hit while finishing.
                     Nav::Back if !ctx.input(|i| i.key_pressed(egui::Key::Escape)) => {}
@@ -684,6 +701,7 @@ impl eframe::App for TypeFever {
                 ui.multiply_opacity(alpha);
                 let rect = ui.available_rect_before_wrap().translate(offset);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| match self.screen {
+                    _ if self.squad_page_shown() => centered(ui, PAGE_WIDTH, |ui| self.squad_page(ui, now)),
                     Screen::Home => centered(ui, PAGE_WIDTH, |ui| self.home_screen(ui, now)),
                     Screen::Play => centered(ui, PAGE_WIDTH, |ui| self.play_screen(ui, now)),
                     Screen::Racing => centered(ui, CONTENT_WIDTH, |ui| self.race_screen(ui, now)),
@@ -718,12 +736,11 @@ impl eframe::App for TypeFever {
         if let Some(text) = self.copy_text.take() {
             ctx.copy_text(text);
         }
-        if self.squad_open {
-            if matches!(self.screen, Screen::Racing) {
-                self.squad_open = false;
-            } else {
-                self.squad_dialog(&ctx, now);
-            }
+        if self.squad_open && matches!(self.screen, Screen::Racing) {
+            self.squad_open = false;
+        }
+        if self.squad_page_shown() {
+            self.squad_dialogs(&ctx, now);
         }
         self.paint_toast(&ctx, now);
 

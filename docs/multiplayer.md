@@ -37,14 +37,15 @@ change `APP_ID` and `steam_appid.txt`, and the rest stays the same.
      the overlay to games it launches itself. Builds started from a terminal
      or a zip don't have it. The list offers that dialog (`s`) only when the
      overlay is there.
-   - Share the **squad code** (`c` copies it). Friends press `p` in their squad
-     dialog and paste it. This works without the overlay. The lobby is
+   - Share the **squad code** (`c` copies it). Friends press `p` on their squad
+     page and paste it. This works without the overlay. The lobby is
      friends-only, so they must be on the host's (or a member's) Steam
      friends list.
    - Friends can also use **Join game** on you in their Steam friends list
      while their game is running.
-   In the dialog the leader can also make someone else leader (`m`) or kick
-   them (`d`, twice). `x` leaves the squad (twice), like on every screen. Kicked players are put on a list in the lobby data and
+   The squad is a page (the squad corner or `f`): members with their actions
+   on the selected row, the code and online friends on the side. The leader
+   can make someone else leader (`m`) or kick them (`d`, twice). `x` leaves the squad (twice), like on every screen. Kicked players are put on a list in the lobby data and
    can't rejoin. Enter on a member opens their profile, compared with yours.
 4. With someone in your squad, the home menu gets **Squad race** (`t`) on
    top. The leader picks a mode there and presses Enter. Everyone not in a
@@ -127,21 +128,31 @@ Decided with the owner. Build them in this order:
 
 Squad race › Custom match (needs someone else in your squad).
 
-- The leader sets it up: `j`/`k` pick a player, `h`/`l` move them to Team A
-  or B (or click a selected player), `s` shuffles even teams, `m` cycles the
-  mode (Classic, Random words, Sprint 30s, Sprint 60s), `r` picks 1 round or
-  best of 3 or 5, Enter starts. The setup is lobby data (`custom`, JSON), so
+- The leader sets it up: `j`/`k` pick a player, `shift`+`h`/`l` move them to
+  Team A or B (or click a selected player), `t` shuffles even teams, and `s`
+  opens Match settings: the mode (Classic, Random words, Sprint 30s, Sprint
+  60s), 1–15 rounds as best of or play all rounds, and the grace time after
+  the first finisher (10–120 s, 50 by default). `m`, `r` and `g` open it on
+  that setting. Enter starts. Team averages use each player's recent speed
+  (member data `wpm`, the average of their last 10 races). The setup is lobby data (`custom`, JSON), so
   everyone sees it live. Newcomers join the smaller team.
 - Members in a solo race sit the match out.
-- Each round is a normal `Start` with `round: { id, round, rounds, teams }`.
-  A round ends 50 s after its first finisher (or 5 minutes after go if
+- Each round is a normal `Start` with `round: { id, round, rounds, teams,
+  play_all, grace }`. A round ends `grace` seconds after its first finisher (or 5 minutes after go if
   nobody finishes): every client cuts its own race at that time, worked out
   from the finish times it has seen.
 - The leader scores the round once everyone is in (or 5 s after the
   cutoff): each team's average wpm, players who left don't count. It sends
   `RoundOver { id, result }`, shows the scoreboard, and starts the next round
-  8 s later (or right away with `r`). The match ends once a team can't be
-  caught; tied round wins go to the higher total of team averages.
+  8 s later (or right away with `n`). The match ends once a team can't be
+  caught (unless it plays all rounds); tied round wins go to the higher total
+  of team averages.
+- Results: the outcome is the title; `q`/`e` switch between all rounds and
+  each round; `h j k l` pick a player and Enter opens their details (wpm,
+  accuracy, errors, raw wpm, time, consistency, each round). `s` goes to
+  setup and `r` is a rematch once it's over; `ctrl`+`e` ends it early
+  (leader). Esc goes to Squad race; `x` leaves the squad. Finishes carry
+  errors, raw wpm and consistency so details work for everyone (protocol 6).
 - Rounds are recorded as mode `custom`: they earn XP and points, but no
   places, personal bests, best-ghost replays or badge progress for speed.
 - The leader can't leave a round with Esc; others can, and count as having
@@ -172,4 +183,9 @@ owner. Logic in `src/casual.rs`, screen in `src/app/casual_lobby.rs`.
   runs the clock: it scores rounds, runs breaks and votes, and sends the
   starts. If it leaves, Steam picks a new owner whose game carries on.
 - **Chat:** `Msg::Chat { text }` to everyone, at most 140 characters, with
-  join/leave notices. `t` focuses the box, Enter sends.
+  join/leave notices. `t` focuses the box, Enter sends, Esc hands the keys
+  back.
+- **Results** put your place in the title, rank everyone (live rows for
+  anyone still typing) and switch between this set and each round with
+  `q`/`e`. Enter opens a player's details. Esc goes back to the lobby; the
+  next round starts by itself.

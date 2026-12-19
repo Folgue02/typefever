@@ -14,7 +14,7 @@ impl TypeFever {
     /// The banner for this frame, if one should show.
     pub(super) fn banner(&self, now: f64) -> Option<Banner> {
         // Screens that already show the lobby, match or race themselves.
-        if matches!(self.screen, Screen::Lobby | Screen::Racing | Screen::Custom) || (matches!(self.screen, Screen::Results(_)) && self.net.is_some()) {
+        if self.squad_page_shown() || matches!(self.screen, Screen::Lobby | Screen::Racing | Screen::Custom) || (matches!(self.screen, Screen::Results(_)) && self.net.is_some()) {
             return None;
         }
         if self.online.busy() {

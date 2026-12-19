@@ -241,57 +241,104 @@ impl TypeFever {
     pub(super) fn casual_screen(&mut self, ui: &mut egui::Ui, now: f64) {
         let pal = self.pal().clone();
         ui.add_space(12.0);
-        let crumbs = [(icon::HOUSE, "Home"), (Group::Multiplayer.glyph(), "Multiplayer"), (Group::Casual.glyph(), "Casual lobby")];
-        let leave = matches!(breadcrumbs(ui, &pal, &crumbs, "leave"), Some(0 | 1));
-        ui.add_space(20.0);
-
         let members = self.online.members().to_vec();
         let avatars: HashMap<u64, egui::TextureId> = self.avatars.iter().map(|(k, v)| (*k, v.id())).collect();
         let me = self.online.me();
         let ballot = self.casual.ballot.clone();
         let status = self.casual_status(&members, now);
 
-        let avail = ui.available_size();
-        let wide = avail.x >= 900.0;
-        let gap = 20.0;
-        let body_h = (avail.y - 44.0).max(440.0);
+        // ---- header: where the cycle is (Vote · Round 1 · 2 · 3)
+        let phase = match (&ballot, &self.casual.set, self.casual.next) {
+            (Some(_), _, _) => 0,
+            (None, Some((set, _)), Some(_)) if !set.is_last() => set.round as usize + 1,
+            (None, Some((set, _)), None) => set.round as usize,
+            _ => 0,
+        };
+        let steps: Vec<String> = std::iter::once(format!("{} Vote", icon::CHECK_SQUARE))
+            .chain((1..=casual::ROUNDS).map(|r| if r == 1 { "Round 1".to_string() } else { r.to_string() }))
+            .collect();
+        let line = format!("{} of {} racers · vote a mode, race it {} rounds, vote again · no rating", members.len(), online::MAX_MEMBERS, casual::ROUNDS);
+        let crumbs = [(icon::HOUSE, "Home"), (Group::Multiplayer.glyph(), "Multiplayer"), (Group::Casual.glyph(), "Casual lobby")];
+        let leave = matches!(page_header(ui, &pal, &crumbs, &line, |ui| phase_stepper(ui, &pal, &steps, phase)), Some(0 | 1));
+
+        // ---- action bar: one primary that names what enter does
+        let mine = members.iter().find(|m| m.id == me).and_then(|m| m.vote.clone());
+        let mut bar = Bar { back: Some((icon::SIGN_OUT, "Leave lobby", "x")), ..Default::default() };
+        bar.hints = vec![("1-3", "vote"), ("j k", "move"), ("t", "chat")];
+        let mut primary_label = String::new();
+        if let Some((b, ends)) = &ballot {
+            let sel = self.casual.sel.min(b.options.len().saturating_sub(1));
+            let my_vote = mine.as_ref().filter(|(id, _)| *id == b.id).map(|(_, m)| m.clone());
+            let target = GameMode::from_id(&b.options[sel]).unwrap_or(GameMode::Classic);
+            match &my_vote {
+                Some(v) if *v == b.options[sel] => bar.status = format!("You voted {} · round 1 starts in {:.0} s", target.label(), (ends - now).max(0.0).ceil()),
+                Some(_) => primary_label = format!("Change vote to {}", target.label()),
+                None => primary_label = format!("Vote {}", target.label()),
+            }
+            if !primary_label.is_empty() {
+                bar.status = "Round 1 starts when the vote ends".into();
+            }
+        } else {
+            bar.status = status.0.clone();
+        }
+        if !primary_label.is_empty() {
+            bar.primary = Some((icon::CHECK, primary_label.as_str(), "enter"));
+        }
+
         let mut vote = None;
         let mut send = false;
-        if wide {
-            let left_w = ((avail.x - gap) * 0.55).floor();
-            let right_w = avail.x - gap - left_w;
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_ui_with_layout(Vec2::new(left_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    players_card(ui, &pal, &members, me, &avatars, ballot.as_ref().map(|b| &b.0));
-                    ui.add_space(16.0);
-                    let h = ui.available_height();
-                    send = self.chat_card(ui, &pal, h);
+        let hit = page_with_bar(ui, &pal, &bar, |ui| {
+            let avail = ui.available_size();
+            if avail.x >= size::NARROW {
+                let gap = 24.0;
+                let right_w = size::SIDE + 40.0;
+                let left_w = avail.x - gap - right_w;
+                let body_h = avail.y - 8.0;
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.allocate_ui_with_layout(Vec2::new(left_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        send = self.chat_card(ui, &pal, body_h);
+                    });
+                    ui.add_space(gap);
+                    ui.allocate_ui_with_layout(Vec2::new(right_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        egui::ScrollArea::vertical().id_salt("casual_side").auto_shrink([false, false]).show(ui, |ui| {
+                            // While a vote runs it's the timed thing, so it goes first.
+                            if ballot.is_some() {
+                                vote = vote_card(ui, &pal, &members, me, &avatars, ballot.as_ref(), self.casual.sel, &status, now);
+                                ui.add_space(14.0);
+                                players_card(ui, &pal, &members, me, &avatars, ballot.as_ref().map(|b| &b.0), self.history.level().0);
+                            } else {
+                                players_card(ui, &pal, &members, me, &avatars, None, self.history.level().0);
+                                ui.add_space(14.0);
+                                vote = vote_card(ui, &pal, &members, me, &avatars, None, self.casual.sel, &status, now);
+                            }
+                        });
+                    });
                 });
-                ui.add_space(gap);
-                ui.allocate_ui_with_layout(Vec2::new(right_w, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    vote = vote_card(ui, &pal, &members, me, &avatars, ballot.as_ref(), self.casual.sel, &status, now, body_h);
+            } else {
+                // Narrow: the timed thing first, then people, then chat.
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    vote = vote_card(ui, &pal, &members, me, &avatars, ballot.as_ref(), self.casual.sel, &status, now);
+                    ui.add_space(14.0);
+                    players_card(ui, &pal, &members, me, &avatars, ballot.as_ref().map(|b| &b.0), self.history.level().0);
+                    ui.add_space(14.0);
+                    send = self.chat_card(ui, &pal, 300.0);
                 });
-            });
-        } else {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(body_h).show(ui, |ui| {
-                vote = vote_card(ui, &pal, &members, me, &avatars, ballot.as_ref(), self.casual.sel, &status, now, 0.0);
-                ui.add_space(16.0);
-                players_card(ui, &pal, &members, me, &avatars, ballot.as_ref().map(|b| &b.0));
-                ui.add_space(16.0);
-                send = self.chat_card(ui, &pal, 280.0);
-            });
-        }
-        ui.add_space(12.0);
-        key_hints(ui, &pal, &[("1-3", "vote"), ("j k", "move"), ("enter", "vote"), ("t", "chat"), ("x", "leave lobby")]);
+            }
+        });
 
         if send {
             self.chat_send();
         }
         if let Some(i) = vote {
             self.casual_vote(i, now);
+        }
+        match hit {
+            Some(BarHit::Primary) => self.casual_vote(self.casual.sel, now),
+            Some(BarHit::Back) => self.ask_leave_lobby(now),
+            _ => {}
         }
         if leave {
             self.ask_leave_lobby(now);
@@ -327,14 +374,24 @@ impl TypeFever {
         widgets::card(pal).inner_margin(Margin::same(18)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height((height - 36.0).max(120.0));
-            widgets::section_label(ui, pal, icon::CHAT_CIRCLE, "chat");
-            let lines_h = (height - 36.0 - 84.0).max(60.0);
+            ui.horizontal(|ui| {
+                widgets::section_label(ui, pal, icon::CHAT_CIRCLE, "Chat");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(format!("{} here", self.online.members().len())).size(size::CAPTION).color(pal.text_dim.color()));
+                });
+            });
+            let lines_h = (height - 36.0 - 76.0).max(60.0);
+            let content_id = egui::Id::unique("casual_chat_h");
+            let content_h = ui.ctx().data(|d| d.get_temp::<f32>(content_id)).unwrap_or(0.0);
             egui::ScrollArea::vertical()
                 .id_salt("casual_chat")
                 .auto_shrink([false, false])
                 .stick_to_bottom(true)
                 .max_height(lines_h)
                 .show(ui, |ui| {
+                    // Lines sit at the bottom, by the input, like any chat.
+                    ui.add_space((lines_h - content_h - 8.0).max(0.0));
+                    let top = ui.cursor().top();
                     if self.casual.chat.is_empty() {
                         ui.label(egui::RichText::new("No messages yet. Say hi.").size(size::SMALL).color(pal.text_dim.color()));
                     }
@@ -351,11 +408,13 @@ impl TypeFever {
                         job.wrap.max_width = ui.available_width();
                         ui.label(job);
                     }
+                    let h = ui.cursor().top() - top;
+                    ui.ctx().data_mut(|d| d.insert_temp(content_id, h));
                 });
             ui.add_space(8.0);
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.casual.chat_input)
-                    .hint_text("Press t to chat")
+                    .hint_text("t  Say something")
                     .char_limit(casual::MAX_CHAT)
                     .desired_width(f32::INFINITY),
             );
@@ -384,59 +443,71 @@ fn face(painter: &egui::Painter, rect: Rect, m: &online::Member, i: usize, avata
     }
 }
 
-/// Everyone in the lobby: level, last round's wpm and what they voted.
-fn players_card(ui: &mut egui::Ui, pal: &Palette, members: &[online::Member], me: u64, avatars: &HashMap<u64, egui::TextureId>, ballot: Option<&casual::Ballot>) {
+/// Everyone in the lobby, ranked by last round: place, speed and what they
+/// voted. Newcomers who haven't raced here yet come last.
+fn players_card(ui: &mut egui::Ui, pal: &Palette, members: &[online::Member], me: u64, avatars: &HashMap<u64, egui::TextureId>, ballot: Option<&casual::Ballot>, my_level: u32) {
     let dim = pal.text_dim.color();
-    widgets::card(pal).inner_margin(Margin::same(18)).show(ui, |ui| {
+    let mut ranked: Vec<&online::Member> = members.iter().collect();
+    ranked.sort_by(|a, b| b.last.unwrap_or(-1.0).total_cmp(&a.last.unwrap_or(-1.0)));
+    widgets::card(pal).inner_margin(Margin::same(10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            widgets::section_label(ui, pal, icon::USERS_THREE, &format!("players · {}/{}", members.len(), online::MAX_MEMBERS));
+            ui.add_space(8.0);
+            widgets::section_label(ui, pal, icon::USERS_THREE, "Players");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new("last round · vote").size(size::CAPTION).color(dim));
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("last round").size(size::CAPTION).color(dim));
             });
         });
-        ui.add_space(4.0);
-        for (i, m) in members.iter().enumerate() {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::hover());
-            let painter = ui.painter();
-            if m.id == me {
-                painter.rect_filled(rect, 10.0, pal.accent.alpha(0.08));
-            }
-            let av = Rect::from_center_size(Pos2::new(rect.left() + 26.0, rect.center().y), Vec2::splat(34.0));
-            face(painter, av, m, i, avatars, pal);
-            if let Some(level) = m.level {
-                widgets::level_ring(painter, av, level, m.progress, pal);
-            }
-            let name = if m.id == me { format!("{} (you)", m.name) } else { m.name.clone() };
-            let x = av.right() + 16.0;
-            painter.text(Pos2::new(x, rect.center().y - 8.0), Align2::LEFT_CENTER, name, FontId::proportional(size::LABEL), pal.text.color());
-            let sub = m.level.map_or_else(String::new, |l| format!("Level {l}"));
-            painter.text(Pos2::new(x, rect.center().y + 10.0), Align2::LEFT_CENTER, sub, FontId::proportional(size::SMALL), dim);
-
-            // Vote, at the far right; last round's wpm before it.
-            let vote_x = rect.right() - 22.0;
+        let mut place = 0;
+        for m in &ranked {
             let voted = ballot.and_then(|b| m.vote.as_ref().filter(|(id, _)| *id == b.id)).and_then(|(_, mode)| GameMode::from_id(mode));
-            match voted {
-                Some(mode) => paint_icon(painter, Rect::from_center_size(Pos2::new(vote_x, rect.center().y), Vec2::splat(22.0)), mode.glyph(), size::ICON, pal.accent.color()),
-                None => {
-                    painter.text(Pos2::new(vote_x, rect.center().y), Align2::CENTER_CENTER, "·", FontId::proportional(size::LABEL), pal.text_dim.alpha(0.5));
+            let lead = match m.last {
+                Some(_) => {
+                    place += 1;
+                    ordinal(place)
                 }
+                None => "–".into(),
+            };
+            let mut tags = Vec::new();
+            if m.id == me {
+                tags.push(("you".to_string(), false));
             }
-            let wpm_x = vote_x - 34.0;
-            match m.last {
-                Some(wpm) => {
-                    let unit = painter.text(Pos2::new(wpm_x, rect.center().y), Align2::RIGHT_CENTER, "wpm", FontId::proportional(size::CAPTION), dim);
-                    painter.text(Pos2::new(unit.left() - 5.0, rect.center().y), Align2::RIGHT_CENTER, format!("{wpm:.0}"), FontId::proportional(size::LABEL), pal.text.color());
-                }
-                None => {
-                    painter.text(Pos2::new(wpm_x, rect.center().y), Align2::RIGHT_CENTER, "—", FontId::proportional(size::LABEL), pal.text_dim.alpha(0.5));
-                }
+            if m.last.is_none() {
+                tags.push(("new".to_string(), false));
             }
+            let row = PlayerRow {
+                id: m.id,
+                name: &m.name,
+                avatar: avatars.get(&m.id).copied(),
+                level: if m.id == me { Some(my_level) } else { m.level },
+                lead: Some(lead),
+                tags,
+                value: m.last.map(|w| (format!("{w:.0}"), "wpm")),
+                trailing: Some(voted.map_or(icon::DOT_OUTLINE, |v| v.glyph())),
+                you: m.id == me,
+                height: 46.0,
+                ..Default::default()
+            };
+            player_row(ui, pal, &row);
         }
+        let open = online::MAX_MEMBERS as usize - members.len().min(online::MAX_MEMBERS as usize);
+        let new: Vec<&str> = members.iter().filter(|m| m.last.is_none() && m.id != me).map(|m| m.name.as_str()).collect();
+        let mut foot = format!("{open} open seats");
+        if new.len() == 1 {
+            foot += &format!(" · {} hasn't raced here yet", new[0]);
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(foot).size(size::CAPTION).color(dim));
+        });
     });
 }
 
-/// The vote: each option with its voters' pictures under it, and the clock.
+/// The vote: a clock bar on top, then slim options, each with a thin share
+/// bar and its voters' pictures. Keyboard selection is the accent outline;
+/// your vote is a "✓ your vote" line and a soft inner edge.
 /// Without an open vote, `status` (a title and a line) says what's happening.
 #[allow(clippy::too_many_arguments)]
 fn vote_card(
@@ -449,94 +520,87 @@ fn vote_card(
     sel: usize,
     status: &(String, String),
     now: f64,
-    min_h: f32,
 ) -> Option<usize> {
     let dim = pal.text_dim.color();
     let mut clicked = None;
-    widgets::card(pal).inner_margin(Margin::same(18)).show(ui, |ui| {
+    widgets::card(pal).inner_margin(Margin::same(16)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.set_min_height((min_h - 36.0).max(0.0));
         ui.horizontal(|ui| {
-            widgets::section_label(ui, pal, icon::CHECK_SQUARE, "vote the next mode");
+            widgets::section_label(ui, pal, icon::CHECK_SQUARE, "Next mode");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(egui::RichText::new(format!("{} rounds each", casual::ROUNDS)).size(size::CAPTION).color(dim));
             });
         });
-        ui.add_space(6.0);
         let Some((ballot, ends)) = ballot else {
-            ui.add_space(24.0);
-            ui.label(egui::RichText::new(format!("{}  {}", icon::HOURGLASS, status.0)).size(size::TITLE).color(pal.text.color()));
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new(format!("{}  {}", icon::HOURGLASS, status.0)).size(size::HEADING).color(pal.text.color()));
             if !status.1.is_empty() {
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new(&status.1).size(size::BODY).color(dim));
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(&status.1).size(size::SMALL).color(dim));
             }
             return;
         };
+        // The clock, where the eye starts.
+        let left = (ends - now).max(0.0);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("vote ends").size(size::SMALL).color(dim));
+            let secs = left.ceil() as u32;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(format!("{}:{:02}", secs / 60, secs % 60)).size(size::TITLE).color(pal.text.color()));
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 8.0, 4.0), Sense::hover());
+                ui.painter().rect_filled(bar, 2.0, pal.text.alpha(0.08));
+                let frac = (left / casual::VOTE).clamp(0.0, 1.0) as f32;
+                ui.painter().rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * frac, bar.height())), 2.0, pal.accent.color());
+            });
+        });
+        ui.add_space(6.0);
         let votes: Vec<(u32, String)> = members.iter().filter_map(|m| m.vote.clone()).collect();
         let counts = ballot.counts(&votes);
         let total = members.len().max(1) as f32;
         let mine = members.iter().find(|m| m.id == me).and_then(|m| m.vote.as_ref()).filter(|(id, _)| *id == ballot.id).map(|(_, m)| m.clone());
         for (i, option) in ballot.options.iter().enumerate() {
             let mode = GameMode::from_id(option).unwrap_or(GameMode::Classic);
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 96.0), Sense::click());
+            let voted = mine.as_deref() == Some(option.as_str());
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
             let ctx = ui.ctx();
             let hover = ctx.animate_bool_with_time(resp.id, resp.hovered(), 0.1);
             let t = ctx.animate_bool_with_time(egui::Id::unique(("casual_vote_sel", i)), i == sel, 0.12);
             let share = ctx.animate_value_with_time(egui::Id::unique(("casual_vote_share", ballot.id, i)), counts[i] as f32 / total, 0.25);
             let painter = ui.painter();
-            painter.rect_filled(rect, 12.0, pal.text.alpha(0.03));
-            if share > 0.0 {
-                let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width() * share, rect.height()));
-                painter.rect_filled(bar, 12.0, pal.accent.alpha(0.10));
-            }
-            widgets::highlight(painter, rect, 12.0, hover, t, pal);
-            let voted = mine.as_deref() == Some(option.as_str());
+            painter.rect_filled(rect, 11.0, pal.text.alpha(0.03));
             if voted {
-                painter.rect_stroke(rect, 12.0, Stroke::new(1.5, pal.accent.color()), StrokeKind::Inside);
+                // Your vote: a soft inner edge, not the selection outline.
+                painter.rect_stroke(rect.shrink(1.0), 10.0, Stroke::new(1.0, pal.accent.alpha(0.45)), StrokeKind::Inside);
             }
-            let icon_rect = Rect::from_center_size(Pos2::new(rect.left() + 30.0, rect.top() + 28.0), Vec2::splat(28.0));
-            paint_icon(painter, icon_rect, mode.glyph(), size::ICON + 3.0, pal.accent.color());
-            let x = rect.left() + 56.0;
-            painter.text(Pos2::new(x, rect.top() + 20.0), Align2::LEFT_CENTER, mode.label(), FontId::proportional(size::LABEL), pal.text.color());
-            painter.text(Pos2::new(x, rect.top() + 39.0), Align2::LEFT_CENTER, mode.hint(), FontId::proportional(size::SMALL), dim);
-            let badge = key_badge(painter, Pos2::new(rect.right() - 14.0, rect.top() + 22.0), Align2::RIGHT_CENTER, NUMBER_KEYS[i], pal);
+            widgets::highlight(painter, rect, 11.0, hover, t, pal);
+            paint_icon(painter, Rect::from_center_size(Pos2::new(rect.left() + 24.0, rect.center().y - 4.0), Vec2::splat(24.0)), mode.glyph(), size::ICON + 1.0, pal.accent.color());
+            let x = rect.left() + 46.0;
+            let label_y = if voted { rect.center().y - 12.0 } else { rect.center().y - 4.0 };
+            painter.text(Pos2::new(x, label_y), Align2::LEFT_CENTER, mode.label(), FontId::proportional(size::BODY + 1.0), pal.text.color());
+            if voted {
+                painter.text(Pos2::new(x, rect.center().y + 5.0), Align2::LEFT_CENTER, format!("{} your vote", icon::CHECK), FontId::proportional(size::CAPTION), dim);
+            }
+            // Right: voters, count, key.
+            let cap = key_badge(painter, Pos2::new(rect.right() - 12.0, rect.center().y - 4.0), Align2::RIGHT_CENTER, NUMBER_KEYS[i], pal);
             let n = counts[i];
-            let count = if n == 1 { "1 vote".to_string() } else { format!("{n} votes") };
-            painter.text(Pos2::new(badge.left() - 10.0, rect.top() + 22.0), Align2::RIGHT_CENTER, count, FontId::proportional(size::SMALL), if n > 0 { pal.text.color() } else { dim });
-
-            // Who voted for it, under its title.
+            let num = painter.text(Pos2::new(cap.left() - 10.0, rect.center().y - 4.0), Align2::RIGHT_CENTER, n.to_string(), FontId::proportional(size::LABEL), if n > 0 { pal.text.color() } else { dim });
             let voters: Vec<(usize, &online::Member)> =
                 members.iter().enumerate().filter(|(_, m)| m.vote.as_ref().is_some_and(|(id, v)| *id == ballot.id && v == option)).collect();
-            let y = rect.bottom() - 22.0;
-            if voters.is_empty() {
-                painter.text(Pos2::new(x, y), Align2::LEFT_CENTER, "no votes yet", FontId::proportional(size::CAPTION), pal.text_dim.alpha(0.6));
-            }
-            for (k, (idx, m)) in voters.iter().enumerate() {
-                let r = Rect::from_center_size(Pos2::new(x + 13.0 + 22.0 * k as f32, y), Vec2::splat(26.0));
-                painter.circle_filled(r.center(), 14.5, pal.card.color());
+            for (k, (idx, m)) in voters.iter().take(5).enumerate() {
+                let c = Pos2::new(num.left() - 16.0 - 14.0 * k as f32, rect.center().y - 4.0);
+                let r = Rect::from_center_size(c, Vec2::splat(18.0));
+                painter.circle_filled(c, 10.5, pal.card.color());
                 face(painter, r, m, *idx, avatars, pal);
             }
+            // Thin share bar along the bottom.
+            let track = Rect::from_min_max(Pos2::new(x, rect.bottom() - 9.0), Pos2::new(rect.right() - 12.0, rect.bottom() - 6.0));
+            painter.rect_filled(track, 1.5, pal.text.alpha(0.07));
+            painter.rect_filled(Rect::from_min_size(track.min, Vec2::new(track.width() * share, track.height())), 1.5, pal.accent.color());
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 clicked = Some(i);
             }
-            ui.add_space(8.0);
+            ui.add_space(6.0);
         }
-
-        // The clock.
-        ui.add_space(8.0);
-        let left = (ends - now).max(0.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("voting ends in").size(size::SMALL).color(dim));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let secs = left.ceil() as u32;
-                ui.label(egui::RichText::new(format!("{}:{:02}", secs / 60, secs % 60)).size(size::HEADING).color(pal.text.color()));
-            });
-        });
-        let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
-        ui.painter().rect_filled(bar, 2.0, pal.text.alpha(0.08));
-        let frac = (left / casual::VOTE).clamp(0.0, 1.0) as f32;
-        ui.painter().rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * frac, bar.height())), 2.0, pal.accent.color());
-        ui.add_space(8.0);
         ui.label(egui::RichText::new("Change your vote any time. Ties are settled at random.").size(size::CAPTION).color(dim));
     });
     clicked

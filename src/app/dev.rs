@@ -49,20 +49,23 @@ impl TypeFever {
                 self.squad_open = true;
                 self.squad_sel = 1;
             }
-            Some("custom") => {
+            Some(which @ ("custom" | "custom-settings")) => {
                 let mut setup = custom::Setup::default();
                 setup.place(&[1, 2, 3, 4], 3, 0);
                 self.save_setup(&setup);
                 self.custom_sel = 1;
                 self.custom_team = 0;
+                if which == "custom-settings" {
+                    self.open_match_dialog(None, 0.0);
+                }
             }
-            Some(which @ ("custom-race" | "custom-results")) => {
+            Some(which @ ("custom-race" | "custom-results" | "custom-details")) => {
                 let teams = vec![(1, 0), (3, 0), (2, 1), (4, 1)];
-                let m = custom::Match { id: 9, mode: "classic".into(), rounds: 3, teams: teams.clone(), results: Vec::new(), ended: false };
+                let m = custom::Match::from_setup(9, &custom::Setup::default(), teams.clone());
                 let mut m = m;
                 m.results.push(custom::RoundResult::new(1, &teams, vec![(1, 98.0), (3, 71.0), (2, 92.0), (4, 81.0)]));
+                let round = m.round(2);
                 self.custom_match = Some(m);
-                let round = custom::Round { id: 9, round: 2, rounds: 3, teams: teams.clone() };
                 self.begin_net_race(2, GameMode::Classic, text, None, &[1, 2, 3, 4], Some(round), -40.0);
                 let peers = [(2, Some(31.0), 101.0), (3, None, 66.0), (4, Some(39.0), 85.0)];
                 if let Some(net) = &mut self.net {
@@ -70,11 +73,21 @@ impl TypeFever {
                         if let Some(r) = net.racers.iter_mut().find(|r| r.id == id) {
                             r.wpm = wpm;
                             r.typed = 200;
-                            r.done = done.map(|seconds| Finish { wpm, accuracy: 0.96, seconds });
+                            r.done = done.map(|seconds| Finish { wpm, accuracy: 0.96, seconds, errors: (wpm as u32) % 7, raw: wpm * 1.04, consistency: 80.0 + (wpm % 15.0) });
                         }
                     }
                 }
-                if which == "custom-results" {
+                if which == "custom-results" || which == "custom-details" {
+                    // Made-up finishes for the player details dialog.
+                    let fin = |wpm: f32, acc: f32, secs: f32, errors: u32| Finish { wpm, accuracy: acc, seconds: secs, errors, raw: wpm / acc, consistency: 78.0 + wpm % 17.0 };
+                    let r1 = vec![(1, fin(98.0, 0.97, 38.0, 3)), (3, fin(71.0, 0.93, 52.0, 9)), (2, fin(92.0, 0.979, 40.0, 2)), (4, fin(81.0, 0.95, 46.0, 5))];
+                    let r2 = vec![(1, fin(104.0, 0.968, 36.0, 2)), (3, fin(66.0, 0.94, 55.0, 8)), (2, fin(101.0, 0.968, 37.0, 3)), (4, fin(85.0, 0.96, 44.0, 4))];
+                    self.round_log.push(RoundLog { key: (9, 1), finishes: r1 });
+                    self.round_log.push(RoundLog { key: (9, 2), finishes: r2 });
+                    if which == "custom-details" {
+                        self.results_view.player = Some(2);
+                        self.results_view.details = Some(2);
+                    }
                     let result = custom::RoundResult::new(2, &teams, vec![(1, 104.0), (3, 66.0), (2, 101.0), (4, 85.0)]);
                     self.apply_round(9, result, -2.0);
                     self.screen = Screen::Results(crate::race::RaceResult {
@@ -111,13 +124,29 @@ impl TypeFever {
                 self.online.fake_casual(&[None; 4], &[Some(104.0), Some(121.0), Some(88.0), Some(76.0)]);
                 self.begin_net_race(3, GameMode::Classic, text, None, &[1, 2, 3, 4], None, -60.0);
                 self.casual_started(casual::SetRound { id: 8, round: 2 }, GameMode::Classic);
+                // You finished: type the whole text, so the standings have your result.
+                let go = self.net.as_ref().map_or(0.0, |n| n.go_at);
+                self.race.start_at(go);
+                let you = crate::replay::demo(&self.race_text, &self.username, 108.0);
+                for &i in &you.inputs {
+                    match i.1 {
+                        crate::race::BACKSPACE => self.race.backspace(go + i.t()),
+                        crate::race::DELETE_WORD => self.race.delete_word(go + i.t()),
+                        c => {
+                            self.race.type_char(c, go + i.t());
+                        }
+                    }
+                }
+                // Round 1 of the set, for the view switch and details.
+                let fin = |wpm: f32, secs: f32| Finish { wpm, accuracy: 0.96, seconds: secs, errors: 3, raw: wpm * 1.04, consistency: 84.0 };
+                self.round_log.push(RoundLog { key: (8, 1), finishes: vec![(2, fin(118.0, 30.0)), (3, fin(95.0, 38.0)), (1, fin(92.0, 39.0)), (4, fin(76.0, 47.0))] });
                 let peers = [(2, Some(28.0), 124.0), (3, Some(41.0), 90.0), (4, None, 71.0)];
                 if let Some(net) = &mut self.net {
                     for (id, done, wpm) in peers {
                         if let Some(r) = net.racers.iter_mut().find(|r| r.id == id) {
                             r.wpm = wpm;
                             r.typed = 200;
-                            r.done = done.map(|seconds| Finish { wpm, accuracy: 0.96, seconds });
+                            r.done = done.map(|seconds| Finish { wpm, accuracy: 0.96, seconds, errors: (wpm as u32) % 7, raw: wpm * 1.04, consistency: 80.0 + (wpm % 15.0) });
                         }
                     }
                     net.finished = vec![2, 1, 3];

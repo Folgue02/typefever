@@ -24,7 +24,7 @@ use steamworks::{
 /// Valve's shared test app. Replace with our own app id once we have one.
 pub const APP_ID: u32 = 480;
 /// Bumped when messages change; players on other versions can't join.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 pub const MAX_MEMBERS: u32 = 8;
 const GAME_TAG: &str = "typefever";
 /// Networking channel for race messages.
@@ -74,11 +74,25 @@ pub enum Msg {
     Profile(Box<crate::profile::Profile>),
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Finish {
     pub wpm: f32,
     pub accuracy: f32,
     pub seconds: f32,
+    #[serde(default)]
+    pub errors: u32,
+    /// Speed counting every keystroke, mistakes included.
+    #[serde(default)]
+    pub raw: f32,
+    /// How steady the speed was, 0..100.
+    #[serde(default)]
+    pub consistency: f32,
+}
+
+impl Finish {
+    pub fn of(r: &crate::race::RaceResult) -> Self {
+        Self { wpm: r.wpm as f32, accuracy: r.accuracy as f32, seconds: r.seconds as f32, errors: r.errors, raw: r.raw_wpm() as f32, consistency: r.consistency() as f32 }
+    }
 }
 
 /// Someone on your Steam friends list, for the invite list.
@@ -100,14 +114,14 @@ pub struct Member {
     pub id: u64,
     pub name: String,
     pub level: Option<u32>,
-    /// Progress to the next level, 0..1.
-    pub progress: f32,
     /// In a solo race right now.
     pub busy: bool,
     /// Casual lobbies: their vote, as (ballot id, mode).
     pub vote: Option<(u32, String)>,
     /// Casual lobbies: their wpm in the last round they raced.
     pub last: Option<f32>,
+    /// Their recent average speed (last races), for balancing teams.
+    pub recent: Option<f32>,
 }
 
 /// What happened since the last `poll`.
@@ -280,10 +294,10 @@ impl Online {
                 id: i as u64 + 1,
                 name: n.to_string(),
                 level: Some([12, 30, 7, 19][i]),
-                progress: [0.4, 0.65, 0.15, 0.85][i],
                 busy: i == 2,
                 vote: None,
                 last: None,
+                recent: Some([102.0, 121.0, 88.0, 85.0][i]),
             })
             .collect();
         online.fake = true;
@@ -424,12 +438,13 @@ impl Online {
         self.visibility = Visibility::Public;
     }
 
-    /// Tell the lobby your level and progress to the next one.
-    pub fn set_level(&mut self, level: u32, progress: f32) {
+    /// Tell the lobby your level, progress to the next one and recent speed.
+    pub fn set_level(&mut self, level: u32, progress: f32, recent: Option<f32>) {
         if let (Some(s), Some(l)) = (&self.steam, self.lobby) {
             let mm = s.client.matchmaking();
             mm.set_lobby_member_data(l, "level", &level.to_string());
             mm.set_lobby_member_data(l, "xp", &format!("{progress:.2}"));
+            mm.set_lobby_member_data(l, "wpm", &recent.map_or(String::new(), |w| format!("{w:.0}")));
         }
     }
 
@@ -805,10 +820,10 @@ impl Online {
                 id: id.raw(),
                 name: friends.get_friend(*id).name(),
                 level: mm.get_lobby_member_data(l, *id, "level").and_then(|v| v.parse().ok()),
-                progress: mm.get_lobby_member_data(l, *id, "xp").and_then(|v| v.parse().ok()).unwrap_or(0.0),
                 busy: mm.get_lobby_member_data(l, *id, "busy").as_deref() == Some("1"),
                 vote: mm.get_lobby_member_data(l, *id, "vote").as_deref().and_then(crate::casual::parse_vote),
                 last: mm.get_lobby_member_data(l, *id, "last").and_then(|v| v.parse().ok()),
+                recent: mm.get_lobby_member_data(l, *id, "wpm").and_then(|v| v.parse().ok()),
             })
             .collect();
         if !first {

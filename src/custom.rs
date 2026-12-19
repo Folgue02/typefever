@@ -4,10 +4,14 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Round counts the leader can pick.
-pub const ROUNDS: [u8; 3] = [1, 3, 5];
-/// A round ends this long after its first finisher.
-pub const CUTOFF: f64 = 50.0;
+/// Most rounds a match can have.
+pub const MAX_ROUNDS: u8 = 15;
+/// Default grace time: a round ends this long after its first finisher.
+pub const GRACE: u16 = 50;
+/// Grace time limits and step, seconds.
+pub const GRACE_MIN: u16 = 10;
+pub const GRACE_MAX: u16 = 120;
+pub const GRACE_STEP: u16 = 5;
 /// ...or this long after "go" if nobody finishes.
 pub const MAX_ROUND: f64 = 300.0;
 /// Scoreboard time between rounds.
@@ -22,11 +26,21 @@ pub struct Setup {
     pub rounds: u8,
     /// Players the leader placed; anyone else is balanced in.
     pub teams: Vec<(u64, u8)>,
+    /// Play every round even once a team can't be caught (else best of).
+    #[serde(default)]
+    pub play_all: bool,
+    /// Seconds a round goes on after its first finisher.
+    #[serde(default = "default_grace")]
+    pub grace: u16,
+}
+
+fn default_grace() -> u16 {
+    GRACE
 }
 
 impl Default for Setup {
     fn default() -> Self {
-        Self { mode: "classic".into(), rounds: 3, teams: Vec::new() }
+        Self { mode: "classic".into(), rounds: 3, teams: Vec::new(), play_all: false, grace: GRACE }
     }
 }
 
@@ -80,6 +94,10 @@ pub struct Round {
     pub round: u8,
     pub rounds: u8,
     pub teams: Vec<(u64, u8)>,
+    #[serde(default)]
+    pub play_all: bool,
+    #[serde(default = "default_grace")]
+    pub grace: u16,
 }
 
 /// How a round went, worked out by the leader and sent to everyone.
@@ -124,11 +142,25 @@ pub struct Match {
     pub results: Vec<RoundResult>,
     /// Stopped before all its rounds were played (by the leader, or a team emptied).
     pub ended: bool,
+    /// Every round is played, even once it's decided.
+    pub play_all: bool,
+    /// Seconds a round goes on after its first finisher.
+    pub grace: u16,
 }
 
 impl Match {
     pub fn from_round(r: &Round, mode: &str) -> Self {
-        Self { id: r.id, mode: mode.to_string(), rounds: r.rounds, teams: r.teams.clone(), results: Vec::new(), ended: false }
+        Self { id: r.id, mode: mode.to_string(), rounds: r.rounds, teams: r.teams.clone(), results: Vec::new(), ended: false, play_all: r.play_all, grace: r.grace }
+    }
+
+    /// A new match from the leader's setup.
+    pub fn from_setup(id: u32, setup: &Setup, teams: Vec<(u64, u8)>) -> Self {
+        Self { id, mode: setup.mode.clone(), rounds: setup.rounds.clamp(1, MAX_ROUNDS), teams, results: Vec::new(), ended: false, play_all: setup.play_all, grace: setup.grace }
+    }
+
+    /// The start message for round `round`.
+    pub fn round(&self, round: u8) -> Round {
+        Round { id: self.id, round, rounds: self.rounds, teams: self.teams.clone(), play_all: self.play_all, grace: self.grace }
     }
 
     pub fn team_of(&self, id: u64) -> Option<u8> {
@@ -158,6 +190,9 @@ impl Match {
         }
         let s = self.score();
         let left = self.rounds as usize - self.results.len().min(self.rounds as usize);
+        if self.play_all {
+            return left == 0;
+        }
         self.results.len() >= self.rounds as usize || s[0] as usize > s[1] as usize + left || s[1] as usize > s[0] as usize + left
     }
 
@@ -181,11 +216,20 @@ impl Match {
     }
 }
 
-/// When a round ends for everyone: `CUTOFF` after the first finish (seconds
-/// from "go"), and never later than `MAX_ROUND`.
-pub fn round_end(go_at: f64, first_finish: Option<f64>) -> f64 {
+/// When a round ends for everyone: `grace` seconds after the first finish
+/// (seconds from "go"), and never later than `MAX_ROUND`.
+pub fn round_end(go_at: f64, first_finish: Option<f64>, grace: u16) -> f64 {
     let cap = go_at + MAX_ROUND;
-    first_finish.map_or(cap, |s| (go_at + s + CUTOFF).min(cap))
+    first_finish.map_or(cap, |s| (go_at + s + grace as f64).min(cap))
+}
+
+/// "Best of 5", "Play all 4 rounds", "1 round".
+pub fn length_label(rounds: u8, play_all: bool) -> String {
+    match (rounds, play_all) {
+        (1, _) => "1 round".into(),
+        (n, true) => format!("All {n} rounds"),
+        (n, false) => format!("Best of {n}"),
+    }
 }
 
 #[cfg(test)]

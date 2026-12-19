@@ -7,7 +7,7 @@ fn row(id: u64, typed: u32, done: Option<(f32, f32)>, order: Option<usize>) -> S
         you: id == 1,
         typed,
         wpm: 0.0,
-        done: done.map(|(wpm, seconds)| Finish { wpm, accuracy: 1.0, seconds }),
+        done: done.map(|(wpm, seconds)| Finish { wpm, accuracy: 1.0, seconds, ..Default::default() }),
         gone: false,
         order,
     }
