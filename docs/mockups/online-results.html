@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Online results · typefever mockup</title>
+<link rel="stylesheet" href="mockups.css">
+<script src="mockups.js"></script>
+<style>
+  .place { display: flex; align-items: baseline; gap: var(--s3); }
+  .place b { font-weight: normal; font-size: 64px; line-height: 1; color: var(--accent); }
+  .place sup { font-size: 24px; color: var(--accent); }
+  .place span { color: var(--dim); font-size: var(--label); }
+  .stand { display: grid; grid-template-columns: 44px 36px 1fr auto auto auto; gap: 0 16px; align-items: center; padding: 8px 12px; border-radius: var(--radius); }
+  .stand + .stand { margin-top: 2px; }
+  .stand.me { background: color-mix(in srgb, var(--accent) 9%, transparent); outline: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+  .stand .pl { font-size: var(--heading); color: var(--dim); }
+  .stand.first .pl { color: var(--accent); }
+  .stand .nm { font-size: var(--label); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stand .v { text-align: right; font-size: var(--body); white-space: nowrap; }
+  .stand .v small { color: var(--dim); font-size: var(--caption); margin-left: 3px; }
+  .stand .v.dim { color: var(--dim); }
+  .stand .live { grid-column: 4 / -1; display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: var(--small); }
+  .stand .live .track { width: 140px; height: 4px; border-radius: 2px; background: rgb(236 238 243 / 8%); }
+  .stand .live .track i { display: block; height: 100%; width: 72%; border-radius: 2px; background: var(--dim); }
+  .colhead { display: grid; grid-template-columns: 44px 36px 1fr auto auto auto; gap: 0 16px; padding: 0 12px 6px; color: var(--dim); font-size: var(--caption); }
+  .colhead span:nth-child(n+4) { text-align: right; }
+  .stand.sel { outline: 2px solid var(--accent); background: rgb(236 238 243 / 8%); }
+  .stand .open { color: var(--dim); font-size: var(--caption); display: inline-flex; gap: 6px; align-items: center; margin-left: 10px; }
+  .roundswitch { display: flex; align-items: center; gap: var(--s2); }
+  .roundswitch .seg button small { color: var(--dim); font-size: var(--caption); }
+  .roundswitch .seg button.todo { opacity: .5; border: 1px dashed rgb(111 117 133 / 45%); }
+  .roundswitch .note { margin-left: auto; }
+  .dialog-card .who { display: flex; align-items: center; gap: var(--s3); }
+  .dialog-card .who .av { width: 52px; height: 52px; font-size: 16px; border-radius: 12px; }
+  .dialog-card .who .av .lvl { font-size: 11px; line-height: 14px; right: -8px; bottom: -8px; }
+  .dialog-card .who b { font-weight: normal; font-size: var(--heading); display: block; }
+  .dialog-card .who small { color: var(--dim); font-size: var(--small); }
+  .dialog-card .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .keys { display: flex; gap: 6px; flex-wrap: wrap; }
+  .xp { display: flex; align-items: center; gap: var(--s3); }
+  .xp .bar { flex: 1; height: 6px; border-radius: 3px; background: rgb(236 238 243 / 8%); position: relative; overflow: hidden; }
+  .xp .bar i { position: absolute; inset: 0 auto 0 0; background: var(--text); opacity: .7; }
+  .xp .bar i + i { background: var(--accent); opacity: 1; }
+  .spark { height: 64px; width: 100%; }
+  @container app (max-width: 860px) {
+    .stand, .colhead { grid-template-columns: 32px 32px 1fr auto; gap: 0 10px; }
+    .stand .v.acc, .stand .v.time, .colhead .acc, .colhead .time { display: none; }
+    .stand .live { grid-column: 4 / -1; }
+    .stand .live .track { display: none; }
+    .place b { font-size: 48px; }
+    .roundswitch .seg { flex-wrap: nowrap; }
+    .roundswitch .seg button { padding: 0 9px; }
+    .roundswitch .seg button small, .roundswitch .note { display: none; }
+    .dialog-card .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="logo">type<b>fever</b></div>
+    <div class="spacer"></div>
+    <div class="squadbar">
+      <div class="squadcard">
+        <div class="slot">MA</div><div class="slot s2">KE</div><div class="slot s3">OL</div>
+        <div class="divider"></div>
+        <div class="me"><div class="face">FO<span class="lvl">8</span></div><div class="who">Folgue<small>Level 8</small></div><div class="rank"><i data-i="trophy"></i>unranked</div></div>
+      </div>
+      <div class="gearbox"><i data-i="gear"></i></div>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="page-head">
+      <div class="titles">
+        <div class="crumbs"><i data-i="house"></i><a>Home</a><span>›</span><a>Casual lobby</a><span>›</span><span>Round 2</span></div>
+        <div class="place"><b>2<sup>nd</sup></b><span>of 4 · Classic race · 108 wpm · <span class="accent">+240 XP</span></span></div>
+      </div>
+      <div class="head-aside">
+        <div class="phases narrow-hide">
+          <span class="ph done">Vote</span><span class="bar"></span>
+          <span class="ph done">Round 1</span><span class="bar"></span>
+          <span class="ph now">2</span><span class="bar"></span>
+          <span class="ph">3</span>
+        </div>
+        <div class="clock">
+          <div class="ring" style="--p:.6"><span>6</span></div>
+          <div><small>round 3 starts in</small><b>0:06</b></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid single">
+      <section class="col">
+        <!-- q / e: the whole set, or one round. Opens on the round just played. -->
+        <div class="roundswitch">
+          <kbd>q</kbd>
+          <div class="seg">
+            <button>This set <small>2 rounds</small></button>
+            <button>R1 <small>you 3rd</small></button>
+            <button class="on">R2 <small>you 2nd</small></button>
+            <button class="todo">R3 <small>in 6 s</small></button>
+          </div>
+          <kbd>e</kbd>
+          <span class="note">live until everyone finishes</span>
+        </div>
+        <div class="card flush" style="padding:10px 6px">
+          <div class="colhead"><span>place</span><span></span><span></span><span>wpm</span><span class="acc">accuracy</span><span class="time">time</span></div>
+          <div class="stand first sel"><span class="pl">1st</span><div class="av s1">MA<span class="lvl">30</span></div><span class="nm">Marta<span class="open"><kbd>enter</kbd> details</span></span><span class="v">124<small>wpm</small></span><span class="v acc">96.0%</span><span class="v time">0:28</span></div>
+          <div class="stand me"><span class="pl">2nd</span><div class="av">FO<span class="lvl">8</span></div><span class="nm">Folgue <span class="tag muted">you</span></span><span class="v">108<small>wpm</small></span><span class="v acc">96.4%</span><span class="v time">0:33</span></div>
+          <div class="stand"><span class="pl">3rd</span><div class="av s2">KE<span class="lvl">7</span></div><span class="nm">kenji_types</span><span class="v">90<small>wpm</small></span><span class="v acc">96.0%</span><span class="v time">0:41</span></div>
+          <div class="stand"><span class="pl">–</span><div class="av s3">OL<span class="lvl">19</span></div><span class="nm">Olu</span><div class="live"><div class="track"><i></i></div>still typing · 71 wpm</div></div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="actionbar">
+      <button class="btn quiet danger"><i data-i="signout"></i>Leave lobby<kbd>x</kbd></button>
+      <div class="hints"><span><kbd>q</kbd><kbd>e</kbd> round</span><span><kbd>j</kbd><kbd>k</kbd> player</span></div>
+      <div class="primary-slot">
+        <span class="waiting narrow-hide"><span class="spinner"></span>Round 3 starts by itself</span>
+        <button class="btn primary"><i data-i="handshake"></i>Lobby &amp; chat<kbd>esc</kbd></button>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Player details: enter on any row. Shown here on yourself, R2. -->
+  <div class="scrim">
+    <div class="dialog-card">
+      <div class="who"><div class="av">FO<span class="lvl">8</span></div><div><b>Folgue <span class="tag muted">you</span></b><small>Round 2 · 2nd of 4</small></div></div>
+      <div class="stats">
+        <div class="stat hero"><small>wpm</small><b>108</b></div>
+        <div class="stat"><small>accuracy</small><b>96.4%</b></div>
+        <div class="stat"><small>errors</small><b>2</b></div>
+        <div class="stat"><small>raw wpm</small><b>112</b></div>
+        <div class="stat"><small>time</small><b>0:33</b></div>
+        <div class="stat"><small>consistency</small><b>84%</b></div>
+      </div>
+      <svg class="spark" viewBox="0 0 300 64" preserveAspectRatio="none"><polyline fill="none" stroke="var(--accent)" stroke-width="2" points="0,50 20,40 40,30 60,34 80,22 100,26 120,18 140,24 160,20 180,30 200,22 220,16 240,20 260,14 280,18 300,12"/></svg>
+      <div class="row" style="gap:8px;align-items:center"><span class="note">Missed most</span><span class="tag muted">e ×2</span><span class="tag muted">space ×1</span></div>
+      <div class="acts">
+        <button class="btn"><i data-i="user"></i>Profile<kbd>p</kbd></button>
+        <button class="btn"><i data-i="film"></i>Watch replay<kbd>w</kbd></button>
+        <span class="sp"></span>
+        <button class="btn quiet">Close<kbd>esc</kbd></button>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

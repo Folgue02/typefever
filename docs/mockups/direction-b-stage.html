@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Direction B: stage · typefever mockup</title>
+<link rel="stylesheet" href="mockups.css">
+<script src="mockups.js"></script>
+<style>
+  /* Direction B: one centered column, ~760 px. The phase is the hero; people
+     are an avatar strip; chat is a dock at the bottom. Same on every width. */
+  .stage { flex: 1; min-height: 0; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 var(--gutter); display: flex; flex-direction: column; gap: var(--s5); overflow: auto; scrollbar-width: none; }
+  .hero { text-align: center; padding-top: var(--s4); }
+  .hero .eyebrow { color: var(--dim); font-size: var(--small); display: inline-flex; gap: 8px; align-items: center; }
+  .hero h1 { font-weight: normal; font-size: 34px; margin: 10px 0 6px; }
+  .hero .big { font-size: 64px; line-height: 1; color: var(--accent); }
+  .hero .big small { font-size: var(--label); color: var(--dim); margin-left: 8px; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s3); }
+  .tile { border-radius: var(--card-radius); padding: 18px 16px 14px; background: color-mix(in srgb, var(--card) 92%, transparent); border: 1px solid rgb(236 238 243 / 6%); text-align: center; position: relative; cursor: pointer; }
+  .tile .g { font-size: 34px; color: var(--accent); }
+  .tile b { display: block; font-weight: normal; font-size: var(--label); margin-top: 10px; }
+  .tile small { display: block; color: var(--dim); font-size: var(--small); }
+  .tile .n { font-size: var(--display); margin-top: 8px; }
+  .tile kbd { position: absolute; top: 10px; right: 10px; }
+  .tile.sel { outline: 2px solid var(--accent); }
+  .tile.mine::after { content: "your vote"; position: absolute; top: 10px; left: 10px; font-size: var(--caption); color: var(--accent); }
+  .tile .vs { display: flex; justify-content: center; margin-top: 8px; min-height: 24px; }
+  .tile .vs .av { border: 2px solid var(--card); margin-left: -6px; }
+  .strip { display: flex; justify-content: center; gap: var(--s4); flex-wrap: wrap; }
+  .strip .p { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: var(--small); color: var(--dim); }
+  .strip .p .av { width: 44px; height: 44px; }
+  .strip .p.me { color: var(--text); }
+  .dock { flex: none; width: 100%; max-width: 760px; margin: 0 auto; padding: 0 var(--gutter) var(--s4); }
+  .dock .card { padding: 10px 14px; }
+  .dock .last { display: flex; gap: 10px; align-items: center; font-size: var(--small); }
+  .dock .last .n { color: var(--text); }
+  .dock .bar { display: flex; align-items: center; gap: var(--s3); margin-top: 10px; }
+  .dock .chatbox { flex: 1; margin: 0; }
+  @container app (max-width: 860px) {
+    .tiles { grid-template-columns: 1fr; }
+    .tile { display: grid; grid-template-columns: 40px 1fr auto; text-align: left; align-items: center; gap: 0 12px; padding: 12px 14px; }
+    .tile .g { font-size: 24px; grid-row: span 2; }
+    .tile b { margin: 0; }
+    .tile .n { font-size: var(--title); margin: 0; grid-row: 1 / span 2; grid-column: 3; }
+    .tile .vs, .tile kbd { display: none; }
+    .tile.mine::after { top: auto; bottom: 8px; left: auto; right: 60px; }
+    .hero h1 { font-size: var(--title); }
+    .hero .big { font-size: 44px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="logo">type<b>fever</b></div>
+    <div class="spacer"></div>
+    <div class="squadbar">
+      <div class="squadcard">
+        <div class="slot">MA</div><div class="slot s2">KE</div><div class="slot s3">OL</div>
+        <div class="divider"></div>
+        <div class="me"><div class="face">FO<span class="lvl">8</span></div><div class="who">Folgue<small>Level 8</small></div><div class="rank"><i data-i="trophy"></i>unranked</div></div>
+      </div>
+      <div class="gearbox"><i data-i="gear"></i></div>
+    </div>
+  </header>
+
+  <div class="stage">
+    <div class="hero">
+      <div class="eyebrow"><i data-i="confetti"></i>Casual lobby · vote, then 3 rounds</div>
+      <h1>What do we race next?</h1>
+      <div class="big">0:11<small>left to vote</small></div>
+    </div>
+    <div class="tiles">
+      <div class="tile mine"><kbd>1</kbd><i class="g" data-i="flag"></i><b>Classic race</b><small>One full passage</small><div class="n">2</div><div class="vs"><div class="av sm">FO</div><div class="av sm s1">MA</div></div></div>
+      <div class="tile sel"><kbd>2</kbd><i class="g" data-i="lightning"></i><b>Sprint 30s</b><small>As much as you can</small><div class="n">1</div><div class="vs"><div class="av sm s2">KE</div></div></div>
+      <div class="tile"><kbd>3</kbd><i class="g" data-i="shuffle"></i><b>Random words</b><small>No punctuation</small><div class="n muted">0</div><div class="vs"></div></div>
+    </div>
+    <div class="strip">
+      <div class="p me"><div class="av">FO</div>you · 104</div>
+      <div class="p"><div class="av s1">MA</div>Marta · 121</div>
+      <div class="p"><div class="av s2">KE</div>kenji · 88</div>
+      <div class="p"><div class="av s3">OL</div>Olu · new</div>
+      <div class="p"><div class="av slot"><i data-i="userplus"></i></div>4 open</div>
+    </div>
+  </div>
+
+  <div class="dock">
+    <div class="card">
+      <div class="last"><i data-i="chat" class="muted"></i><span class="n">kenji_types</span><span class="muted">sprint or riot</span><span class="tag" style="margin-left:auto">3 new</span></div>
+      <div class="bar"><div class="chatbox"><kbd>t</kbd> Say something</div><button class="btn quiet danger"><i data-i="signout"></i>Leave<kbd>x</kbd></button></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

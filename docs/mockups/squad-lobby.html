@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Squad · typefever mockup</title>
+<link rel="stylesheet" href="mockups.css">
+<script src="mockups.js"></script>
+<style>
+  /* Squad = manage the squad only. Playing goes through the main menu (Play,
+     Multiplayer, Custom match), where the leader's choices start for everyone. */
+  .members .player { min-height: 64px; padding: 8px 12px; }
+  .members .av { width: 44px; height: 44px; }
+  .member-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .member-actions .btn { height: 32px; font-size: var(--small); padding: 0 8px 0 10px; }
+  .rank { color: var(--dim); font-size: var(--caption); text-align: right; white-space: nowrap; }
+  .friend .name b { font-size: var(--body); }
+  .friend .av { width: 32px; height: 32px; }
+  .online-dot { position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--card); background: var(--accent); }
+  .online-dot.off { background: var(--dim); }
+  .code { font-size: var(--label); letter-spacing: .06em; white-space: nowrap; }
+  .codebox .btn.sm { padding: 6px 10px; min-height: 0; flex: none; }
+  .codebox { display: flex; align-items: center; gap: var(--s2); padding: 8px 8px 8px 12px; min-width: 0; border-radius: var(--radius); background: rgb(5 11 14 / 55%); border: 1px dashed rgb(111 117 133 / 40%); }
+  body:not(.as-member) .member-only { display: none; }
+  body.as-member .leader-only { display: none; }
+  @container app (max-width: 860px) {
+    .member-actions .btn .lbl { display: none; }
+    .rank { display: none; }
+  }
+</style>
+<script>
+  document.addEventListener("DOMContentLoaded", () => {
+    if (new URLSearchParams(location.search).get("as") === "member") document.body.classList.add("as-member");
+  });
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="logo">type<b>fever</b></div>
+    <div class="spacer"></div>
+    <div class="squadbar">
+      <div class="squadcard">
+        <div class="slot">MA</div><div class="slot s2">KE</div><div class="slot s3">OL</div>
+        <div class="divider"></div>
+        <div class="me"><div class="face">FO<span class="lvl">8</span></div><div class="who">Folgue<small>Level 8</small></div><div class="rank"><i data-i="trophy"></i>unranked</div></div>
+      </div>
+      <div class="gearbox"><i data-i="gear"></i></div>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="page-head">
+      <div class="titles">
+        <div class="crumbs"><i data-i="house"></i><a>Home</a><span>›</span><span>Squad</span></div>
+        <h1 class="page-title"><i data-i="users3"></i>Your squad</h1>
+        <div class="page-sub">Friends only · <b>4 of 8</b> · <span class="leader-only">you lead: what you start from the menu, the squad plays</span><span class="member-only">Olu leads and picks what the squad plays</span></div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- MAIN: the members, with what you can do to the selected one right on its row -->
+      <section class="col">
+        <div class="card flush members">
+          <div class="sec"><i data-i="users3"></i>Members<span class="right">4 of 8 seats</span></div>
+          <div class="player me"><div class="av">FO<span class="lvl">8</span></div><div class="name"><b>Folgue <span class="tag muted">you</span> <span class="tag leader-only"><i data-i="crown"></i>leader</span></b><small>Level 8 · in the menu</small></div><div class="rank"><i data-i="trophy"></i> unranked</div></div>
+          <div class="player sel"><div class="av s1">MA<span class="lvl">30</span></div><div class="name"><b>Marta</b><small>Level 30 · in the menu</small></div>
+            <div class="member-actions">
+              <button class="btn"><i data-i="user"></i><span class="lbl">Profile</span><kbd>enter</kbd></button>
+              <button class="btn leader-only"><i data-i="crown"></i><span class="lbl">Make leader</span><kbd>m</kbd></button>
+              <button class="btn leader-only danger"><i data-i="x"></i><span class="lbl">Kick</span><kbd>d</kbd></button>
+            </div>
+          </div>
+          <div class="player"><div class="av s2">KE<span class="lvl">7</span></div><div class="name"><b>kenji_types</b><small><i data-i="hourglass"></i> Level 7 · in a solo race</small></div><div class="rank"><i data-i="trophy"></i> unranked</div></div>
+          <div class="player"><div class="av s3">OL<span class="lvl">19</span></div><div class="name"><b>Olu <span class="tag member-only"><i data-i="crown"></i>leader</span></b><small>Level 19 · in the menu</small></div><div class="rank"><i data-i="trophy"></i> unranked</div></div>
+          <div class="player"><div class="av slot"><i data-i="userplus"></i></div><div class="name"><b class="muted">Invite friends</b><small>4 seats left</small></div><kbd>i</kbd></div>
+        </div>
+        <div class="note" style="padding:0 6px">To race together, <span class="leader-only">pick a mode from Play or Multiplayer as usual: it starts for the whole squad.</span><span class="member-only">wait for Olu to start something from the menu.</span></div>
+      </section>
+
+      <!-- SIDE: getting people in -->
+      <aside class="col side">
+        <div class="card">
+          <div class="sec"><i data-i="key"></i>Squad code</div>
+          <div class="codebox"><span class="code">31G0-003V-1TNX</span><span style="flex:1"></span><button class="btn sm"><i data-i="copy"></i>Copy<kbd>c</kbd></button></div>
+          <div class="note" style="margin-top:8px">Friends paste it under Join code. <kbd>p</kbd> join another squad.</div>
+        </div>
+        <div class="card flush">
+          <div class="sec"><i data-i="plane"></i>Invite<span class="right">online friends</span></div>
+          <div class="player friend"><div class="av s1">AI<span class="online-dot"></span></div><div class="name"><b>Aiko</b><small>in typefever</small></div><span class="tag"><i data-i="check"></i>invited</span></div>
+          <div class="player friend"><div class="av s2">EL<span class="online-dot"></span></div><div class="name"><b>Eli</b><small>racing solo</small></div><span class="muted" style="font-size:var(--small)">invite</span></div>
+          <div class="player friend"><div class="av s3">BR<span class="online-dot off"></span></div><div class="name"><b>Bram</b><small>online</small></div><span class="muted" style="font-size:var(--small)">invite</span></div>
+          <div class="note" style="padding:4px 12px 8px">+ 6 more · <kbd>i</kbd> full list</div>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="actionbar">
+      <button class="btn quiet danger"><i data-i="signout"></i>Leave squad<kbd>x</kbd></button>
+      <div class="hints"><span><kbd>j</kbd><kbd>k</kbd> member</span><span><kbd>esc</kbd> back</span></div>
+      <div class="primary-slot">
+        <button class="btn primary"><i data-i="plane"></i>Invite friends<kbd>i</kbd></button>
+      </div>
+    </footer>
+  </main>
+</div>
+</body>
+</html>

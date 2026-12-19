@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom match setup · typefever mockup</title>
+<link rel="stylesheet" href="mockups.css">
+<script src="mockups.js"></script>
+<style>
+  .teams { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); }
+  .team { border-radius: var(--card-radius); background: color-mix(in srgb, var(--card) 92%, transparent); border: 1px solid rgb(236 238 243 / 6%); padding: 6px; border-top: 3px solid var(--tc); }
+  .team.a { --tc: var(--team-a); }
+  .team.b { --tc: var(--team-b); }
+  .team-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 12px 8px; }
+  .swatch { width: 12px; height: 12px; border-radius: 4px; background: var(--tc); align-self: center; box-shadow: 0 0 10px var(--tc); }
+  .team-head b { font-weight: normal; font-size: var(--heading); }
+  .team-head .avg { margin-left: auto; font-size: var(--heading); }
+  .team-head .avg small { color: var(--dim); font-size: var(--caption); margin-left: 4px; }
+  .move { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-size: var(--caption); white-space: nowrap; }
+  .dropslot { margin: 4px; min-height: 52px; border-radius: var(--radius); border: 1px dashed rgb(111 117 133 / 40%); display: grid; place-items: center; color: var(--dim); font-size: var(--small); }
+  .balance { display: flex; align-items: center; gap: var(--s3); font-size: var(--small); color: var(--dim); }
+  .balance .meter { flex: 1; height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--team-a) 0 48%, rgb(5 11 14) 48% 49%, var(--team-b) 49%); opacity: .85; }
+  .balance b { color: var(--text); font-weight: normal; }
+  .setting + .setting { margin-top: var(--s4); }
+  .setting .sec { margin-bottom: var(--s2); }
+  .modes .opt { min-height: 40px; padding: 2px 10px; }
+  .modes .opt .glyph { font-size: 18px; width: 28px; }
+  .modes .opt .txt b { font-size: var(--body); }
+  .radio { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgb(111 117 133 / 60%); flex: none; }
+  .opt.on .radio { border-color: var(--accent); background: radial-gradient(var(--accent) 0 3px, transparent 4px); }
+  .opt.on .glyph { color: var(--accent); }
+  @container app (max-width: 860px) {
+    .teams { grid-template-columns: 1fr; gap: var(--s3); }
+  }
+  /* Number stepper: - value +. Type digits, or h / l to step. */
+  .num-row { display: flex; align-items: center; gap: var(--s3); }
+  .num-row .lbl { flex: 1; font-size: var(--body); }
+  .num-row .lbl small { display: block; color: var(--dim); font-size: var(--caption); margin-top: 2px; }
+  .stepper { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border-radius: var(--radius); background: rgb(5 11 14 / 55%); border: 1px solid rgb(236 238 243 / 6%); }
+  .stepper button { width: 30px; height: 30px; border-radius: 8px; border: 0; background: rgb(236 238 243 / 6%); color: var(--text); display: grid; place-items: center; font-size: 14px; cursor: pointer; }
+  .stepper .val { min-width: 58px; text-align: center; font-size: var(--label); }
+  .stepper .val small { color: var(--dim); font-size: var(--caption); margin-left: 2px; }
+  .stepper.focus { outline: 2px solid var(--accent); }
+  .stepper.focus .val { border-bottom: 2px solid var(--accent); }
+  .setting .seg.block { margin-top: var(--s2); }
+  .setting .hint { color: var(--dim); font-size: var(--caption); margin-top: var(--s2); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .settings .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s5); }
+  .teams .team { min-height: 260px; }
+  @container app (max-width: 860px) { .teams .team { min-height: 0; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="logo">type<b>fever</b></div>
+    <div class="spacer"></div>
+    <div class="squadbar">
+      <div class="squadcard">
+        <div class="slot">MA</div><div class="slot s2">KE</div><div class="slot s3">OL</div>
+        <div class="divider"></div>
+        <div class="me"><div class="face">FO<span class="lvl">8</span></div><div class="who">Folgue<small>Level 8</small></div><div class="rank"><i data-i="trophy"></i>unranked</div></div>
+      </div>
+      <div class="gearbox"><i data-i="gear"></i></div>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="page-head">
+      <div class="titles">
+        <div class="crumbs"><i data-i="house"></i><a>Home</a><span>›</span><a>Squad race</a><span>›</span><span>Custom match</span></div>
+        <h1 class="page-title"><i data-i="sword"></i>Custom match</h1>
+        <div class="page-sub">Two teams type the same text. The higher <b>team average</b> takes the round.</div>
+      </div>
+      <div class="head-aside">
+        <button class="btn"><i data-i="flag"></i>Classic race · Best of 5 · 50 s grace<kbd>s</kbd></button>
+      </div>
+    </div>
+
+    <div class="grid single">
+      <!-- The teams get the whole page; settings live in a dialog (s)., with how even they are -->
+      <section class="col">
+        <div class="card" style="padding:12px 16px">
+          <div class="balance"><span>Team A <b>94</b></span><div class="meter"></div><span><b>103</b> Team B</span><span class="narrow-hide">· recent average wpm · fairly even</span></div>
+        </div>
+        <div class="teams">
+          <div class="team a">
+            <div class="team-head"><span class="swatch"></span><b>Team A</b><span class="avg">94<small>wpm avg</small></span></div>
+            <div class="player me"><div class="av">FO<span class="lvl">8</span></div><div class="name"><b>Folgue <span class="tag"><i data-i="crown"></i>leader</span></b><small>you · 102 recent</small></div></div>
+            <div class="player sel"><div class="av s2">KE<span class="lvl">7</span></div><div class="name"><b>kenji_types</b><small><i data-i="hourglass"></i> in a solo race</small></div><span class="move">Team B <i data-i="arrowr"></i><kbd>shift</kbd><kbd>l</kbd></span></div>
+            <div class="dropslot narrow-hide">2 more can join this team</div>
+          </div>
+          <div class="team b">
+            <div class="team-head"><span class="swatch"></span><b>Team B</b><span class="avg">103<small>wpm avg</small></span></div>
+            <div class="player"><div class="av s1">MA<span class="lvl">30</span></div><div class="name"><b>Marta</b><small>121 recent</small></div></div>
+            <div class="player"><div class="av s3">OL<span class="lvl">19</span></div><div class="name"><b>Olu</b><small>85 recent</small></div></div>
+            <div class="dropslot narrow-hide">2 more can join this team</div>
+          </div>
+        </div>
+        <div class="note" style="padding:0 4px">kenji is in a solo race. They join from the next round if they finish in time.</div>
+      </section>
+
+    </div>
+
+    <footer class="actionbar">
+      <button class="btn quiet"><i data-i="caretl"></i>Squad race<kbd>esc</kbd></button>
+      <button class="btn"><i data-i="shuffle"></i>Shuffle teams<kbd>t</kbd></button>
+      <div class="hints"><span><kbd>j</kbd><kbd>k</kbd> player</span><span><kbd>shift</kbd>+<kbd>h</kbd><kbd>l</kbd> move to team</span></div>
+      <div class="primary-slot">
+        <button class="btn primary"><i data-i="play"></i>Start match<kbd>enter</kbd></button>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Match settings: s opens it, enter saves, esc cancels. -->
+  <div class="scrim">
+    <div class="dialog-card settings">
+      <div class="dhead"><i data-i="gear"></i>Match settings</div>
+
+          <div class="setting modes">
+            <div class="sec"><i data-i="flag"></i>Mode<span class="right"><kbd>m</kbd></span></div>
+            <div class="opt on"><span class="radio"></span><i class="glyph" data-i="flag"></i><div class="txt"><b>Classic race</b></div></div>
+            <div class="opt"><span class="radio"></span><i class="glyph" data-i="shuffle"></i><div class="txt"><b>Random words</b></div></div>
+            <div class="opt"><span class="radio"></span><i class="glyph" data-i="lightning"></i><div class="txt"><b>Sprint 30s</b></div></div>
+            <div class="opt"><span class="radio"></span><i class="glyph" data-i="timer"></i><div class="txt"><b>Sprint 60s</b></div></div>
+          </div>
+          <div class="setting">
+            <div class="sec"><i data-i="trophy"></i>Rounds<span class="right"><kbd>r</kbd></span></div>
+            <div class="num-row">
+              <div class="lbl">Best of 5<small>first team to 3 wins</small></div>
+              <div class="stepper focus"><button><i data-i="minus"></i></button><span class="val">5</span><button><i data-i="plus"></i></button></div>
+            </div>
+            <div class="seg block"><button class="on">Best of</button><button>Play all rounds</button></div>
+            <div class="hint"><kbd>h</kbd><kbd>l</kbd> change · or type a number, 1–15</div>
+          </div>
+          <div class="setting">
+            <div class="sec"><i data-i="hourglass"></i>Grace time<span class="right"><kbd>g</kbd></span></div>
+            <div class="num-row">
+              <div class="lbl">After the first finisher<small>late typers keep what they had</small></div>
+              <div class="stepper"><button><i data-i="minus"></i></button><span class="val">50<small>s</small></span><button><i data-i="plus"></i></button></div>
+            </div>
+          </div>
+      <div class="acts"><span class="sp"></span><button class="btn quiet">Cancel<kbd>esc</kbd></button><button class="btn primary"><i data-i="check"></i>Save<kbd>enter</kbd></button></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
