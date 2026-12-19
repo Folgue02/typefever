@@ -1,4 +1,5 @@
-use super::*;
+use typefever::online::Finish;
+use typefever::ranking::*;
 
 fn row(id: u64, typed: u32, done: Option<(f32, f32)>, order: Option<usize>) -> Standing {
     Standing {

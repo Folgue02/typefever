@@ -1,4 +1,4 @@
-use super::*;
+use typefever::casual::*;
 
 #[test]
 fn ballots_offer_three_different_modes() {

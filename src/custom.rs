@@ -231,6 +231,3 @@ pub fn length_label(rounds: u8, play_all: bool) -> String {
         (n, false) => format!("Best of {n}"),
     }
 }
-
-#[cfg(test)]
-mod tests;

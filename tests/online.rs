@@ -1,4 +1,4 @@
-use super::*;
+use typefever::online::*;
 
 #[test]
 fn codes_round_trip() {

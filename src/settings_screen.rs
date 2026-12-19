@@ -893,3 +893,9 @@ fn gradient_bar(painter: &egui::Painter, rect: Rect, lines: [Rgb; 3]) {
     }
     painter.add(mesh);
 }
+
+impl Default for SettingsScreen {
+    fn default() -> Self {
+        Self::new()
+    }
+}

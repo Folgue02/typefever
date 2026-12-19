@@ -1,4 +1,4 @@
-use super::*;
+use typefever::race::*;
 
 fn type_str(race: &mut Race, s: &str, start: f64, step: f64) -> f64 {
     let mut t = start;

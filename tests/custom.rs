@@ -1,4 +1,4 @@
-use super::*;
+use typefever::custom::*;
 
 #[test]
 fn new_players_balance_teams() {

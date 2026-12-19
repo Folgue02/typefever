@@ -21,6 +21,7 @@ use crate::nav::{self, Nav};
 use crate::online::{self, Event, Finish, Msg, Online, Visibility};
 use crate::profile::Profile;
 use crate::race::{Keystroke, Race, RaceResult, Sample};
+use crate::ranking::{ordinal, rank, Standing};
 use crate::replay::{Playhead, Replay, ReplayStore};
 use crate::settings::{CaretStyle, FontSettings, Palette, Settings};
 use crate::settings_screen::SettingsScreen;
@@ -41,8 +42,6 @@ mod racing;
 mod replay_view;
 mod squad;
 mod stats_page;
-#[cfg(test)]
-mod tests;
 
 use casual_lobby::*;
 use custom_match::*;
