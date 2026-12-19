@@ -160,7 +160,7 @@ impl TypeFever {
         if self.online.in_lobby() {
             return self.online.members().to_vec();
         }
-        vec![online::Member { id: self.online.me(), name: self.username.clone(), level: Some(self.history.level().0), progress: self.history.level().1, busy: false, vote: None, last: None, recent: self.history.recent_wpm() }]
+        vec![online::Member { id: self.online.me(), name: self.username.clone(), level: Some(self.history.level().0), busy: false, vote: None, last: None, recent: self.history.recent_wpm() }]
     }
 
     pub(super) fn squad_nav(&mut self, n: Nav, now: f64) {

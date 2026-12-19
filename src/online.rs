@@ -114,8 +114,6 @@ pub struct Member {
     pub id: u64,
     pub name: String,
     pub level: Option<u32>,
-    /// Progress to the next level, 0..1.
-    pub progress: f32,
     /// In a solo race right now.
     pub busy: bool,
     /// Casual lobbies: their vote, as (ballot id, mode).
@@ -296,7 +294,6 @@ impl Online {
                 id: i as u64 + 1,
                 name: n.to_string(),
                 level: Some([12, 30, 7, 19][i]),
-                progress: [0.4, 0.65, 0.15, 0.85][i],
                 busy: i == 2,
                 vote: None,
                 last: None,
@@ -823,7 +820,6 @@ impl Online {
                 id: id.raw(),
                 name: friends.get_friend(*id).name(),
                 level: mm.get_lobby_member_data(l, *id, "level").and_then(|v| v.parse().ok()),
-                progress: mm.get_lobby_member_data(l, *id, "xp").and_then(|v| v.parse().ok()).unwrap_or(0.0),
                 busy: mm.get_lobby_member_data(l, *id, "busy").as_deref() == Some("1"),
                 vote: mm.get_lobby_member_data(l, *id, "vote").as_deref().and_then(crate::casual::parse_vote),
                 last: mm.get_lobby_member_data(l, *id, "last").and_then(|v| v.parse().ok()),
