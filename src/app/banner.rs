@@ -63,8 +63,11 @@ impl TypeFever {
         painter.rect(rect, 10.0, pal.accent.alpha(0.10 + 0.06 * hover), Stroke::new(1.0, pal.accent.alpha(0.25 + 0.2 * pulse)), StrokeKind::Inside);
         let icon_rect = Rect::from_center_size(Pos2::new(rect.left() + 20.0, rect.center().y), Vec2::splat(20.0));
         paint_icon(painter, icon_rect, banner.glyph, size::BODY + 2.0, pal.accent.color());
-        let badge = key_badge(painter, Pos2::new(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, "ctrl l", &pal);
-        let open = painter.text(Pos2::new(badge.left() - 8.0, rect.center().y), Align2::RIGHT_CENTER, "open", FontId::proportional(size::CAPTION), pal.text_dim.color());
+        // x leaves, ctrl l opens.
+        let leave_cap = key_badge(painter, Pos2::new(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, "x", &pal);
+        let leave = painter.text(Pos2::new(leave_cap.left() - 6.0, rect.center().y), Align2::RIGHT_CENTER, "leave", FontId::proportional(size::CAPTION), pal.error.color().lerp_to_gamma(pal.text.color(), 0.35));
+        let badge = key_badge(painter, Pos2::new(leave.left() - 16.0, rect.center().y), Align2::RIGHT_CENTER, "ctrl l", &pal);
+        let open = painter.text(Pos2::new(badge.left() - 6.0, rect.center().y), Align2::RIGHT_CENTER, "open", FontId::proportional(size::CAPTION), pal.text_dim.color());
         let galley = widgets::elided(painter, &banner.text, FontId::proportional(size::BODY), pal.text.color(), open.left() - icon_rect.right() - 20.0);
         painter.galley(Pos2::new(icon_rect.right() + 10.0, rect.center().y - galley.size().y / 2.0), galley, pal.text.color());
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()

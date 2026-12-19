@@ -238,12 +238,15 @@ fn quiet_button(ui: &mut egui::Ui, pal: &Palette, glyph: &str, label: &str, key:
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + key_w + 44.0, size::ROW_SMALL), Sense::click());
     let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
     let painter = ui.painter();
-    if hover > 0.0 {
+    if danger {
+        // Leaving: outlined in red, so it's plain that x leaves.
+        painter.rect(rect, 10.0, pal.error.alpha(0.08 + 0.08 * hover), Stroke::new(1.0, pal.error.alpha(0.45 + 0.3 * hover)), StrokeKind::Inside);
+    } else if hover > 0.0 {
         painter.rect_filled(rect, 10.0, pal.text.alpha(0.05 * hover));
     }
     let icon_color = if danger { pal.error.color() } else { pal.text_dim.color() };
     paint_icon(painter, Rect::from_center_size(Pos2::new(rect.left() + 16.0, rect.center().y), Vec2::splat(20.0)), glyph, size::ICON, icon_color);
-    let color = pal.text_dim.color().lerp_to_gamma(pal.text.color(), hover);
+    let color = if danger { pal.error.color().lerp_to_gamma(pal.text.color(), 0.35 + 0.4 * hover) } else { pal.text_dim.color().lerp_to_gamma(pal.text.color(), hover) };
     painter.galley(Pos2::new(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0), galley, color);
     if !key.is_empty() {
         widgets::keycaps(painter, Pos2::new(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, key, pal, false);

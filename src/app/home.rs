@@ -53,6 +53,8 @@ impl TypeFever {
         self.menu_selected = self.menu_selected.min(menu_len - 1);
         let squad_len = self.squad_items.len().max(1);
         match (self.home_focus, n) {
+            // In a lobby or squad: x leaves it (twice), from home too.
+            (_, Nav::Shortcut(egui::Key::X, m)) if !m.ctrl && !m.alt && self.online.in_lobby() => self.ask_leave_lobby(now),
             (_, Nav::Shortcut(egui::Key::F, _)) => {
                 self.home_focus = if self.home_focus == HomeFocus::Squad { HomeFocus::Menu } else { HomeFocus::Squad };
                 self.squad_selected = self.squad_selected.min(squad_len - 1);

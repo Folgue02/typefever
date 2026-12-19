@@ -91,7 +91,7 @@ impl TypeFever {
     /// Leaving a custom match: the leader's next round would pull you back in,
     /// so you leave the squad. The first press asks, a second within 2.5 s leaves.
     pub(super) fn leave_custom_match(&mut self, now: f64) {
-        if self.confirm("leave", "Press esc again to leave the match and the squad.", now) {
+        if self.confirm("leave", "Press x again to leave the match and the squad.", now) {
             self.custom_match = None;
             self.round_over_at = None;
             self.leave_lobby(now);
@@ -212,11 +212,16 @@ impl TypeFever {
                     self.toast("You lead this match, so you finish the round. You can end the match from the results.", now);
                 }
                 egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() && self.in_custom_match() => {
-                    // The next round would pull you back in: leaving means leaving the squad.
-                    self.leave_custom_match(now);
-                    if !self.online.in_lobby() {
-                        return;
+                    // Esc leaves this round only; you stay in the squad and
+                    // the next round pulls you back in.
+                    self.send_quit();
+                    if let Some(net) = &mut self.net {
+                        net.quit = true;
                     }
+                    self.ui_sound(UiSound::Back, 1.0);
+                    self.toast("You left this round. x on the squad page leaves the squad.", now);
+                    self.navigate(Screen::Home, -Vec2::X, now);
+                    return;
                 }
                 egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } if online.is_some() && self.net.as_ref().is_some_and(|n| n.set.is_some()) => {
                     // A casual round goes on without you; you race the next one.

@@ -5,6 +5,11 @@ use super::*;
 impl TypeFever {
     /// Quick match: join or open a casual lobby.
     pub(super) fn quick_match(&mut self, now: f64) {
+        if self.is_casual() && self.online.in_lobby() {
+            self.ui_sound(UiSound::Select, 1.0);
+            self.navigate(Screen::Lobby, Vec2::X, now);
+            return;
+        }
         if let Some(why) = self.online.unavailable() {
             let why = why.to_string();
             self.ui_sound(UiSound::Back, 0.9);
