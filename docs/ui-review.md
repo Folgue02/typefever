@@ -10,6 +10,7 @@ A critique of the screens as they render on `develop` (762d8b8), multiplayer fir
 - The top-right squad corner (squad slots, divider, profile with level ring and rank, gear box) stays exactly as it is. The mockups draw it the way `home.rs` does, including fewer slots on narrow windows.
 - Casual lobby: chat on the left; on the right, players sorted by last round's place, then the vote. The pinned action bar at the bottom is in.
 - Squad: its own page instead of the 660 px modal. Management only: members with inline actions on the selected row, the squad code and an invite list on the side, Leave / Invite friends in the bottom bar. No play controls; the leader starts things from the menu.
+- Custom match setup: team cards with colors and averages under a balance bar; mode (radio list) and length (segmented) in the side panel; the selected player shows its move-to-team keys; Start match is the one primary button. Back goes to Squad race.
 - Key badges become **raised keycaps** (option B: lighter face, 3 px lip, soft shadow), one cap per key (`h` `j` `k` `l`, `ctrl` + `,`, `shift` + `l`).
   - Labels are **symbols** where a keyboard has one: tab, shift, arrows and backspace use Phosphor glyphs (already embedded); letters, digits, `esc` and `ctrl` stay text.
   - **Enter** is a slightly wider rectangular cap with the ↵ glyph (Phosphor `ARROW_ELBOW_DOWN_LEFT`); **Space** is a wide cap with a small drawn bracket. On the filled main button the caps turn accent-colored.
