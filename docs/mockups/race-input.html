@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Race input · typefever mockup</title>
+<link rel="stylesheet" href="mockups.css">
+<script src="mockups.js"></script>
+<style>
+  /* The race screen with three ways to draw the text you type.
+     ?v=b (focus lines, default) · ?v=a (tape) · ?v=c (word chips)
+     Add ?online for a four-racer casual round, ?blocked for the
+     "too many mistakes" state, ?p=<palette> for another theme. */
+  .race { width: 100%; max-width: 940px; margin: 0 auto; padding: 4px var(--gutter) 0; display: flex; flex-direction: column; gap: var(--s4); }
+  .context { display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: var(--body); }
+  .context .i { color: var(--accent); font-size: 16px; }
+  .context .right { margin-left: auto; font-size: var(--small); }
+  .context .right b { color: var(--text); font-weight: normal; }
+
+  /* Racer rows: you, then the ghost or the other racers. */
+  .racers { display: flex; flex-direction: column; gap: 10px; }
+  .racer { display: flex; align-items: center; gap: 12px; }
+  .racer .av { width: 40px; height: 40px; }
+  .racer .av.ghost { background: rgb(5 11 14 / 40%); border: 1px dashed color-mix(in srgb, var(--ghost) 70%, transparent); color: var(--ghost); font-size: 18px; }
+  .racer .mid { flex: 1; min-width: 0; }
+  .racer .nm { font-size: var(--small); display: flex; gap: 8px; align-items: baseline; }
+  .racer .nm small { color: var(--dim); font-size: var(--caption); }
+  .racer .track { margin-top: 6px; height: 6px; border-radius: 3px; background: rgb(236 238 243 / 7%); position: relative; }
+  .racer .track i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--c, var(--accent)); }
+  .racer.ghostrow .track i { background: repeating-linear-gradient(90deg, var(--ghost) 0 6px, transparent 6px 10px); opacity: .8; }
+  .racer .w { width: 84px; text-align: right; font-size: var(--title); color: var(--c, var(--accent)); }
+  .racer .w small { font-size: var(--caption); color: var(--dim); margin-left: 4px; }
+  .racer.dim .nm, .racer.dim .w { opacity: .85; }
+
+  /* One slim stats strip right above the text: never falls off the screen.
+     Your wpm sits at the end of your racer row, as today. */
+  .strip { display: flex; align-items: baseline; gap: 28px; padding: 0 4px; }
+  .st { display: flex; align-items: baseline; gap: 6px; color: var(--dim); font-size: var(--small); }
+  .st b { font-weight: normal; font-size: 26px; color: var(--text); }
+  .st.wpm b { color: var(--accent); font-size: 30px; }
+  .strip .spacer { flex: 1; }
+  .pace { color: var(--dim); font-size: var(--small); }
+  .pace b { color: var(--accent); font-weight: normal; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: var(--small);
+          color: color-mix(in srgb, var(--ghost) 55%, var(--text)); background: color-mix(in srgb, var(--ghost) 16%, transparent); }
+  .chip .i { font-size: 13px; }
+
+  /* The text card. */
+  .textcard { position: relative; padding: 26px 30px; border-radius: var(--card-radius); background: color-mix(in srgb, var(--card) 72%, transparent);
+              border: 1px solid rgb(236 238 243 / 7%); backdrop-filter: blur(14px); }
+  .passage { position: relative; font-family: "Ubuntu", "Noto Sans", "DejaVu Sans", sans-serif; font-size: 26px; line-height: 1.6; letter-spacing: .01em; }
+  .ch { position: relative; color: var(--dim); }
+  .ch.ok { color: var(--text); }
+  .ch.bad { color: var(--error); background: color-mix(in srgb, var(--error) 18%, transparent); border-radius: 3px; }
+  .ch.bad.sp { padding: 0 .12em; }
+  .caret { position: absolute; width: 2.5px; border-radius: 1px; background: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent); transition: left .07s, top .07s; }
+  .mark { position: absolute; width: 2px; border-radius: 1px; }
+  .mark.ghost { border-left: 2px dashed var(--ghost); width: 0; opacity: .9; }
+  .mark .tag { position: absolute; left: -2px; top: -18px; font-family: var(--ui-font); font-size: 10px; line-height: 14px; padding: 0 4px; border-radius: 4px; color: var(--bg); background: var(--c); white-space: nowrap; }
+
+  /* B: focus lines. Three lines, the one you're on bright; the rest fade. */
+  /* Room above the first line for the racers' name tags. */
+  .v-b .window { overflow: hidden; padding-top: 20px; margin-top: -20px; }
+  .v-b .passage { transition: transform .18s ease-out; }
+  .v-b .ch.past { opacity: .38; }
+  .v-b .ch.later { opacity: .55; }
+  .v-b .ch.word { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 80%, transparent); text-decoration-thickness: 2px; text-underline-offset: 7px; }
+
+  /* A: tape. One line; the caret stays put and the text slides left. */
+  .v-a .textcard { padding: 30px 0; }
+  .v-a .window { overflow: hidden; -webkit-mask: linear-gradient(90deg, transparent 0, #000 14%, #000 80%, transparent 100%); mask: linear-gradient(90deg, transparent 0, #000 14%, #000 80%, transparent 100%); }
+  .v-a .passage { white-space: pre; font-size: 30px; transition: transform .07s linear; }
+  .v-a .ch.ok { opacity: .55; }
+
+  /* C: word chips. Finished words settle, the current one is raised. */
+  .v-c .passage { line-height: 2.05; word-spacing: .1em; }
+  .v-c .wd { border-radius: 7px; padding: 2px 3px; }
+  .v-c .wd.slip { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--error) 80%, transparent); }
+  .v-c .wd.now { background: color-mix(in srgb, var(--accent) 13%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .v-c .wd.done .ch.ok { color: color-mix(in srgb, var(--text) 72%, var(--dim)); }
+
+  /* Typing is blocked: say so. */
+  .blocked { display: none; align-items: center; gap: 10px; margin: 0 0 14px; color: var(--error); font-size: var(--body); }
+  .blocked .i { font-size: 17px; }
+  .blocked kbd { margin: 0 2px; }
+  body.is-blocked .blocked { display: flex; }
+  body.is-blocked .textcard { border-color: color-mix(in srgb, var(--error) 45%, transparent); }
+
+  .hints { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--dim); font-size: var(--caption); padding: 0 4px; }
+  .hints span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend { margin-top: auto; padding: 0 var(--gutter) 18px; text-align: center; color: var(--dim); font-size: var(--caption); opacity: .8; }
+  .legend b { color: var(--text); font-weight: normal; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="logo">type<b>fever</b></div>
+    <div class="spacer"></div>
+    <div class="squadbar">
+      <div class="squadcard">
+        <div class="slot empty"><i data-i="userplus"></i></div><div class="slot empty"><i data-i="userplus"></i></div><div class="slot empty"><i data-i="userplus"></i></div>
+        <div class="divider"></div>
+        <div class="me"><div class="face">FO<span class="lvl">10</span></div><div class="who">Folgue<small>Level 10</small></div><div class="rank"><i data-i="trophy"></i>unranked</div></div>
+      </div>
+      <div class="gearbox"><i data-i="gear"></i></div>
+    </div>
+  </header>
+
+  <main class="race" id="race">
+    <div class="context" id="context"></div>
+    <div class="racers" id="racers"></div>
+    <div class="strip" id="strip"></div>
+    <div>
+      <div class="blocked"><i data-i="x"></i>Ten wrong letters in a row: press <kbd>backspace</kbd> to fix them and keep going</div>
+      <div class="textcard"><div class="window" id="window"><div class="passage" id="passage"></div></div></div>
+    </div>
+    <div class="hints" id="hints"></div>
+  </main>
+  <div class="legend" id="legend"></div>
+</div>
+
+<script>
+const q = new URLSearchParams(location.search);
+const V = ["a", "b", "c"].includes(q.get("v")) ? q.get("v") : "b";
+const ONLINE = q.has("online");
+const BLOCKED = q.has("blocked");
+document.body.classList.add("v-" + V);
+if (BLOCKED) document.body.classList.add("is-blocked");
+// The ghost's color: the palette line farthest from the accent, like them_color.
+document.documentElement.style.setProperty("--ghost", "var(--l3)");
+
+const TEXT = "He planted the tree knowing he would probably never sit in its shade. That was not the point. Somebody would, one day, and they would never know his name, and that seemed exactly right to him.";
+// What you've typed: a slip in "probably" (fixed), and "sjd" for "sha" now.
+const done = "He planted the tree knowing he would probably never sit in its ";
+// Blocked: ten wrong in a row after the "s" of "shade".
+let typed = done + (BLOCKED ? "sjsfr,ytgsy" : "sjd");
+// Words where you slipped and fixed it (for the word chips).
+const SLIPS = new Set(["probably"]);
+const GHOST_AT = done.length + 22;
+const OTHERS = [
+  { name: "Marta", init: "MA", c: "var(--l2)", at: done.length + 31, wpm: 121, s: "s1" },
+  { name: "kenji_types", init: "KE", c: "var(--l1)", at: done.length - 9, wpm: 92, s: "s3" },
+  { name: "Olu", init: "OL", c: "#ff8a2b", at: done.length - 30, wpm: 76, s: "s2" },
+];
+
+const icon = (n) => `<i data-i="${n}"></i>`;
+
+// Context line and racers.
+document.getElementById("context").innerHTML = ONLINE
+  ? `${icon("handshake")}Casual · round 2 of 3 · Classic race<span class="right">4 racers · <b>you lead the set</b></span>`
+  : `${icon("flag")}Classic race<span class="right">your best <b>125 wpm</b> · usual <b>104</b></span>`;
+
+const row = (r) => `<div class="racer ${r.cls || ""}" style="${r.c ? `--c:${r.c}` : ""}">
+  <div class="av ${r.av || ""}">${r.face}</div>
+  <div class="mid"><div class="nm">${r.name}${r.note ? `<small>${r.note}</small>` : ""}</div><div class="track"><i style="width:${r.p}%"></i></div></div>
+  <div class="w">${r.wpm}<small>wpm</small></div></div>`;
+const share = (at) => Math.round((at / TEXT.length) * 100);
+let racers = [row({ face: "FO", name: "Folgue", note: "you", p: share(typed.length), wpm: 110 })];
+if (ONLINE) racers = racers.concat(OTHERS.map((o) => row({ face: o.init, av: o.s, name: o.name, p: share(o.at), wpm: o.wpm, c: o.c, cls: "dim" })));
+else racers.push(row({ face: icon("ghost"), av: "ghost", name: "Ghost", note: "your best, Dec 18", p: share(GHOST_AT), wpm: 125, c: "var(--ghost)", cls: "ghostrow" }));
+document.getElementById("racers").innerHTML = racers.join("");
+
+// Stats strip.
+document.getElementById("strip").innerHTML = `
+  <div class="st"><b>${BLOCKED ? "88%" : "97%"}</b>accuracy</div>
+  <div class="st"><b>0:21</b>time</div>
+  <div class="spacer"></div>
+  <div class="pace"><b>+6</b> over your usual</div>
+  ${ONLINE ? "" : `<span class="chip">${icon("ghost")}ghost ahead 0.8 s</span>`}`;
+
+document.getElementById("hints").innerHTML = (ONLINE
+  ? [["esc", "sit this round out"], ["ctrl backspace", "delete word"]]
+  : [["tab", "new text"], ["esc", "restart"], ["ctrl backspace", "delete word"]]
+).map(([k, w]) => `<span>${k.split(" ").map((x) => `<kbd>${x}</kbd>`).join("")} ${w}</span>`).join("");
+
+document.getElementById("legend").innerHTML = {
+  b: "<b>B · focus lines</b>: three lines, the one you're on bright, the current word underlined, wrong letters show what you typed",
+  a: "<b>A · tape</b>: one line, the caret stays put and the text slides left; a choice in Settings",
+  c: "<b>C · word chips</b>: finished words settle, the current one is raised, a word you slipped on keeps a red underline",
+}[V] + (ONLINE ? " · online: the others' carets sit in the text" : " · the ghost's caret is dashed");
+
+// The passage, one span per letter; wrong letters show what you typed.
+const P = document.getElementById("passage");
+const at = typed.length;
+let html = "";
+const word = (i) => { let s = i; while (s > 0 && TEXT[s - 1] !== " ") s--; let e = i; while (e < TEXT.length && TEXT[e] !== " ") e++; return [s, e]; };
+const [ws, we] = word(Math.min(at, TEXT.length - 1));
+const chars = [...TEXT].map((c, i) => {
+  let cls = "ch", shown = c;
+  if (i < at) {
+    if (typed[i] === c) cls += " ok";
+    else { cls += " bad"; shown = typed[i] === " " ? "·" : typed[i]; if (c === " ") cls += " sp"; }
+  }
+  if (V === "b" && i >= ws && i < we && i >= at) cls += " word";
+  return `<span class="${cls}" data-i="${i}">${shown === " " ? " " : shown}</span>`;
+});
+if (V === "c") {
+  // Group letters into words.
+  let i = 0;
+  for (const w of TEXT.split(" ")) {
+    const s = i, e = i + w.length;
+    const state = e <= at && !(at > s && at <= e) ? "done" : (at >= s && at <= e ? "now" : "");
+    const slip = SLIPS.has(w.replace(/[.,]/g, "")) && e <= at;
+    html += `<span class="wd ${state} ${slip ? "slip" : ""}">${chars.slice(s, e).join("")}</span>`;
+    if (e < TEXT.length) html += chars[e];
+    i = e + 1;
+  }
+} else html = chars.join("");
+P.innerHTML = html;
+// Prevent the data-i letters being turned into glyphs by mockups.js.
+P.querySelectorAll("[data-i]").forEach((el) => { el.dataset.n = el.dataset.i; delete el.dataset.i; });
+
+function layout() {
+  const span = (i) => P.querySelector(`[data-n="${i}"]`);
+  const pos = (i) => { const s = span(Math.min(i, TEXT.length - 1)); const r = { x: s.offsetLeft + (i >= TEXT.length ? s.offsetWidth : 0), y: s.offsetTop, h: s.offsetHeight }; return r; };
+  P.querySelectorAll(".caret,.mark").forEach((e) => e.remove());
+  const add = (cls, p, style, tag) => {
+    const d = document.createElement("div");
+    d.className = cls;
+    d.style.cssText = `left:${p.x - 1}px;top:${p.y + p.h * 0.12}px;height:${p.h * 0.76}px;${style || ""}`;
+    if (tag) d.innerHTML = `<span class="tag">${tag}</span>`;
+    P.appendChild(d);
+  };
+  if (ONLINE) OTHERS.forEach((o) => add("mark", pos(o.at), `background:${o.c};--c:${o.c}`, o.init));
+  else add("mark ghost", pos(GHOST_AT));
+  add("caret", pos(at));
+  const W = document.getElementById("window");
+  if (V === "b") {
+    // Lines: the one with the caret, one before, one after.
+    const lh = parseFloat(getComputedStyle(P).lineHeight);
+    const line = Math.round(pos(at).y / lh);
+    const first = Math.max(0, line - 1);
+    W.style.height = lh * 3 + 20 + "px";
+    P.style.transform = `translateY(${-first * lh}px)`;
+    P.querySelectorAll(".ch").forEach((s) => {
+      const l = Math.round(s.offsetTop / lh);
+      s.classList.toggle("past", l < line);
+      s.classList.toggle("later", l > line);
+    });
+  } else if (V === "a") {
+    // Keep the caret at 40% of the card.
+    P.style.transform = `translateX(${W.clientWidth * 0.4 - pos(at).x}px)`;
+  }
+}
+document.addEventListener("DOMContentLoaded", () => requestAnimationFrame(layout));
+addEventListener("resize", layout);
+</script>
+</body>
+</html>
