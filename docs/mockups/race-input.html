@@ -8,9 +8,11 @@
 <script src="mockups.js"></script>
 <style>
   /* The race screen with three ways to draw the text you type.
-     ?v=b (focus lines, default) · ?v=a (tape) · ?v=c (word chips)
+     ?v=b (focus, default) · ?v=c (word chips) · ?v=d (line band)
      Add ?online for a four-racer casual round, ?blocked for the
-     "too many mistakes" state, ?p=<palette> for another theme. */
+     "too many mistakes" state, ?p=<palette> for another theme.
+     Rules: one cursor in the text (yours: ghost and racers live in the
+     rows above), and the text never moves. */
   .race { width: 100%; max-width: 940px; margin: 0 auto; padding: 4px var(--gutter) 0; display: flex; flex-direction: column; gap: var(--s4); }
   .context { display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: var(--body); }
   .context .i { color: var(--accent); font-size: 16px; }
@@ -54,23 +56,12 @@
   .ch.bad { color: var(--error); background: color-mix(in srgb, var(--error) 18%, transparent); border-radius: 3px; }
   .ch.bad.sp { padding: 0 .12em; }
   .caret { position: absolute; width: 2.5px; border-radius: 1px; background: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent); transition: left .07s, top .07s; }
-  .mark { position: absolute; width: 2px; border-radius: 1px; }
-  .mark.ghost { border-left: 2px dashed var(--ghost); width: 0; opacity: .9; }
-  .mark .tag { position: absolute; left: -2px; top: -18px; font-family: var(--ui-font); font-size: 10px; line-height: 14px; padding: 0 4px; border-radius: 4px; color: var(--bg); background: var(--c); white-space: nowrap; }
 
-  /* B: focus lines. Three lines, the one you're on bright; the rest fade. */
-  /* Room above the first line for the racers' name tags. */
-  .v-b .window { overflow: hidden; padding-top: 20px; margin-top: -20px; }
-  .v-b .passage { transition: transform .18s ease-out; }
+  /* B: focus. The whole text stays put; lines you've finished fade,
+     the one you're on is bright, the current word is underlined. */
   .v-b .ch.past { opacity: .38; }
-  .v-b .ch.later { opacity: .55; }
+  .v-b .ch.later { opacity: .7; }
   .v-b .ch.word { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 80%, transparent); text-decoration-thickness: 2px; text-underline-offset: 7px; }
-
-  /* A: tape. One line; the caret stays put and the text slides left. */
-  .v-a .textcard { padding: 30px 0; }
-  .v-a .window { overflow: hidden; -webkit-mask: linear-gradient(90deg, transparent 0, #000 14%, #000 80%, transparent 100%); mask: linear-gradient(90deg, transparent 0, #000 14%, #000 80%, transparent 100%); }
-  .v-a .passage { white-space: pre; font-size: 30px; transition: transform .07s linear; }
-  .v-a .ch.ok { opacity: .55; }
 
   /* C: word chips. Finished words settle, the current one is raised. */
   .v-c .passage { line-height: 2.05; word-spacing: .1em; }
@@ -78,6 +69,10 @@
   .v-c .wd.slip { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--error) 80%, transparent); }
   .v-c .wd.now { background: color-mix(in srgb, var(--accent) 13%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
   .v-c .wd.done .ch.ok { color: color-mix(in srgb, var(--text) 72%, var(--dim)); }
+
+  /* D: line band. Plain text; a faint band sits behind the line you're on. */
+  .band { position: absolute; left: -14px; right: -14px; border-radius: 10px; background: rgb(236 238 243 / 5%); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 70%, transparent); }
+  .v-d .ch.ok { color: color-mix(in srgb, var(--text) 80%, var(--dim)); }
 
   /* Typing is blocked: say so. */
   .blocked { display: none; align-items: center; gap: 10px; margin: 0 0 14px; color: var(--error); font-size: var(--body); }
@@ -122,7 +117,7 @@
 
 <script>
 const q = new URLSearchParams(location.search);
-const V = ["a", "b", "c"].includes(q.get("v")) ? q.get("v") : "b";
+const V = ["b", "c", "d"].includes(q.get("v")) ? q.get("v") : "b";
 const ONLINE = q.has("online");
 const BLOCKED = q.has("blocked");
 document.body.classList.add("v-" + V);
@@ -175,10 +170,10 @@ document.getElementById("hints").innerHTML = (ONLINE
 ).map(([k, w]) => `<span>${k.split(" ").map((x) => `<kbd>${x}</kbd>`).join("")} ${w}</span>`).join("");
 
 document.getElementById("legend").innerHTML = {
-  b: "<b>B · focus lines</b>: three lines, the one you're on bright, the current word underlined, wrong letters show what you typed",
-  a: "<b>A · tape</b>: one line, the caret stays put and the text slides left; a choice in Settings",
+  b: "<b>B · focus</b>: the text stays put, finished lines fade, the current word is underlined, wrong letters show what you typed",
   c: "<b>C · word chips</b>: finished words settle, the current one is raised, a word you slipped on keeps a red underline",
-}[V] + (ONLINE ? " · online: the others' carets sit in the text" : " · the ghost's caret is dashed");
+  d: "<b>D · line band</b>: plain text, a faint band behind the line you're on",
+}[V] + " · one cursor: the ghost and the others race in the rows above";
 
 // The passage, one span per letter; wrong letters show what you typed.
 const P = document.getElementById("passage");
@@ -213,35 +208,27 @@ P.querySelectorAll("[data-i]").forEach((el) => { el.dataset.n = el.dataset.i; de
 
 function layout() {
   const span = (i) => P.querySelector(`[data-n="${i}"]`);
-  const pos = (i) => { const s = span(Math.min(i, TEXT.length - 1)); const r = { x: s.offsetLeft + (i >= TEXT.length ? s.offsetWidth : 0), y: s.offsetTop, h: s.offsetHeight }; return r; };
-  P.querySelectorAll(".caret,.mark").forEach((e) => e.remove());
-  const add = (cls, p, style, tag) => {
-    const d = document.createElement("div");
-    d.className = cls;
-    d.style.cssText = `left:${p.x - 1}px;top:${p.y + p.h * 0.12}px;height:${p.h * 0.76}px;${style || ""}`;
-    if (tag) d.innerHTML = `<span class="tag">${tag}</span>`;
-    P.appendChild(d);
-  };
-  if (ONLINE) OTHERS.forEach((o) => add("mark", pos(o.at), `background:${o.c};--c:${o.c}`, o.init));
-  else add("mark ghost", pos(GHOST_AT));
-  add("caret", pos(at));
-  const W = document.getElementById("window");
-  if (V === "b") {
-    // Lines: the one with the caret, one before, one after.
-    const lh = parseFloat(getComputedStyle(P).lineHeight);
-    const line = Math.round(pos(at).y / lh);
-    const first = Math.max(0, line - 1);
-    W.style.height = lh * 3 + 20 + "px";
-    P.style.transform = `translateY(${-first * lh}px)`;
-    P.querySelectorAll(".ch").forEach((s) => {
-      const l = Math.round(s.offsetTop / lh);
-      s.classList.toggle("past", l < line);
-      s.classList.toggle("later", l > line);
-    });
-  } else if (V === "a") {
-    // Keep the caret at 40% of the card.
-    P.style.transform = `translateX(${W.clientWidth * 0.4 - pos(at).x}px)`;
+  const pos = (i) => { const s = span(Math.min(i, TEXT.length - 1)); return { x: s.offsetLeft + (i >= TEXT.length ? s.offsetWidth : 0), y: s.offsetTop, h: s.offsetHeight }; };
+  P.querySelectorAll(".caret,.band").forEach((e) => e.remove());
+  const lh = parseFloat(getComputedStyle(P).lineHeight);
+  const c = pos(at);
+  const line = Math.round(c.y / lh);
+  if (V === "d") {
+    const b = document.createElement("div");
+    b.className = "band";
+    b.style.cssText = `top:${line * lh}px;height:${lh}px`;
+    P.prepend(b);
   }
+  if (V === "b") P.querySelectorAll(".ch").forEach((s) => {
+    const l = Math.round(s.offsetTop / lh);
+    s.classList.toggle("past", l < line);
+    s.classList.toggle("later", l > line);
+  });
+  // Your cursor: the only one in the text.
+  const d = document.createElement("div");
+  d.className = "caret";
+  d.style.cssText = `left:${c.x - 1}px;top:${c.y + c.h * 0.12}px;height:${c.h * 0.76}px`;
+  P.appendChild(d);
 }
 document.addEventListener("DOMContentLoaded", () => requestAnimationFrame(layout));
 addEventListener("resize", layout);
