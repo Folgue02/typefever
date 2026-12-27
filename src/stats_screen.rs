@@ -25,6 +25,8 @@ use crate::settings::Palette;
 use crate::sound::UiSound;
 use crate::widgets::{self, GlassFrame, size};
 
+mod weak_keys;
+
 /// Races listed before "All races".
 const SHORT_LIST: usize = 10;
 /// Height of a row in the races and per-mode lists.
@@ -44,6 +46,9 @@ pub struct StatsScreen {
     pub details_open: bool,
     /// The open race's replay, played through once: (timestamp, what it showed).
     details: Option<(u64, Option<Details>)>,
+    /// Your weak keys, worked out from the history by the app (they aren't
+    /// part of a `Profile`, so they stay on this machine).
+    pub weak_keys: Vec<crate::weak_keys::WeakKey>,
 }
 
 /// What a recorded race's replay tells beyond the history.
@@ -301,6 +306,7 @@ impl StatsScreen {
                 self.per_mode(ui, pal, p, other, out);
                 ui.add_space(12.0);
                 badges(ui, pal, p);
+                self.weak_keys_card(ui, pal, other.is_some());
             } else {
                 let w = ui.available_width();
                 ui.horizontal_top(|ui| {
@@ -314,11 +320,20 @@ impl StatsScreen {
                         self.per_mode(ui, pal, p, other, out);
                         ui.add_space(12.0);
                         badges(ui, pal, p);
+                        self.weak_keys_card(ui, pal, other.is_some());
                     });
                 });
             }
             ui.add_space(16.0);
         });
+    }
+
+    /// Only yours, so it's left out while comparing.
+    fn weak_keys_card(&self, ui: &mut egui::Ui, pal: &Palette, comparing: bool) {
+        if !comparing {
+            ui.add_space(12.0);
+            weak_keys::card(ui, pal, &self.weak_keys);
+        }
     }
 
     fn latest(&mut self, ui: &mut egui::Ui, pal: &Palette, p: &Profile, now_unix: u64, narrow: bool, out: &mut Outcome) {

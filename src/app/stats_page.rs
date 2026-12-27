@@ -6,7 +6,7 @@ impl TypeFever {
     pub(super) fn stats_screen(&mut self, ui: &mut egui::Ui, nav: &[Nav], now: f64) {
         let pal = self.pal().clone();
         if self.profile.name.is_empty() {
-            self.profile = Profile::from_history(&self.username, &self.history);
+            self.refresh_profile();
             // Debug only: TYPEFEVER_DEV_SCREEN=compare shows the comparison view
             // against a made-up rival.
             if cfg!(debug_assertions) && std::env::var("TYPEFEVER_DEV_SCREEN").as_deref() == Ok("compare") {
@@ -134,6 +134,15 @@ impl TypeFever {
         if out.back {
             self.go_home(now);
         }
+    }
+
+    /// Works out your profile and weak keys from the history.
+    pub(super) fn refresh_profile(&mut self) {
+        self.profile = Profile::from_history(&self.username, &self.history);
+        self.stats_screen.weak_keys = match self.dev_key_records() {
+            Some(records) => crate::weak_keys::weak_keys(&records),
+            None => crate::weak_keys::weak_keys(&self.history.records),
+        };
     }
 
     /// Writes the race history as CSV to the Downloads folder (or the data folder).

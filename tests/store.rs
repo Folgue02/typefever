@@ -44,7 +44,7 @@ fn a_damaged_file_with_no_backup_is_moved_aside_not_overwritten() {
     let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().into_string().unwrap()).filter(|n| n.contains("damaged")).collect();
     assert_eq!(kept.len(), 1);
     assert_eq!(std::fs::read_to_string(dir.join(&kept[0])).unwrap(), "{ not json");
-    h.push(RaceRecord { timestamp: 1, passage: 0, wpm: 90.0, accuracy: 1.0, seconds: 30.0, mode: "classic".into(), place: None });
+    h.push(RaceRecord { timestamp: 1, passage: 0, wpm: 90.0, accuracy: 1.0, seconds: 30.0, mode: "classic".into(), place: None, keys: Default::default() });
     assert_eq!(History::load_from(p).records.len(), 1);
     assert_eq!(std::fs::read_to_string(dir.join(&kept[0])).unwrap(), "{ not json", "the damaged copy survives the next save");
 }

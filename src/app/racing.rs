@@ -294,6 +294,7 @@ impl TypeFever {
                 seconds: result.seconds,
                 mode: if in_round { crate::history::MATCH_MODE.into() } else { self.mode.id().to_string() },
                 place,
+                keys: self.race.key_counts(),
             });
             if let Some(net) = self.net.as_mut().filter(|_| !in_round) {
                 net.unsettled = Some((now, timestamp));
