@@ -1,0 +1,1 @@
+I, Folgue02, own typefever. I give @Gabri021 permission to use, copy and change typefever's design and the code I wrote for it, including the animated background, in their modified version of PCSX2. Those parts may be shared as part of that PCSX2 version under its license, GPL-3.0 or later.
