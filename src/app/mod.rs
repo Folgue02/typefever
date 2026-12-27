@@ -42,6 +42,7 @@ mod racing;
 mod replay_view;
 mod squad;
 mod stats_page;
+mod today;
 
 use casual_lobby::*;
 use custom_match::*;
@@ -253,7 +254,7 @@ impl TypeFever {
             Some("race") => Screen::Racing,
             Some("play" | "modes" | "multiplayer") => Screen::Play,
             Some("stats" | "compare" | "stats-race") => Screen::Stats,
-            Some("settings") => Screen::Settings,
+            Some("settings" | "settings-goals") => Screen::Settings,
             Some("lobby" | "invite" | "casual" | "casual-solo" | "casual-leave") => Screen::Lobby,
             Some("squad" | "squad-home" | "home-friends") => Screen::Home,
             Some("squad-play" | "squad-multiplayer" | "solo-squad-menu") => Screen::Play,
@@ -268,7 +269,7 @@ impl TypeFever {
                 inputs: Vec::new(),
             }),
             // A made-up result, kept in memory only: nothing is saved.
-            Some("results") => Screen::Results(crate::race::RaceResult {
+            Some("results" | "results-goal") => Screen::Results(crate::race::RaceResult {
                 wpm: 96.0,
                 accuracy: 0.972,
                 seconds: 38.0,
@@ -291,7 +292,7 @@ impl TypeFever {
             None => Online::start(),
         };
         let username = online.my_name().unwrap_or(username);
-        let results_xp = if dev_screen.as_deref() == Some("results") {
+        let results_xp = if matches!(dev_screen.as_deref(), Some("results" | "results-goal")) {
             let xp = history.xp();
             (xp - 300.0, xp)
         } else {

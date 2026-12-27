@@ -41,6 +41,31 @@ impl TypeFever {
                 }
                 self.screen = Screen::Racing;
             }
+            // Made-up race days around today, in memory only.
+            Some(which @ ("home-streak" | "home-done" | "home-keep" | "home-new" | "results-goal")) => {
+                const DAY: u64 = 86_400;
+                let now = crate::daily::now();
+                let goal = self.settings.daily_goal as u64;
+                let (past, today) = match which {
+                    "home-streak" => (3, goal - 1),
+                    "home-done" | "results-goal" => (4, goal),
+                    "home-keep" => (4, 0),
+                    _ => (0, 0),
+                };
+                let past = (1..=past).rev().map(|d| now - d * DAY);
+                let today = (0..today).rev().map(|i| now - 60 * i);
+                self.history.records = past
+                    .chain(today)
+                    .map(|timestamp| RaceRecord { timestamp, passage: 0, wpm: 80.0, accuracy: 0.96, seconds: 40.0, mode: "classic".into(), place: None })
+                    .collect();
+                let xp = self.history.xp();
+                self.results_xp = (xp - 300.0, xp);
+                if which == "results-goal" {
+                    // Past the XP animation, so the goal line shows.
+                    self.screen_since = -XP_ANIM - 1.0;
+                }
+            }
+            Some("settings-goals") => self.settings_screen.show_category("Goals"),
             Some("invite") => {
                 self.squad_open = true;
                 self.open_invites(0.0);

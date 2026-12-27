@@ -5,6 +5,7 @@ pub mod app;
 pub mod background;
 pub mod casual;
 pub mod custom;
+pub mod daily;
 pub mod fonts;
 pub mod history;
 pub mod modes;

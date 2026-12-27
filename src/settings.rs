@@ -218,6 +218,13 @@ pub struct Settings {
     pub race: RaceLook,
     /// Light travelling around the selected item while you rest on it.
     pub selection_glow: bool,
+    /// Races per day for the daily goal (1..=10).
+    #[serde(default = "daily_goal")]
+    pub daily_goal: u8,
+}
+
+fn daily_goal() -> u8 {
+    crate::daily::GOAL_DEFAULT
 }
 
 impl Default for Settings {
@@ -231,6 +238,7 @@ impl Default for Settings {
             fonts: FontSettings::default(),
             race: RaceLook::default(),
             selection_glow: true,
+            daily_goal: daily_goal(),
         }
     }
 }

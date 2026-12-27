@@ -3783,6 +3783,7 @@ dependencies = [
  "egui_plot",
  "fontdb",
  "kira",
+ "libc",
  "rand",
  "serde",
  "serde_json",

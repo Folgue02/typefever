@@ -289,6 +289,7 @@ impl TypeFever {
             selected: (self.home_focus == HomeFocus::Friends).then_some(self.friends_sel),
         };
         let mut friend_act: Option<usize> = None;
+        let today = self.today();
 
         let mut left = |ui: &mut egui::Ui| {
             for (i, &item) in items.iter().enumerate() {
@@ -302,6 +303,12 @@ impl TypeFever {
                 }
                 ui.add_space(6.0);
             }
+            // Today's streak and goal, under the menu.
+            ui.add_space(4.0);
+            let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().hline(line.x_range().shrink(12.0), line.center().y, Stroke::new(1.0, pal.text.alpha(0.08)));
+            ui.add_space(8.0);
+            super::today::today_row(ui, &pal, &today);
         };
 
         if stacked {
