@@ -145,10 +145,7 @@ impl ReplayStore {
     /// Saves a replay, then drops the ones no longer worth keeping.
     pub fn save(&mut self, replay: &Replay, history: &History) {
         let Some(path) = self.path(replay.timestamp) else { return };
-        let result = (|| {
-            std::fs::create_dir_all(path.parent().expect("replay dir"))?;
-            std::fs::write(&path, serde_json::to_string(replay)?)
-        })();
+        let result = serde_json::to_string(replay).map_err(std::io::Error::from).and_then(|s| crate::store::write(&path, s.as_bytes()));
         match result {
             Ok(()) => {
                 self.index.insert(replay.timestamp);

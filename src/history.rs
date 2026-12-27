@@ -33,18 +33,29 @@ fn classic() -> String {
 pub struct History {
     pub records: Vec<RaceRecord>,
     path: Option<PathBuf>,
+    notice: Option<String>,
 }
 
 impl History {
     pub fn load() -> Self {
         let path = directories::ProjectDirs::from("", "", "typefever")
             .map(|d| d.data_dir().join("history.json"));
-        let records = path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        Self { records, path }
+        match path {
+            Some(p) => Self::load_from(p),
+            None => Self::default(),
+        }
+    }
+
+    /// Loads the history at `path`, never losing a damaged file.
+    pub fn load_from(path: PathBuf) -> Self {
+        let loaded = crate::store::load(&path);
+        let notice = loaded.notice("race history");
+        Self { records: loaded.value(), path: Some(path), notice }
+    }
+
+    /// Says once that the file was damaged, if it was.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
     }
 
     pub fn push(&mut self, record: RaceRecord) {
@@ -68,11 +79,7 @@ impl History {
 
     fn save(&self) -> std::io::Result<()> {
         let Some(path) = &self.path else { return Ok(()) };
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let json = serde_json::to_string_pretty(&self.records)?;
-        std::fs::write(path, json)
+        crate::store::save(path, &self.records)
     }
 
     /// Experience: roughly the number of correct characters ever typed.

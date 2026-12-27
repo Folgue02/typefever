@@ -18,4 +18,5 @@ pub mod settings;
 pub mod settings_screen;
 pub mod sound;
 pub mod stats_screen;
+pub mod store;
 pub mod widgets;

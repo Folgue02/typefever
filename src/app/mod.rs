@@ -236,7 +236,7 @@ impl TypeFever {
             .filter(|p| !p.is_empty())
             .collect();
         let passage = rand::random_range(0..passages.len());
-        let settings = Settings::load();
+        let (settings, settings_notice) = Settings::load_with_notice();
         let username = std::env::var("USER")
             .or_else(|_| std::env::var("USERNAME"))
             .ok()
@@ -279,7 +279,8 @@ impl TypeFever {
             }),
             _ => Screen::Home,
         };
-        let history = History::load();
+        let mut history = History::load();
+        let file_notice = history.take_notice().or(settings_notice);
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
             Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "home-friends" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-solo" | "casual-leave" | "casual-home" | "casual-results") => {
@@ -381,6 +382,9 @@ impl TypeFever {
             bg_calm: 1.0,
         };
         app.dev_setup(dev_screen.as_deref());
+        if let Some(n) = file_notice {
+            app.toast(&n, 0.0);
+        }
         app
     }
 
@@ -708,18 +712,20 @@ impl TypeFever {
     fn paint_toast(&mut self, ctx: &egui::Context, now: f64) {
         let Some((text, since)) = &self.toast else { return };
         let age = (now - since) as f32;
-        if age > 2.6 {
+        // Longer messages stay up longer: about a second per 15 characters.
+        let life = (text.chars().count() as f32 / 15.0).max(2.6);
+        if age > life {
             self.toast = None;
             return;
         }
-        let alpha = (age / 0.2).min(1.0) * ((2.6 - age) / 0.4).min(1.0);
+        let alpha = (age / 0.2).min(1.0) * ((life - age) / 0.4).min(1.0);
         let pal = self.pal();
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("toast")));
         let screen = ctx.content_rect();
         let label = format!("{}  {text}", icon::INFO);
-        let galley = painter.layout_no_wrap(label, FontId::proportional(size::BODY), pal.text.alpha(alpha));
+        let galley = painter.layout(label, FontId::proportional(size::BODY), pal.text.alpha(alpha), (screen.width() - 80.0).max(200.0));
         let size = galley.size() + Vec2::new(28.0, 16.0);
-        let rect = Rect::from_center_size(Pos2::new(screen.center().x, screen.bottom() - 40.0 + 10.0 * (1.0 - alpha)), size);
+        let rect = Rect::from_center_size(Pos2::new(screen.center().x, screen.bottom() - 32.0 - size.y / 2.0 + 10.0 * (1.0 - alpha)), size);
         painter.rect(rect, 12.0, pal.card.alpha(0.95 * alpha), Stroke::new(1.0, pal.accent.alpha(0.5 * alpha)), StrokeKind::Inside);
         painter.galley(rect.min + Vec2::new(14.0, 8.0), galley, pal.text.color());
     }
