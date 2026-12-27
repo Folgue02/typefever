@@ -244,21 +244,20 @@ fn path() -> Option<PathBuf> {
 
 impl Settings {
     pub fn load() -> Self {
-        path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        Self::load_with_notice().0
+    }
+
+    /// The settings, and a line for the player if the file was damaged.
+    pub fn load_with_notice() -> (Self, Option<String>) {
+        let Some(p) = path() else { return (Self::default(), None) };
+        let loaded = crate::store::load(&p);
+        let notice = loaded.notice("settings");
+        (loaded.value(), notice)
     }
 
     pub fn save(&self) {
         let Some(path) = path() else { return };
-        let result = (|| {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            std::fs::write(&path, serde_json::to_string_pretty(self)?)
-        })();
-        if let Err(e) = result {
+        if let Err(e) = crate::store::save(&path, self) {
             eprintln!("typefever: could not save settings: {e}");
         }
     }
