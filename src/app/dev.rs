@@ -56,7 +56,7 @@ impl TypeFever {
                 let today = (0..today).rev().map(|i| now - 60 * i);
                 self.history.records = past
                     .chain(today)
-                    .map(|timestamp| RaceRecord { timestamp, passage: 0, wpm: 80.0, accuracy: 0.96, seconds: 40.0, mode: "classic".into(), place: None })
+                    .map(|timestamp| RaceRecord { timestamp, passage: 0, wpm: 80.0, accuracy: 0.96, seconds: 40.0, mode: "classic".into(), place: None, keys: Default::default() })
                     .collect();
                 let xp = self.history.xp();
                 self.results_xp = (xp - 300.0, xp);
