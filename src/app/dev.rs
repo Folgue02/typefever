@@ -65,6 +65,30 @@ impl TypeFever {
                 }
                 self.screen = Screen::Racing;
             }
+            // A race just finished, on made-up history.
+            Some(which @ ("results" | "results-best" | "results-ghost")) => {
+                let (wpm, usual) = if which == "results" { (92.0, 95.0) } else { (108.0, 95.0) };
+                let run = crate::replay::demo(&text, &self.username, wpm);
+                let mut race = run.new_race();
+                for &i in &run.inputs {
+                    race.apply(i);
+                    race.tick(i.t());
+                }
+                let Some(result) = race.result() else { return };
+                let mode = if which == "results-ghost" { GameMode::Ghost } else { GameMode::Classic };
+                let rec = |i: u64, wpm: f64, accuracy: f64, seconds: f64| RaceRecord { timestamp: 1_760_000_000 + i * 600, passage: 0, wpm, accuracy, seconds, mode: mode.id().into(), place: None, keys: Default::default() };
+                self.history.records = (0..11).map(|i| rec(i, usual - 4.0 + (i % 5) as f64, 0.96, 40.0)).collect();
+                let last = rec(20, result.wpm, result.accuracy, result.seconds);
+                self.recap = Recap::new(&self.history.records, &last, (which == "results-ghost").then_some(Gap::Seconds(2.1)));
+                let xp = self.history.xp();
+                self.history.records.push(last);
+                self.results_xp = (xp, self.history.xp());
+                self.results_replay = Some(1);
+                self.mode = mode;
+                self.race_text = text;
+                self.screen = Screen::Results(result);
+                self.screen_since = -XP_ANIM - 1.0;
+            }
             // Made-up race days around today, in memory only.
             Some(which @ ("home-streak" | "home-done" | "home-keep" | "home-new" | "results-goal")) => {
                 const DAY: u64 = 86_400;
@@ -85,6 +109,10 @@ impl TypeFever {
                 let xp = self.history.xp();
                 self.results_xp = (xp - 300.0, xp);
                 if which == "results-goal" {
+                    if let Some((last, before)) = self.history.records.split_last() {
+                        let last = RaceRecord { wpm: 96.0, accuracy: 0.972, ..last.clone() };
+                        self.recap = Recap::new(before, &last, None);
+                    }
                     // Past the XP animation, so the goal line shows.
                     self.screen_since = -XP_ANIM - 1.0;
                 }

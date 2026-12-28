@@ -5,7 +5,7 @@ use eframe::egui::{
     Stroke, StrokeKind, Vec2,
 };
 use egui_phosphor::bold as icon;
-use egui_plot::{Line, Plot, PlotPoints};
+use egui_plot::{HLine, Line, Plot, PlotPoints};
 
 use crate::settings::Palette;
 
@@ -322,9 +322,14 @@ pub fn section_label(ui: &mut egui::Ui, pal: &Palette, glyph: &str, text: &str) 
 }
 
 pub fn chart(ui: &mut egui::Ui, pal: &Palette, id: &str, points: PlotPoints, x_label: &str) {
+    chart_with_usual(ui, pal, id, points, x_label, None, 150.0);
+}
+
+/// `chart` of a given height, with a dashed line at `usual` wpm to compare with.
+pub fn chart_with_usual(ui: &mut egui::Ui, pal: &Palette, id: &str, points: PlotPoints, x_label: &str, usual: Option<f64>, height: f32) {
     card(pal).inner_margin(Margin::same(12)).show_glass(ui, |ui| {
         Plot::new(id)
-            .height(150.0)
+            .height(height)
             .allow_drag(false)
             .allow_zoom(false)
             .allow_scroll(false)
@@ -333,6 +338,9 @@ pub fn chart(ui: &mut egui::Ui, pal: &Palette, id: &str, points: PlotPoints, x_l
             .x_axis_label(x_label)
             .y_axis_label("wpm")
             .show(ui, |plot| {
+                if let Some(y) = usual {
+                    plot.hline(HLine::new("your usual", y).color(pal.text_dim.color()).width(1.0).style(egui_plot::LineStyle::dashed_loose()));
+                }
                 plot.line(Line::new("wpm", points).color(pal.accent.color()).width(2.5));
             });
     });

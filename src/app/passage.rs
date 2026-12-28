@@ -10,14 +10,18 @@ impl TypeFever {
     /// the text (the ghost and other racers race in the rows above), and the
     /// text never slides or shakes. A mistake lights the card's edge instead;
     /// `flash` is how bright, 0..1.
-    pub(super) fn passage_card(&self, ui: &mut egui::Ui, pal: &Palette, race: &Race, now: f64, flash: f32) {
+    ///
+    /// The card is at most `room` high: a text that doesn't fit shows as many
+    /// lines as do, and moves on when you reach the last of them.
+    pub(super) fn passage_card(&self, ui: &mut egui::Ui, pal: &Palette, race: &Race, now: f64, flash: f32, room: f32) {
         let pal = pal.clone();
         let timed = race.time_limit().is_some();
         let look = &self.settings.race;
         let narrow = ui.available_width() < 520.0;
+        const MARGIN_Y: i8 = 20;
         let card = widgets::card(&pal)
             .fill(pal.card.alpha(0.9))
-            .inner_margin(Margin::same(if narrow { 16 } else { 28 }))
+            .inner_margin(Margin::symmetric(if narrow { 16 } else { 28 }, MARGIN_Y))
             .show_glass(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let job = passage_job(race, &pal, self.settings.fonts.passage_size, ui.available_width());
@@ -26,12 +30,14 @@ impl TypeFever {
                 let cursor = galley.pos_from_cursor(next_row_cursor(race.typed_len()));
                 let ctx = ui.ctx().clone();
 
-                // Timed modes have a long text: show a few lines at a time.
-                const SHOWN: usize = 3;
                 let line_h = (self.settings.fonts.passage_size * 1.6).round();
-                let (view_h, skipped) = if timed {
+                let total = galley.rows.len();
+                let fit = ((room - 2.0 * f32::from(MARGIN_Y) - 2.0) / line_h).floor().max(2.0) as usize;
+                // Timed modes have a very long text: three lines are plenty.
+                let shown = total.min(fit).min(if timed { 3 } else { usize::MAX });
+                let (view_h, skipped) = if shown < total {
                     let line = (cursor.min.y / line_h).round().max(0.0) as usize;
-                    (SHOWN as f32 * line_h, crate::typing::first_line(line, galley.rows.len(), SHOWN) as f32 * line_h)
+                    (shown as f32 * line_h, crate::typing::first_line(line, total, shown) as f32 * line_h)
                 } else {
                     (galley.size().y, 0.0)
                 };
@@ -94,26 +100,67 @@ impl TypeFever {
         }
     }
 
-    /// Why typing isn't working, if it isn't: one line in a slot that's always
-    /// there, so the text below stays put when it shows up.
-    pub(super) fn typing_notice(&self, ui: &mut egui::Ui, pal: &Palette) {
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::hover());
-        if !self.race.has_started() || self.race.is_finished() {
-            return;
-        }
+    /// The line between the racers and the text: what to know on the left,
+    /// your numbers on the right. Always the same height, so the text below
+    /// never moves.
+    pub(super) fn race_strip(&self, ui: &mut egui::Ui, pal: &Palette, now: f64) {
+        let race = &self.race;
+        let look = &self.settings.race;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
         let narrow = rect.width() < 520.0;
-        let text = match (self.caps.is_on(), self.race.is_blocked()) {
-            (true, true) if !narrow => format!("{}  Caps Lock is on. Turn it off, then Backspace over the red letters", icon::WARNING),
-            (true, _) => format!("{}  Caps Lock is on", icon::WARNING),
-            (false, true) if narrow => format!("{}  Backspace over the red letters", icon::WARNING),
-            (false, true) => format!("{}  Too many wrong letters. Backspace over the red ones to keep going", icon::WARNING),
-            (false, false) => return,
-        };
-        let color = pal.error.color();
-        let g = widgets::elided(ui.painter(), &text, FontId::proportional(size::BODY), color, rect.width());
-        let at = Pos2::new(rect.left() + 4.0, rect.center().y - g.size().y / 2.0);
+        let painter = ui.painter();
+
+        // Numbers, from the right edge.
+        let mut stats: Vec<(String, &str, Color32)> = Vec::new();
+        // Timed modes keep their clock even with live stats off.
+        match race.remaining(now) {
+            Some(left) => stats.push((format_time(left.ceil()), "left", pal.text.color())),
+            None if look.live_stats => stats.push((format_time(race.elapsed(now)), "time", pal.text.color())),
+            None => {}
+        }
+        if look.live_stats {
+            stats.push((format!("{:.0}%", race.accuracy() * 100.0), "accuracy", pal.text.color()));
+            // With racer rows, wpm sits at the end of your row instead.
+            if !look.progress_bar && self.net.is_none() {
+                stats.push((format!("{:.0}", race.wpm(now)), "wpm", pal.accent.color()));
+            }
+        }
+        let mut x = rect.right() - 4.0;
+        for (value, label, color) in &stats {
+            if !narrow {
+                x = painter.text(Pos2::new(x, rect.center().y + 3.0), Align2::RIGHT_CENTER, *label, FontId::proportional(size::SMALL), pal.text_dim.color()).left() - 6.0;
+            }
+            x = painter.text(Pos2::new(x, rect.center().y), Align2::RIGHT_CENTER, value, FontId::proportional(size::TITLE), *color).left() - if narrow { 14.0 } else { 24.0 };
+        }
+        if !stats.is_empty() {
+            widgets::text_guard(ui, Rect::from_x_y_ranges(x + 14.0..=rect.right() - 4.0, rect.y_range()));
+        }
+
+        let Some((text, color)) = self.race_notice(pal, narrow) else { return };
+        let left = rect.left() + 4.0;
+        let g = widgets::elided(ui.painter(), &text, FontId::proportional(size::BODY), color, (x - left).max(40.0));
+        let at = Pos2::new(left, rect.center().y - g.size().y / 2.0);
         widgets::text_guard(ui, Rect::from_min_size(at, g.size()));
         ui.painter().galley(at, g, color);
+    }
+
+    /// Before the race: the mode. During it: why typing isn't working, if it isn't.
+    fn race_notice(&self, pal: &Palette, narrow: bool) -> Option<(String, Color32)> {
+        if !self.race.has_started() {
+            let what = if narrow { "type to begin" } else { "start typing to begin" };
+            return self.net.is_none().then(|| (format!("{}  {}  ·  {what}", self.mode.glyph(), self.mode.label()), pal.text_dim.color()));
+        }
+        if self.race.is_finished() {
+            return None;
+        }
+        let text = match (self.caps.is_on(), self.race.is_blocked()) {
+            (true, true) if !narrow => "Caps Lock is on. Turn it off, then fix the red letters",
+            (true, _) => "Caps Lock is on",
+            (false, true) if narrow => "Fix the red letters",
+            (false, true) => "Too many mistakes. Backspace over the red letters",
+            (false, false) => return None,
+        };
+        Some((format!("{}  {text}", icon::WARNING), pal.error.color()))
     }
 }
 

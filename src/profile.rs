@@ -91,6 +91,16 @@ impl BadgeKind {
             Self::Winner => "Win 10 multiplayer races.",
         }
     }
+
+    pub fn earned(self, records: &[RaceRecord]) -> bool {
+        match self {
+            Self::Century => records.iter().any(|r| r.wpm >= 100.0 && !GameMode::from_id(&r.mode).is_some_and(|m| m.is_training())),
+            Self::Flawless => records.iter().any(|r| r.accuracy >= 0.9999),
+            Self::Marathon => records.len() >= 100,
+            Self::Streak => longest_streak(records) >= 7,
+            Self::Winner => records.iter().filter(|r| matches!(r.place, Some((1, n)) if n > 1)).count() >= 10,
+        }
+    }
 }
 
 /// Points for one race: words typed, weighted by speed (words × wpm / 60).
@@ -172,14 +182,6 @@ impl Profile {
                 timestamp: r.timestamp,
             })
             .collect();
-        let best = counted.iter().map(|r| r.wpm).fold(0.0, f64::max);
-        let earned = |k: BadgeKind| match k {
-            BadgeKind::Century => best >= 100.0,
-            BadgeKind::Flawless => records.iter().any(|r| r.accuracy >= 0.9999),
-            BadgeKind::Marathon => records.len() >= 100,
-            BadgeKind::Streak => longest_streak(records) >= 7,
-            BadgeKind::Winner => records.iter().filter(|r| matches!(r.place, Some((1, n)) if n > 1)).count() >= 10,
-        };
         Profile {
             name: name.to_string(),
             since: records.iter().map(|r| r.timestamp).min(),
@@ -188,7 +190,7 @@ impl Profile {
             overall: mode_stats("all", &counted),
             modes,
             recent,
-            badges: BadgeKind::ALL.into_iter().map(|kind| Badge { kind, earned: earned(kind) }).collect(),
+            badges: BadgeKind::ALL.into_iter().map(|kind| Badge { kind, earned: kind.earned(records) }).collect(),
         }
     }
 

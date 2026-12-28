@@ -89,7 +89,7 @@ impl History {
 
     /// Experience: roughly the number of correct characters ever typed.
     pub fn xp(&self) -> f64 {
-        self.records.iter().map(|r| r.wpm * r.seconds / 12.0).sum()
+        xp_of(&self.records)
     }
 
     /// (level, progress to the next level 0..1)
@@ -107,6 +107,11 @@ impl History {
     pub fn of_mode<'a>(&'a self, mode: &'a str) -> impl Iterator<Item = &'a RaceRecord> + 'a {
         self.records.iter().filter(move |r| r.mode == mode)
     }
+}
+
+/// Experience from these races.
+pub fn xp_of(records: &[RaceRecord]) -> f64 {
+    records.iter().map(|r| r.wpm * r.seconds / 12.0).sum()
 }
 
 /// (level, progress to the next level 0..1) for an amount of experience.

@@ -18,7 +18,7 @@ const ALL: &[&str] = &[
     "squad", "squad-home", "squad-play", "custom", "custom-settings", "custom-results", "custom-details",
     "casual", "casual-solo", "casual-leave", "casual-home", "casual-results",
     "home-streak", "home-done", "home-keep", "home-new", "results-goal", "settings-goals",
-    "ghost", "race-blocked", "race-caps", "race-sprint",
+    "ghost", "race-blocked", "race-caps", "race-sprint", "results-best", "results-ghost",
 ];
 
 /// Frames to run before the picture, at 60 per second: enough for the

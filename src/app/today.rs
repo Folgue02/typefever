@@ -23,7 +23,9 @@ impl TypeFever {
         ui.scope(|ui| {
             ui.multiply_opacity(t);
             let mut job = LayoutJob::default();
-            let font = |color| egui::TextFormat { font_id: FontId::proportional(size::LABEL), color, ..Default::default() };
+            // The side column is a little tight for the larger size.
+            let text = if ui.available_width() < 380.0 { size::BODY } else { size::LABEL };
+            let font = |color| egui::TextFormat { font_id: FontId::proportional(text), color, ..Default::default() };
             job.append(icon::CHECK_CIRCLE, 0.0, font(pal.accent.color()));
             job.append(&format!("  Daily goal done · {}", streak_label(streak)), 0.0, font(pal.text.color()));
             let galley = ui.painter().layout_job(job);
