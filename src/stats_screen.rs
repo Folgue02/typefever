@@ -788,7 +788,7 @@ fn badges(ui: &mut egui::Ui, pal: &Palette, p: &Profile) {
     });
 }
 
-fn badge_glyph(k: BadgeKind) -> &'static str {
+pub fn badge_glyph(k: BadgeKind) -> &'static str {
     match k {
         BadgeKind::Century => icon::DIAMOND,
         BadgeKind::Flawless => icon::SHIELD_CHECK,

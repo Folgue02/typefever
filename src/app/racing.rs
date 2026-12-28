@@ -1,7 +1,6 @@
 //! Racing and results, solo or online.
 
 use super::*;
-use crate::widgets::GlassFrame;
 
 impl TypeFever {
     pub(super) fn random_passage(&mut self) -> usize {
@@ -295,7 +294,7 @@ impl TypeFever {
             if let Some(last) = self.history.records.last() {
                 timestamp = timestamp.max(last.timestamp + 1);
             }
-            self.history.push(RaceRecord {
+            let record = RaceRecord {
                 timestamp,
                 passage: self.passage,
                 wpm: result.wpm,
@@ -304,7 +303,13 @@ impl TypeFever {
                 mode: if in_round { crate::history::MATCH_MODE.into() } else { self.mode.id().to_string() },
                 place,
                 keys: self.race.key_counts(),
+            };
+            let ghost = self.ghost.as_ref().filter(|_| self.net.is_none()).map(|g| match g.replay.time_limit {
+                Some(_) => Gap::Wpm(result.wpm - g.replay.wpm),
+                None => Gap::Seconds(g.replay.seconds - result.seconds),
             });
+            let recap = Recap::new(&self.history.records, &record, ghost);
+            self.history.push(record);
             if let Some(net) = self.net.as_mut().filter(|_| !in_round) {
                 net.unsettled = Some((now, timestamp));
             }
@@ -329,7 +334,6 @@ impl TypeFever {
                 self.replays.save(&replay, &self.history);
                 self.results_replay = self.replays.has(timestamp).then_some(timestamp);
             }
-            self.results_focus = 0;
             // Custom matches: all rounds once it's over, else the round just raced.
             let view = match &self.custom_match {
                 Some(m) if !m.is_over() && self.net.as_ref().is_some_and(|n| n.round.is_some()) => self.net.as_ref().and_then(|n| n.round.as_ref()).map_or(0, |r| r.round as usize),
@@ -337,7 +341,7 @@ impl TypeFever {
                 _ => self.net.as_ref().and_then(|n| n.set.as_ref()).map_or(0, |s| s.round as usize),
             };
             self.results_view = ResultsView { view, player: Some(self.online.me()), details: None };
-            self.ui_sound(UiSound::Select, 1.12);
+            self.celebrate(recap, now);
             self.navigate(Screen::Results(result), Vec2::Y, now);
         }
     }
@@ -350,7 +354,7 @@ impl TypeFever {
             g.head.seek(&g.replay, ghost_t);
         }
         let race = &self.race;
-        ui.add_space(24.0);
+        ui.add_space(16.0);
 
         let progress = ui.ctx().animate_value_with_time(egui::Id::unique("progress"), race.progress_at(now), 0.15);
         let timed = race.time_limit().is_some();
@@ -452,48 +456,27 @@ impl TypeFever {
             ui.add_space(12.0);
         }
 
-        self.typing_notice(ui, &pal);
-        ui.add_space(4.0);
+        self.race_strip(ui, &pal, now);
+        ui.add_space(6.0);
         const FLASH: f64 = 0.3;
         let flash = (1.0 - (now - self.last_error_at) / FLASH).clamp(0.0, 1.0) as f32;
         if flash > 0.0 {
             ui.ctx().request_repaint();
         }
-        self.passage_card(ui, &pal, race, now, flash);
-
-        ui.add_space(24.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 40.0;
-            if look.live_stats {
-                // With racer rows, wpm sits at the end of your row instead.
-                if !look.progress_bar {
-                    widgets::big_stat(ui, &pal, "wpm", &format!("{:.0}", race.wpm(now)), pal.accent.color());
-                }
-                widgets::big_stat(ui, &pal, "accuracy", &format!("{:.0}%", race.accuracy() * 100.0), pal.text.color());
-            } else if !timed {
-                return;
-            }
-            // Timed modes keep their clock even with live stats off.
-            match race.remaining(now) {
-                Some(left) => widgets::big_stat(ui, &pal, "time left", &format_time(left.ceil()), pal.text.color()),
-                None => widgets::big_stat(ui, &pal, "time", &format_time(race.elapsed(now)), pal.text.color()),
-            }
-        });
+        // The text gets what's left once the key hints have their place, so
+        // they never fall off the window.
+        const HINT_GAP: f32 = 14.0;
+        let hints_h = if ui.available_width() < 520.0 { 52.0 } else { 26.0 };
+        let room = ui.available_height() - HINT_GAP - hints_h;
+        self.passage_card(ui, &pal, race, now, flash, room);
 
         let countdown = self.net.as_ref().map(|n| n.go_at - now);
-        if let Some(left) = countdown {
-            if left > -0.7 {
-                paint_countdown(ui.ctx(), &pal, left);
-            }
-        } else if !race.has_started() {
-            ui.add_space(12.0);
-            ui.label(
-                egui::RichText::new(format!("{}  {}  ·  start typing to begin", self.mode.glyph(), self.mode.label()))
-                    .color(pal.text_dim.color())
-                    .size(size::BODY),
-            );
+        if let Some(left) = countdown
+            && left > -0.7
+        {
+            paint_countdown(ui.ctx(), &pal, left);
         }
-        ui.add_space(24.0);
+        ui.add_space(HINT_GAP);
         let leads_round = self.online.is_host() && self.net.as_ref().is_some_and(|n| n.round.is_some());
         let casual_round = self.net.as_ref().is_some_and(|n| n.set.is_some());
         let hints: &[(&str, &str)] = if leads_round {
@@ -510,96 +493,6 @@ impl TypeFever {
             &[("tab", "new text"), ("esc", "home")]
         };
         key_hints(ui, &pal, hints);
-    }
-
-    pub(super) fn results_screen(&mut self, ui: &mut egui::Ui, now: f64) {
-        if self.custom_results_shown() {
-            self.custom_results(ui, now);
-            return;
-        }
-        if self.standings_shown() {
-            self.standings_results(ui, now);
-            return;
-        }
-        // Solo results.
-        let pal = self.pal().clone();
-        let Screen::Results(result) = &self.screen else { return };
-        let text = pal.text.color();
-        let mut action = None;
-        let mode = self.mode;
-        let focus = self.results_focus;
-        let (xp_before, xp_after) = self.results_xp;
-        let since = now - self.screen_since;
-        ui.add_space(12.0);
-        let mut go_home = false;
-        if breadcrumbs(ui, &pal, &[(icon::HOUSE, "Home"), (icon::FLAG_CHECKERED, "Results")], "home") == Some(0) {
-            go_home = true;
-        }
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            widgets::chip(ui, &pal, mode.glyph(), mode.label());
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 40.0;
-                widgets::big_stat(ui, &pal, "wpm", &format!("{:.0}", result.wpm), pal.accent.color());
-                widgets::big_stat(ui, &pal, "accuracy", &format!("{:.1}%", result.accuracy * 100.0), text);
-                widgets::big_stat(ui, &pal, "time", &format_time(result.seconds), text);
-                widgets::big_stat(ui, &pal, "errors", &result.errors.to_string(), text);
-            });
-
-            ui.add_space(16.0);
-            let unlock = (since / RESULTS_LOCK).clamp(0.0, 1.0) as f32;
-            ui.horizontal_wrapped(|ui| {
-                if unlock < 1.0 {
-                    ui.multiply_opacity(0.35 + 0.4 * unlock);
-                    ui.disable();
-                }
-                let buttons = [
-                    (icon::FLAG_CHECKERED, "Next race", "enter"),
-                    (icon::ARROW_COUNTER_CLOCKWISE, "Retry text", "r"),
-                    (icon::PLAY, "Watch replay", "w"),
-                ];
-                for (i, (glyph, label, key)) in buttons.into_iter().enumerate() {
-                    let resp = action_button(ui, &pal, glyph, label, key, i == 0);
-                    let ft = ui.ctx().animate_bool_with_time(egui::Id::unique(("results_focus", i)), i == focus && unlock >= 1.0, 0.12);
-                    widgets::focus_ring(ui.painter(), resp.rect, 11.0, ft, &pal);
-                    if resp.clicked() {
-                        action = Some(i);
-                    }
-                }
-            });
-            ui.add_space(6.0);
-            key_hints(ui, &pal, &[("h l", "choose"), ("r", "retry"), ("w", "replay")]);
-
-            // Your numbers first, the reward after.
-            ui.add_space(20.0);
-            let t = if self.settings.reduce_motion { 1.0 } else { ease_out(((since - 0.3) / (XP_ANIM - 0.3)) as f32) };
-            level_card(ui, &pal, xp_before, xp_after, t);
-            self.daily_goal_done(ui, &pal, since);
-
-            ui.add_space(20.0);
-            widgets::section_label(ui, &pal, icon::CHART_LINE_UP, "speed over this race");
-            let points: PlotPoints = result.samples.iter().map(|s| [s.t, s.wpm]).collect();
-            widgets::chart(ui, &pal, "race_plot", points, "seconds");
-
-            ui.add_space(20.0);
-            widgets::section_label(ui, &pal, icon::TARGET, "most missed keys");
-            let mut missed: Vec<_> = result.missed.iter().collect();
-            missed.sort_by(|a, b| b.1.cmp(a.1));
-            ui.horizontal_wrapped(|ui| {
-                if missed.is_empty() {
-                    ui.label(egui::RichText::new(format!("{}  none, flawless!", icon::SPARKLE)).color(pal.text_dim.color()));
-                }
-                for (c, n) in missed.into_iter().take(8) {
-                    let key = if *c == ' ' { "space".to_string() } else { c.to_string() };
-                    widgets::chip(ui, &pal, "", &format!("{key}  ×{n}"));
-                }
-            });
-        });
-        if go_home {
-            self.go_home(now);
-        } else if let Some(i) = action {
-            self.results_action(i, now);
-        }
     }
 }
 
@@ -698,98 +591,6 @@ pub(super) fn paint_countdown(ctx: &egui::Context, pal: &Palette, left: f64) {
     painter.rect_filled(disc, 75.0 * pop, pal.card.alpha(0.92 * alpha));
     painter.rect_stroke(disc, 75.0 * pop, Stroke::new(2.0, pal.accent.alpha(0.7 * alpha)), StrokeKind::Inside);
     painter.text(center, Align2::CENTER_CENTER, text, FontId::proportional(64.0 * pop), pal.accent.alpha(alpha));
-}
-
-/// Level and XP bar at the top of the results screen. The bar fills from the
-/// experience before the race to after it as `t` goes 0..1, rolling over on a
-/// level up.
-pub(super) fn level_card(ui: &mut egui::Ui, pal: &Palette, before: f64, after: f64, t: f32) {
-    use crate::history::{level_of, xp_for_level};
-    let shown = before + (after - before) * t as f64;
-    let (level, frac) = level_of(shown);
-    let (start_level, _) = level_of(before);
-    let leveled = level > start_level;
-    let gained = (after - before).round().max(0.0);
-    widgets::card(pal).inner_margin(Margin::symmetric(20, 16)).show_glass(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            // Level badge
-            let (badge, _) = ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
-            let pop = if leveled { 1.0 + 0.08 * (1.0 - t) } else { 1.0 };
-            let b = Rect::from_center_size(badge.center(), badge.size() * pop);
-            ui.painter().rect_filled(b, 14.0, pal.accent.alpha(if leveled { 0.35 } else { 0.18 }));
-            ui.painter().text(b.center(), Align2::CENTER_CENTER, level.to_string(), FontId::proportional(size::TITLE), pal.text.color());
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    let title = if leveled { format!("{}  Level up! Level {level}", icon::ARROW_FAT_UP) } else { format!("Level {level}") };
-                    ui.label(egui::RichText::new(title).size(size::HEADING).strong().color(if leveled { pal.accent.color() } else { pal.text.color() }));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("+{:.0} XP", gained * t as f64))
-                                .size(size::HEADING)
-                                .strong()
-                                .color(pal.accent.color()),
-                        );
-                    });
-                });
-                ui.add_space(8.0);
-                let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 14.0), Sense::hover());
-                let painter = ui.painter();
-                let radius = 4.0;
-                // Paints the part of the rounded track between fractions a..b, so
-                // only the track's own ends are rounded and segments butt cleanly.
-                let segment = |a: f32, b: f32, color: Color32| {
-                    if b > a {
-                        let clip = Rect::from_x_y_ranges(bar.left() + bar.width() * a..=bar.left() + bar.width() * b, bar.y_range());
-                        painter.with_clip_rect(clip).rect_filled(bar, radius, color);
-                    }
-                };
-                painter.rect_filled(bar, radius, pal.text.alpha(0.07));
-                // XP you had before the race (none if this race leveled you up).
-                let base = if level == start_level { level_of(before).1 } else { 0.0 };
-                let (end_level, end_frac) = level_of(after);
-                let target = if end_level == level { end_frac } else { 1.0 };
-                // Where this race lands, faintly, so you see the goal while it fills.
-                segment(base, target, pal.accent.alpha(0.18));
-                // What you had: neutral. What this race added: accent.
-                segment(0.0, base, pal.text.alpha(0.75));
-                segment(base, frac, pal.accent.color());
-                // Bright leading edge while it fills.
-                if t < 1.0 && frac > base {
-                    let x = bar.left() + bar.width() * frac;
-                    painter.rect_filled(Rect::from_x_y_ranges(x - 2.0..=x, bar.y_range()), 0.0, pal.text.color().gamma_multiply(0.9));
-                }
-                // Notch where the old XP ends.
-                if base > 0.0 && base < 1.0 {
-                    let x = bar.left() + bar.width() * base;
-                    painter.rect_filled(Rect::from_x_y_ranges(x - 1.0..=x + 1.0, bar.y_range()), 0.0, pal.background.color());
-                }
-                ui.add_space(6.0);
-                let need = xp_for_level(level);
-                let had_xp = base as f64 * need;
-                ui.horizontal(|ui| {
-                    let legend = |ui: &mut egui::Ui, color: Color32, text: String| {
-                        let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 10.0), Sense::hover());
-                        ui.painter().rect_filled(r, 2.0, color);
-                        ui.label(egui::RichText::new(text).size(size::CAPTION).color(pal.text_dim.color()));
-                        ui.add_space(10.0);
-                    };
-                    if base > 0.0 {
-                        legend(ui, pal.text.alpha(0.75), format!("{had_xp:.0} earned"));
-                    }
-                    legend(ui, pal.accent.color(), format!("+{:.0} this race", gained * t as f64));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("{:.0} / {:.0} XP to level {}", frac as f64 * need, need, level + 1))
-                                .size(size::CAPTION)
-                                .color(pal.text_dim.color()),
-                        );
-                    });
-                });
-            });
-        });
-    });
 }
 
 /// `n` common words in random order, never the same word twice in a row.

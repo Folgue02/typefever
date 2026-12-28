@@ -33,6 +33,12 @@ pub enum UiSound {
     ChatSend,
     /// Someone else's chat message arrived: a low two-note chime.
     ChatReceive,
+    /// A new best, or a beaten ghost: a warm rising fifth.
+    Best,
+    /// The XP bar reached a new level: higher and longer.
+    LevelUp,
+    /// A badge: a small bell.
+    Badge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -58,7 +64,7 @@ impl Sfx {
                 .ok()
         };
         let mut sounds = HashMap::new();
-        for s in [UiSound::Move, UiSound::Select, UiSound::Back, UiSound::Adjust, UiSound::Hover, UiSound::ChatSend, UiSound::ChatReceive] {
+        for s in [UiSound::Move, UiSound::Select, UiSound::Back, UiSound::Adjust, UiSound::Hover, UiSound::ChatSend, UiSound::ChatReceive, UiSound::Best, UiSound::LevelUp, UiSound::Badge] {
             sounds.insert(Key::Ui(s), synth(&ui_voice(s)));
         }
         for s in ErrorSound::ALL {
@@ -161,6 +167,44 @@ fn ui_voice(s: UiSound) -> Voice {
             room: 0.35,
             gain: 0.17,
             second: Some((0.085, 0.75, 0.9)),
+        },
+        // The three rewards share a family: two rising notes, still soft, a
+        // little longer and brighter than anything in the menus.
+        UiSound::Best => Voice {
+            partials: &[Partial(261.6, 1.0, 0.22), Partial(392.0, 0.4, 0.18), Partial(523.3, 0.22, 0.12), Partial(784.9, 0.06, 0.06)],
+            pitch_from: 0.96,
+            pitch_glide: 0.02,
+            noise: 0.01,
+            attack: 0.006,
+            length: 0.8,
+            lowpass: 2400.0,
+            room: 0.45,
+            gain: 0.24,
+            second: Some((0.13, 1.5, 0.9)),
+        },
+        UiSound::LevelUp => Voice {
+            partials: &[Partial(329.6, 1.0, 0.24), Partial(493.9, 0.45, 0.2), Partial(659.3, 0.25, 0.14), Partial(988.9, 0.07, 0.07)],
+            pitch_from: 0.94,
+            pitch_glide: 0.03,
+            noise: 0.008,
+            attack: 0.008,
+            length: 0.9,
+            lowpass: 2600.0,
+            room: 0.5,
+            gain: 0.22,
+            second: Some((0.11, 1.335, 1.0)),
+        },
+        UiSound::Badge => Voice {
+            partials: &[Partial(587.3, 1.0, 0.2), Partial(1174.7, 0.22, 0.09), Partial(293.7, 0.3, 0.18)],
+            pitch_from: 1.02,
+            pitch_glide: 0.01,
+            noise: 0.008,
+            attack: 0.004,
+            length: 0.6,
+            lowpass: 2600.0,
+            room: 0.45,
+            gain: 0.17,
+            second: Some((0.09, 1.26, 0.8)),
         },
         // A soft, low "tok", like a felt-covered key.
         UiSound::Move => Voice {

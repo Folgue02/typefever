@@ -246,7 +246,9 @@ pub(super) fn page_with_bar(ui: &mut egui::Ui, pal: &Palette, bar: &Bar, body: i
 fn quiet_button(ui: &mut egui::Ui, pal: &Palette, glyph: &str, label: &str, key: &str, danger: bool) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(size::BODY + 1.0), pal.text_dim.color());
     let key_w = if key.is_empty() { 0.0 } else { widgets::keycaps_width(ui.painter(), key, pal) + 10.0 };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + key_w + 44.0, size::ROW_SMALL), Sense::click());
+    // Icon-only buttons need no gap after a name.
+    let pad = if label.is_empty() { 32.0 } else { 44.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + key_w + pad, size::ROW_SMALL), Sense::click());
     let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
     let painter = ui.painter();
     if danger {
@@ -269,16 +271,26 @@ fn action_bar(ui: &mut egui::Ui, pal: &Palette, bar: &Bar) -> Option<BarHit> {
     let mut hit = None;
     let rect = ui.max_rect();
     let narrow = rect.width() < size::NARROW;
+    // Barely room for icons: names move to tooltips.
+    let tiny = rect.width() < 520.0;
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         if let Some((glyph, label, key)) = bar.back {
             let danger = glyph == icon::SIGN_OUT;
-            if quiet_button(ui, pal, glyph, label, key, danger).clicked() {
+            let mut button = quiet_button(ui, pal, glyph, if tiny { "" } else { label }, key, danger);
+            if tiny {
+                button = button.on_hover_text(label);
+            }
+            if button.clicked() {
                 hit = Some(BarHit::Back);
             }
         }
         for (i, (glyph, label, key)) in bar.secondary.iter().enumerate() {
-            if quiet_button(ui, pal, glyph, if narrow { "" } else { label }, key, false).clicked() {
+            let mut button = quiet_button(ui, pal, glyph, if narrow { "" } else { label }, key, false);
+            if narrow {
+                button = button.on_hover_text(*label);
+            }
+            if button.clicked() {
                 hit = Some(BarHit::Secondary(i));
             }
         }

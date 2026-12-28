@@ -14,6 +14,7 @@ pub mod online;
 pub mod profile;
 pub mod race;
 pub mod ranking;
+pub mod recap;
 pub mod replay;
 pub mod settings;
 pub mod settings_screen;

@@ -22,6 +22,7 @@ use crate::online::{self, Event, Finish, Msg, Online, Visibility};
 use crate::profile::Profile;
 use crate::race::{Keystroke, Race, RaceResult, Sample};
 use crate::ranking::{ordinal, rank, Standing};
+use crate::recap::{Gap, Recap};
 use crate::replay::{Playhead, Replay, ReplayStore};
 use crate::settings::{CaretStyle, FontSettings, Palette, Settings};
 use crate::settings_screen::SettingsScreen;
@@ -41,6 +42,7 @@ mod passage;
 mod play;
 mod racing;
 mod replay_view;
+mod results;
 mod squad;
 mod stats_page;
 mod today;
@@ -68,7 +70,6 @@ const SLIDE: f32 = 48.0;
 const RESULTS_LOCK: f64 = 1.0;
 /// Length of the XP bar filling up on the results screen.
 const XP_ANIM: f64 = 1.6;
-const RESULT_ACTIONS: usize = 3;
 
 #[derive(Clone)]
 enum Screen {
@@ -129,7 +130,10 @@ pub struct TypeFever {
     /// Experience before and after the race shown on the results screen.
     results_xp: (f64, f64),
     /// Focused button on the results screen (see `results_action`).
-    results_focus: usize,
+    /// What the last race meant, for its results.
+    recap: Recap,
+    /// Sounds the results still have to play, and when.
+    fanfare: Vec<(f64, UiSound)>,
     /// Mode of the current / last race.
     mode: GameMode,
     /// Text of the current race, kept for "retry".
@@ -326,7 +330,8 @@ impl TypeFever {
             play_selected: 0,
             play_dir: 1.0,
             results_xp,
-            results_focus: 0,
+            recap: Recap::default(),
+            fanfare: Vec::new(),
             play_page_since: 0.0,
             mode: GameMode::Classic,
             menu_selected: 0,
@@ -627,12 +632,8 @@ impl TypeFever {
                 // like Esc everywhere; the lock above covers a last stray one.
                 Screen::Results(_) if self.custom_results_shown() || self.standings_shown() => self.online_results_nav(n, now),
                 Screen::Results(_) => match n {
-                    Nav::Left | Nav::Right => {
-                        let step = if n == Nav::Right { 1 } else { RESULT_ACTIONS - 1 };
-                        self.results_focus = (self.results_focus + step) % RESULT_ACTIONS;
-                        self.ui_sound(UiSound::Move, 1.0);
-                    }
-                    Nav::Activate => self.results_action(self.results_focus, now),
+                    Nav::Activate => self.results_action(0, now),
+                    Nav::Shortcut(egui::Key::G, _) if self.net.is_none() => self.race_own_ghost(now),
                     Nav::Shortcut(egui::Key::E, _) if self.in_custom_match() && self.online.is_host() => self.results_action(1, now),
                     Nav::Shortcut(egui::Key::R, _) if self.in_custom_match() && self.custom_match.as_ref().is_some_and(|m| !m.is_over()) => {}
                     Nav::Shortcut(egui::Key::R, _) if !self.is_casual() => self.results_action(1, now),
@@ -751,6 +752,10 @@ impl eframe::App for TypeFever {
         self.sync_settings(&ctx, now, closing);
         self.net_poll(&ctx, now);
         let settings_nav = self.handle_input(&ctx, now);
+        self.play_fanfare(now);
+        if !self.fanfare.is_empty() {
+            ctx.request_repaint();
+        }
         self.paint_background(&ctx, dt);
 
         egui::Panel::top("top_bar")
