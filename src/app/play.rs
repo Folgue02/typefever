@@ -145,7 +145,7 @@ impl TypeFever {
         let racers = self.online.members().iter().filter(|m| !m.busy).count();
         let squad = self.in_squad().then_some((self.online.is_host(), leader_name.as_str(), racers));
         let closed = |e: Entry| match e {
-            Entry::Daily => self.daily_block(),
+            Entry::Daily => self.server_block(),
             _ => e.locked().map(String::from),
         };
         let mut hovered = None;

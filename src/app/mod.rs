@@ -31,6 +31,7 @@ use crate::sound::{Sfx, UiSound};
 use crate::stats_screen::StatsScreen;
 use crate::widgets::{self, ease_in, ease_out, key_badge, paint_icon, size};
 
+mod account;
 mod banner;
 mod casual_lobby;
 mod custom_match;
@@ -38,6 +39,7 @@ mod daily_page;
 mod dev;
 mod home;
 mod kit;
+mod leave;
 mod net;
 mod online_results;
 mod passage;
@@ -174,6 +176,12 @@ pub struct TypeFever {
     daily_sel: usize,
     /// The run on it you asked to watch, until its replay arrives.
     daily_watch: Option<String>,
+    /// Your account on the server.
+    account: account::Account,
+    /// `settings.use_server` as last acted on.
+    server_used: bool,
+    /// A test screen: never talks to the server.
+    test_screen: bool,
     /// The online race being run, or just finished.
     net: Option<NetRace>,
     /// Steam avatars by player id, and when each was last asked for.
@@ -272,7 +280,7 @@ impl TypeFever {
             Some("race") => Screen::Racing,
             Some("play" | "modes" | "multiplayer") => Screen::Play,
             Some("stats" | "compare" | "stats-race" | "stats-new") => Screen::Stats,
-            Some("settings" | "settings-goals") => Screen::Settings,
+            Some("settings" | "settings-goals" | "settings-privacy" | "settings-delete") => Screen::Settings,
             Some("lobby" | "invite" | "casual" | "casual-solo" | "casual-leave") => Screen::Lobby,
             Some("squad" | "squad-home" | "home-friends") => Screen::Home,
             Some("squad-play" | "squad-multiplayer" | "solo-squad-menu") => Screen::Play,
@@ -310,7 +318,7 @@ impl TypeFever {
             None => Online::start(),
         };
         // Test screens never upload anything.
-        let backend = if dev_screen.is_some() { Backend::default() } else { Backend::start(online.me()) };
+        let backend = if dev_screen.is_some() || !settings.use_server { Backend::default() } else { Backend::start(online.me()) };
         let username = online.my_name().unwrap_or(username);
         let results_xp = if matches!(dev_screen.as_deref(), Some("results" | "results-goal")) {
             let xp = history.xp();
@@ -366,6 +374,9 @@ impl TypeFever {
             challenge: Default::default(),
             daily_sel: 0,
             daily_watch: None,
+            account: Default::default(),
+            server_used: settings.use_server,
+            test_screen: dev_screen.is_some(),
             net: None,
             avatars: HashMap::new(),
             avatar_asked: HashMap::new(),
@@ -423,6 +434,7 @@ impl TypeFever {
     fn navigate(&mut self, to: Screen, dir: Vec2, now: f64) {
         if matches!(to, Screen::Settings) {
             self.settings_screen.on_open();
+            self.refresh_account();
         }
         // Coming back from a replay keeps the page as it was.
         if matches!(to, Screen::Stats) && !matches!(self.screen, Screen::Replay) {
@@ -444,98 +456,6 @@ impl TypeFever {
         self.enter_dir = dir;
         self.screen_since = now;
         self.transition = None;
-    }
-
-    /// Press-twice confirmation for leaving and quitting: the first press shows
-    /// `prompt`, a second press of the same action within 2.5 s returns true.
-    pub(super) fn confirm(&mut self, what: &'static str, prompt: &str, now: f64) -> bool {
-        if self.armed.is_some_and(|(w, t)| w == what && now - t < CONFIRM_SECS) {
-            self.armed = None;
-            return true;
-        }
-        self.armed = Some((what, now));
-        self.ui_sound(UiSound::Back, 0.9);
-        self.toast(prompt, now);
-        false
-    }
-
-    /// Leave the lobby or squad you're in: asks first, in a dialog.
-    pub(super) fn ask_leave_lobby(&mut self, _now: f64) {
-        let what = if self.in_custom_match() {
-            "the match and the squad"
-        } else if self.is_casual() {
-            "the lobby"
-        } else {
-            "the squad"
-        };
-        self.ui_sound(UiSound::Select, 0.9);
-        self.leave_dialog = Some(what);
-    }
-
-    /// The dialog said yes.
-    fn leave_now(&mut self, now: f64) {
-        self.leave_dialog = None;
-        self.squad_open = false;
-        self.custom_match = None;
-        self.round_over_at = None;
-        self.leave_lobby(now);
-    }
-
-    /// Keys while the leave dialog is open: enter or y leaves, esc or n stays.
-    fn leave_dialog_nav(&mut self, n: Nav, now: f64) {
-        match n {
-            Nav::Activate | Nav::Shortcut(egui::Key::Y, _) => self.leave_now(now),
-            Nav::Back | Nav::Shortcut(egui::Key::N, _) => {
-                self.leave_dialog = None;
-                self.ui_sound(UiSound::Back, 1.0);
-            }
-            _ => {}
-        }
-    }
-
-    fn leave_dialog_ui(&mut self, ctx: &egui::Context, now: f64) {
-        let Some(what) = self.leave_dialog else { return };
-        let pal = self.pal().clone();
-        let choice = std::cell::Cell::new(None);
-        let title = format!("Leave {what}?");
-        let closed = dialog(ctx, &pal, "leave", icon::SIGN_OUT, &title, 460.0, |ui| {
-            let line = if self.is_casual() {
-                "You can find a casual lobby again from Multiplayer."
-            } else {
-                "To race with them again, someone has to invite you back."
-            };
-            ui.label(egui::RichText::new(line).size(size::BODY).color(pal.text_dim.color()));
-        }, |ui| {
-            ui.add_space(14.0);
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if action_button(ui, &pal, icon::SIGN_OUT, "Leave", "enter", true).clicked() {
-                        choice.set(Some(true));
-                    }
-                    if action_button(ui, &pal, icon::X, "Stay", "esc", false).clicked() {
-                        choice.set(Some(false));
-                    }
-                });
-            });
-        });
-        match choice.get() {
-            Some(true) => self.leave_now(now),
-            Some(false) => {
-                self.leave_dialog = None;
-                self.ui_sound(UiSound::Back, 1.0);
-            }
-            None if closed => self.leave_dialog = None,
-            None => {}
-        }
-    }
-
-    /// Quit the game; asks first while you're in a lobby or racing online.
-    pub(super) fn ask_quit(&mut self, ctx: &egui::Context, now: f64) {
-        let busy = self.online.in_lobby() || self.racing_now();
-        if !busy || self.confirm("quit", "Press again to quit typefever.", now) {
-            self.ui_sound(UiSound::Back, 1.0);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
     }
 
     fn go_home(&mut self, now: f64) {
@@ -576,6 +496,11 @@ impl TypeFever {
     }
 
     fn handle_input(&mut self, ctx: &egui::Context, now: f64) -> Vec<Nav> {
+        // Typing the word: no shortcut may get in between.
+        if self.account.deleting.is_some() {
+            self.delete_input(ctx, now);
+            return Vec::new();
+        }
         // Global shortcuts.
         let (open_settings, open_lobby, quit, zoom) = ctx.input_mut(|i| {
             let cmd = egui::Modifiers::COMMAND;
@@ -768,6 +693,7 @@ impl eframe::App for TypeFever {
                 self.set_screen(tr.to, tr.dir, now);
             }
         self.sync_settings(&ctx, now, closing);
+        self.sync_server();
         self.net_poll(&ctx, now);
         let settings_nav = self.handle_input(&ctx, now);
         self.play_fanfare(now);
@@ -818,9 +744,13 @@ impl eframe::App for TypeFever {
                             self.go_home(now);
                         }
                         ui.add_space(20.0);
+                        self.settings_screen.account = self.account_view();
                         let out = self.settings_screen.ui(ui, &mut self.settings, &self.font_library, &settings_nav);
                         for s in out.sounds {
                             self.ui_sound(s, 1.0);
+                        }
+                        if let Some(act) = out.account {
+                            self.account_act(act, now);
                         }
                         if out.preview_error {
                             let s = &self.settings.sound;
@@ -843,6 +773,7 @@ impl eframe::App for TypeFever {
             self.squad_dialogs(&ctx, now);
         }
         self.leave_dialog_ui(&ctx, now);
+        self.delete_dialog(&ctx, now);
         self.paint_toast(&ctx, now);
 
         // Typing and transitions need every frame; the slow background alone

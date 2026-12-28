@@ -12,10 +12,32 @@ pub struct Reply {
     pub body: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Patch,
+    Delete,
+}
+
+/// One request.
+pub struct Call<'a> {
+    pub method: Method,
+    pub path: &'a str,
+    pub body: Option<&'a str>,
+    /// The answer may be large, and slow to come.
+    pub large: bool,
+}
+
+impl<'a> Call<'a> {
+    fn post(path: &'a str, body: &'a str) -> Self {
+        Self { method: Method::Post, path, body: Some(body), large: false }
+    }
+}
+
 pub trait Transport {
     /// Err only when no answer came back; any status is an answer.
-    /// A body makes it a POST; without one it's a GET.
-    fn send(&self, path: &str, token: Option<&str>, body: Option<&str>) -> Result<Reply, String>;
+    fn send(&self, call: &Call, token: Option<&str>) -> Result<Reply, String>;
 }
 
 #[derive(Debug, PartialEq)]
@@ -121,15 +143,19 @@ impl<T: Transport> Client<T> {
     }
 
     fn answer(&mut self, ask: Ask, since: u64) -> Step {
-        let Some((path, body)) = ask.request() else {
+        let Some((method, path, body)) = ask.request() else {
             return Step::Answered(ask, Err(NoAnswer::Refused("INVALID_ID".into())));
         };
-        let result = match self.transport.send(&path, self.token.as_deref(), body.as_deref()) {
+        let result = match self.transport.send(&Call { method, path: &path, body: body.as_deref(), large: ask == Ask::Export }, self.token.as_deref()) {
             Err(_) => Err(NoAnswer::Offline),
             Ok(r) => match r.status {
                 200..300 => {
                     self.token_proven = true;
-                    ask.read(&r.body).ok_or(NoAnswer::Offline)
+                    let answer = ask.read(&r.body).ok_or(NoAnswer::Offline);
+                    if ask == Ask::DeleteAccount && answer.is_ok() {
+                        self.forget_account();
+                    }
+                    answer
                 }
                 401 => {
                     self.token = None;
@@ -147,9 +173,18 @@ impl<T: Transport> Client<T> {
         Step::Answered(ask, result)
     }
 
+    /// The account is gone. Anything still sent would sign in again and make
+    /// a new one, so nothing is: what was waiting is dropped, unanswered.
+    fn forget_account(&mut self) {
+        self.token = None;
+        self.ticket = None;
+        self.asks.clear();
+        self.queue.clear(self.steam_id);
+    }
+
     fn sign_in(&mut self, ticket: &str) -> Result<(), String> {
         let body = serde_json::to_string(&SignIn { ticket, game_version: GAME_VERSION }).map_err(|e| e.to_string())?;
-        let reply = self.transport.send("/v1/auth/steam", None, Some(&body))?;
+        let reply = self.transport.send(&Call::post("/v1/auth/steam", &body), None)?;
         if !(200..300).contains(&reply.status) {
             return Err(describe(&reply));
         }
@@ -173,7 +208,7 @@ impl<T: Transport> Client<T> {
                 return Step::Rejected { client_race_id: id, why: e.to_string() };
             }
         };
-        let Ok(reply) = self.transport.send("/v1/races", self.token.as_deref(), Some(&body)) else {
+        let Ok(reply) = self.transport.send(&Call::post("/v1/races", &body), self.token.as_deref()) else {
             return self.fail(now);
         };
         match reply.status {

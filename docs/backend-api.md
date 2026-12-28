@@ -35,6 +35,21 @@ today's text and leaderboard are asked for when its page opens, on refresh, when
 the UTC day changes and after one of your runs on it goes up. Ranked, the other
 leaderboards and online ghosts have no screen yet.
 
+## Your account
+
+Settings › Privacy (`src/app/account.rs`): stop using the server, hide from
+leaderboards, save a copy of your data, delete the account.
+
+- `settings.use_server` off drops the `Backend`: nothing is sent or queued. Races
+  already waiting stay on disk for if it's turned on again.
+- After a delete, any request that signs in would make a new account. So the client
+  drops that player's waiting races and questions, and the setting goes off at once.
+
+## Trying it against a real server
+
+`tests/live_server.rs` runs the real client through a player's whole life. Its
+first lines say how. Use a throwaway database: it deletes the player at the end.
+
 ## Which server
 
 - Debug builds use `http://localhost:8080`. If it isn't running, races wait on

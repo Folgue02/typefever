@@ -48,6 +48,10 @@ enum Row {
     UiFont,
     ReduceMotion,
     DailyGoal,
+    UseServer,
+    ShowOnBoards,
+    ExportData,
+    DeleteAccount,
 }
 
 struct Category {
@@ -108,6 +112,15 @@ const CATEGORIES: &[Category] = &[
         group: "Experience",
         sections: &[("Motion", &[Row::ReduceMotion])],
     },
+    Category {
+        name: "Privacy",
+        glyph: icon::SHIELD_CHECK,
+        group: "Experience",
+        sections: &[
+            ("typefever's server", &[Row::UseServer, Row::ShowOnBoards]),
+            ("Your data there", &[Row::ExportData, Row::DeleteAccount]),
+        ],
+    },
 ];
 
 impl Category {
@@ -148,6 +161,10 @@ fn info(row: Row) -> RowInfo {
         Row::UiFont => i(icon::TEXT_ALIGN_LEFT, "Font", "Used for menus and labels."),
         Row::ReduceMotion => i(icon::HAND_PALM, "Reduce motion", "No screen transitions or moving background."),
         Row::DailyGoal => i(icon::TARGET, "Daily goal", "Races a day. Home shows how today is going."),
+        Row::UseServer => i(icon::CLOUD_ARROW_UP, "Send my races", "With every key you type. Off: no leaderboards or daily challenge."),
+        Row::ShowOnBoards => i(icon::RANKING, "Show me on leaderboards", "Off: others can't see you there or watch your runs."),
+        Row::ExportData => i(icon::DOWNLOAD_SIMPLE, "Save a copy", "Everything the server has about you, in one file."),
+        Row::DeleteAccount => i(icon::TRASH, "Delete my account", "For good, with its races there. Races on this computer stay."),
     }
 }
 
@@ -156,6 +173,8 @@ enum Kind {
     Slider { min: f32, max: f32, step: f32, percent: bool },
     Choice,
     Font,
+    /// Kept by the server, so the game does it (`Outcome::account`).
+    Account(AccountAct),
 }
 
 fn kind(row: Row) -> Kind {
@@ -171,13 +190,17 @@ fn kind(row: Row) -> Kind {
         | Row::CaretBlink
         | Row::SpaceMarker
         | Row::LiveStats
-        | Row::ProgressBar => Kind::Toggle,
+        | Row::ProgressBar
+        | Row::UseServer => Kind::Toggle,
         Row::UiScale => Kind::Slider { min: crate::settings::UI_SCALE_MIN, max: crate::settings::UI_SCALE_MAX, step: 0.05, percent: true },
         Row::BgSpeed => Kind::Slider { min: 0.2, max: 3.0, step: 0.1, percent: false },
         Row::BgIntensity | Row::UiVolume | Row::MistakeVolume => pct(0.05),
         Row::RaceFontSize => Kind::Slider { min: 16.0, max: 40.0, step: 1.0, percent: false },
         Row::Palette | Row::MistakeStyle | Row::CaretStyle | Row::DailyGoal => Kind::Choice,
         Row::RaceFont | Row::UiFont => Kind::Font,
+        Row::ShowOnBoards => Kind::Account(AccountAct::ToggleShow),
+        Row::ExportData => Kind::Account(AccountAct::Export),
+        Row::DeleteAccount => Kind::Account(AccountAct::Delete),
     }
 }
 
@@ -194,6 +217,7 @@ fn toggle_mut(s: &mut Settings, row: Row) -> Option<&mut bool> {
         Row::SpaceMarker => &mut s.race.space_marker,
         Row::LiveStats => &mut s.race.live_stats,
         Row::ProgressBar => &mut s.race.progress_bar,
+        Row::UseServer => &mut s.use_server,
         _ => return None,
     })
 }
@@ -244,11 +268,33 @@ pub struct SettingsScreen {
     picker: Option<FontPicker>,
     /// Scroll the selected row into view on the next frame.
     reveal: bool,
+    /// What the game knows of your account; set before drawing.
+    pub account: AccountView,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountAct {
+    ToggleShow,
+    Export,
+    Delete,
+}
+
+/// Your account on the server, for the Privacy page.
+#[derive(Default)]
+pub struct AccountView {
+    /// The server can't be used (off, or no Steam).
+    pub closed: bool,
+    /// Shown on leaderboards; None until the server says.
+    pub show: Option<bool>,
+    /// It couldn't be reached.
+    pub trouble: bool,
+    pub busy: Option<AccountAct>,
 }
 
 #[derive(Default)]
 pub struct Outcome {
     pub back: bool,
+    pub account: Option<AccountAct>,
     pub sounds: Vec<UiSound>,
     pub preview_error: bool,
 }
@@ -262,6 +308,7 @@ impl SettingsScreen {
             editing: false,
             picker: None,
             reveal: false,
+            account: AccountView::default(),
         }
     }
 
@@ -411,6 +458,7 @@ impl SettingsScreen {
                     Nav::Activate => match kind(row) {
                         Kind::Toggle => adjust(row, 1, false, s, fonts, out),
                         Kind::Font => self.open_picker(row, s, fonts, out),
+                        Kind::Account(act) => out.account = Some(act),
                         Kind::Slider { .. } | Kind::Choice => {
                             self.editing = true;
                             out.sounds.push(UiSound::Select);
@@ -575,7 +623,16 @@ impl SettingsScreen {
         widgets::highlight(&painter, rect, 10.0, hover, t, pal);
 
         // Value area on the right; narrower windows give it a bigger share.
-        let value_w = (width * if width < 520.0 { 0.5 } else { 0.42 }).min(300.0);
+        let value_w = match kind(row) {
+            // A switch or an arrow: the rest is for the text.
+            Kind::Toggle => 52.0,
+            Kind::Account(act) => {
+                let a = &self.account;
+                let words = a.closed || a.busy == Some(act) || (act == AccountAct::ToggleShow && a.show.is_none());
+                if words { 180.0 } else { 52.0 }
+            }
+            _ => (width * if width < 520.0 { 0.5 } else { 0.42 }).min(300.0),
+        };
         let value = Rect::from_min_max(Pos2::new(rect.right() - value_w - 10.0, rect.top()), Pos2::new(rect.right() - 10.0, rect.bottom()));
 
         if editing {
@@ -667,6 +724,28 @@ impl SettingsScreen {
                     self.open_picker(row, s, fonts, out);
                 }
             }
+            Kind::Account(act) => {
+                let a = &self.account;
+                let say = |text: &str| {
+                    painter.text(Pos2::new(value.right(), value.center().y), Align2::RIGHT_CENTER, text, FontId::proportional(size::SMALL), pal.text_dim.color());
+                };
+                if a.closed {
+                    say(&format!("{}  unavailable", icon::LOCK_SIMPLE));
+                } else if a.busy == Some(act) && act != AccountAct::ToggleShow {
+                    say("working…");
+                } else if act != AccountAct::ToggleShow {
+                    paint_icon(&painter, Rect::from_center_size(Pos2::new(value.right() - 10.0, value.center().y), Vec2::splat(20.0)), icon::CARET_RIGHT, 16.0, pal.text_dim.color());
+                } else if let Some(on) = a.show {
+                    let tt = ui.ctx().animate_bool_with_time(egui::Id::unique("toggle_show"), on, 0.12);
+                    let pill = Rect::from_min_size(Pos2::new(value.right() - 44.0, value.top()), Vec2::new(44.0, value.height()));
+                    widgets::paint_toggle(&painter, pill, tt, pal);
+                } else {
+                    say(if a.trouble { "can't reach the server" } else { "checking…" });
+                }
+                if resp.clicked() {
+                    out.account = Some(act);
+                }
+            }
         }
         let resp = if inf.help.is_empty() { resp } else { resp.on_hover_text(inf.help) };
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -749,6 +828,7 @@ fn adjust(row: Row, dir: i32, big: bool, s: &mut Settings, fonts: &FontLibrary, 
             *target = if j == 0 { None } else { Some(families[(j - 1) as usize].clone()) };
             out.sounds.push(UiSound::Adjust);
         }
+        Kind::Account(_) => {}
     }
 }
 
