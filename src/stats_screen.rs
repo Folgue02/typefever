@@ -347,7 +347,7 @@ impl StatsScreen {
             let cols: &[(&str, f32, bool)] = if narrow {
                 &[("mode", 0.0, false), ("speed", 0.55, true), ("accuracy", 0.78, true), ("when", 1.0, true)]
             } else {
-                &[("#", 0.0, false), ("mode", 0.07, false), ("speed", 0.46, true), ("accuracy", 0.61, true), ("points", 0.74, true), ("place", 0.86, true), ("when", 1.0, true)]
+                &[("#", 0.0, false), ("mode", 0.07, false), ("speed", 0.44, true), ("accuracy", 0.58, true), ("points", 0.70, true), ("place", 0.81, true), ("when", 1.0, true)]
             };
             let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::hover());
             for (name, at, right) in cols {
@@ -771,14 +771,16 @@ fn badges(ui: &mut egui::Ui, pal: &Palette, p: &Profile) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 8.0);
             for b in &p.badges {
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(58.0, 62.0), Sense::hover());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(58.0, 74.0), Sense::hover());
                 let painter = ui.painter();
                 let tile = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 20.0), Vec2::splat(40.0));
                 let color = if b.earned { pal.accent.color() } else { pal.text_dim.alpha(0.35) };
                 widgets::paint_icon(painter, tile, badge_glyph(b.kind), 26.0, color);
                 let label = if b.earned { pal.text.color() } else { pal.text_dim.color() };
-                let g = widgets::elided(painter, b.kind.label(), FontId::proportional(size::CAPTION - 1.0), label, rect.width());
-                painter.galley(Pos2::new(rect.center().x - g.size().x / 2.0, rect.bottom() - 4.0 - g.size().y), g, label);
+                // Two lines for the longer names.
+                let mut job = egui::text::LayoutJob::simple(b.kind.label().into(), FontId::proportional(size::CAPTION - 1.0), label, rect.width());
+                job.halign = egui::Align::Center;
+                painter.galley(Pos2::new(rect.center().x, rect.top() + 43.0), painter.layout_job(job), label);
                 let how = if b.earned { format!("{}. Earned: {}", b.kind.label(), b.kind.how()) } else { format!("{}: {}", b.kind.label(), b.kind.how()) };
                 resp.on_hover_text(how);
             }
@@ -847,7 +849,8 @@ fn when(ts: u64, now: u64) -> String {
         0..60 => "just now".into(),
         60..3600 => format!("{} min ago", ago / 60),
         3600..86_400 => format!("{} h ago", ago / 3600),
-        86_400..604_800 => format!("{} days ago", ago / 86_400),
+        86_400..172_800 => "1 day ago".into(),
+        172_800..604_800 => format!("{} days ago", ago / 86_400),
         _ => date(ts),
     }
 }

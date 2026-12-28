@@ -146,7 +146,7 @@ fn info(row: Row) -> RowInfo {
         Row::RaceFont => i(icon::TEXT_T, "Font", "Enter to search, h/l to browse your installed fonts."),
         Row::RaceFontSize => i(icon::TEXT_AA, "Size", ""),
         Row::UiFont => i(icon::TEXT_ALIGN_LEFT, "Font", "Used for menus and labels."),
-        Row::ReduceMotion => i(icon::HAND_PALM, "Reduce motion", "No screen transitions, shake or moving background."),
+        Row::ReduceMotion => i(icon::HAND_PALM, "Reduce motion", "No screen transitions or moving background."),
         Row::DailyGoal => i(icon::TARGET, "Daily goal", "Races a day. Home shows how today is going."),
     }
 }

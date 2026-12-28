@@ -37,6 +37,7 @@ mod home;
 mod kit;
 mod net;
 mod online_results;
+mod passage;
 mod play;
 mod racing;
 mod replay_view;
@@ -110,8 +111,10 @@ pub struct TypeFever {
     /// Time the current screen was entered.
     screen_since: f64,
     history: History,
-    /// Time of the last wrong keystroke, for the shake animation.
+    /// Time of the last wrong keystroke, for the flash on the text card.
     last_error_at: f64,
+    /// Whether your letters look like Caps Lock is on.
+    caps: crate::typing::CapsWatch,
     username: String,
 
     home_focus: HomeFocus,
@@ -310,6 +313,7 @@ impl TypeFever {
             screen_since: 0.0,
             history,
             last_error_at: f64::NEG_INFINITY,
+            caps: Default::default(),
             username,
             home_focus: HomeFocus::Menu,
             play_path: match dev_screen.as_deref() {

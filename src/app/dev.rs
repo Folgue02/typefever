@@ -41,6 +41,30 @@ impl TypeFever {
                 }
                 self.screen = Screen::Racing;
             }
+            // A ghost race stuck on wrong letters, and a sprint a few lines in.
+            Some(which @ ("race-blocked" | "race-caps" | "race-sprint")) => {
+                if which == "race-sprint" {
+                    self.mode = GameMode::Sprint30;
+                    self.race_text = self.passages[..4].join(" ");
+                } else {
+                    let replay = crate::replay::demo(&text, "Ghost", 95.0);
+                    self.mode = GameMode::Ghost;
+                    self.race_text = text;
+                    self.ghost = Some(GhostRun { head: Playhead::new(&replay), replay });
+                }
+                self.restart(0.0);
+                let right = if which == "race-sprint" { 190 } else { 30 };
+                let wrong = if which == "race-sprint" { 0 } else { crate::race::MAX_WRONG_TAIL };
+                let typed: Vec<char> = self.race_text.chars().take(right).chain(std::iter::repeat_n('#', wrong)).collect();
+                for c in typed {
+                    self.race.type_char(c, 0.0);
+                }
+                if which == "race-caps" {
+                    self.caps.letter('A', false);
+                    self.caps.letter('B', false);
+                }
+                self.screen = Screen::Racing;
+            }
             // Made-up race days around today, in memory only.
             Some(which @ ("home-streak" | "home-done" | "home-keep" | "home-new" | "results-goal")) => {
                 const DAY: u64 = 86_400;

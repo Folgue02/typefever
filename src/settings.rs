@@ -207,7 +207,7 @@ impl Default for RaceLook {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Turns off screen transitions, shake and background motion.
+    /// Turns off screen transitions and background motion.
     pub reduce_motion: bool,
     /// Scales the whole interface (egui zoom), 0.75..2.0.
     pub ui_scale: f32,

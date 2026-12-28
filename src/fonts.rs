@@ -50,6 +50,14 @@ impl FontLibrary {
 }
 
 const LIGHT_ICONS: &str = "phosphor-light";
+const BOLD_ICONS: &str = "phosphor-bold-only";
+
+/// The usual bold icons and nothing else, for a glyph drawn on its own.
+/// Inside text the player's font comes first, and some fonts have their own
+/// symbols at the same codes (Adwaita Mono has a "_" where Backspace is).
+pub fn icon_bold(size: f32) -> egui::FontId {
+    egui::FontId::new(size, FontFamily::Name(BOLD_ICONS.into()))
+}
 
 /// The thin icon font at `size`, for large icons where bold looks heavy.
 pub fn icon_light(size: f32) -> egui::FontId {
@@ -63,6 +71,7 @@ pub fn apply(ctx: &egui::Context, library: Option<&FontLibrary>, settings: &Font
     egui_phosphor::add_to_fonts(&mut defs, egui_phosphor::Variant::Bold);
     // A thin weight for big decorative icons, picked by family (`fonts::icon_light`).
     egui_phosphor::add_font_bytes_as_family(&mut defs, LIGHT_ICONS, egui_phosphor::Variant::Light.font_bytes());
+    egui_phosphor::add_font_bytes_as_family(&mut defs, BOLD_ICONS, egui_phosphor::Variant::Bold.font_bytes());
     let builtin = defs.families[&FontFamily::Proportional].clone();
 
     let mut load = |key: &str, family: &Option<String>| -> bool {
