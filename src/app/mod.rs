@@ -170,6 +170,8 @@ pub struct TypeFever {
     online: Online,
     /// Uploads finished races, when there's a server.
     backend: Backend,
+    /// You've been told that races aren't reaching the server.
+    told_offline: bool,
     /// The daily challenge, as the server told it.
     challenge: crate::challenge::Challenge,
     /// Selected row of its leaderboard.
@@ -178,8 +180,6 @@ pub struct TypeFever {
     daily_watch: Option<String>,
     /// Your account on the server.
     account: account::Account,
-    /// `settings.use_server` as last acted on.
-    server_used: bool,
     /// A test screen: never talks to the server.
     test_screen: bool,
     /// The online race being run, or just finished.
@@ -280,7 +280,7 @@ impl TypeFever {
             Some("race") => Screen::Racing,
             Some("play" | "modes" | "multiplayer") => Screen::Play,
             Some("stats" | "compare" | "stats-race" | "stats-new") => Screen::Stats,
-            Some("settings" | "settings-goals" | "settings-privacy" | "settings-delete") => Screen::Settings,
+            Some("settings" | "settings-goals" | "settings-privacy" | "settings-delete" | "settings-deleted") => Screen::Settings,
             Some("lobby" | "invite" | "casual" | "casual-solo" | "casual-leave") => Screen::Lobby,
             Some("squad" | "squad-home" | "home-friends") => Screen::Home,
             Some("squad-play" | "squad-multiplayer" | "solo-squad-menu") => Screen::Play,
@@ -318,7 +318,7 @@ impl TypeFever {
             None => Online::start(),
         };
         // Test screens never upload anything.
-        let backend = if dev_screen.is_some() || !settings.use_server { Backend::default() } else { Backend::start(online.me()) };
+        let backend = if dev_screen.is_some() || settings.account_deleted { Backend::default() } else { Backend::start(online.me()) };
         let username = online.my_name().unwrap_or(username);
         let results_xp = if matches!(dev_screen.as_deref(), Some("results" | "results-goal")) {
             let xp = history.xp();
@@ -371,11 +371,11 @@ impl TypeFever {
             toast: None,
             online,
             backend,
+            told_offline: false,
             challenge: Default::default(),
             daily_sel: 0,
             daily_watch: None,
             account: Default::default(),
-            server_used: settings.use_server,
             test_screen: dev_screen.is_some(),
             net: None,
             avatars: HashMap::new(),
@@ -611,7 +611,8 @@ impl TypeFever {
             fonts::apply(ctx, Some(&self.font_library), &self.settings.fonts);
             self.applied_fonts = Some(self.settings.fonts.clone());
         }
-        if self.settings != self.saved_settings {
+        // Test screens set things up as they need: that's never kept.
+        if self.settings != self.saved_settings && !self.test_screen {
             let since = *self.settings_changed_at.get_or_insert(now);
             if closing || now - since > 0.6 {
                 self.settings.save();
@@ -693,7 +694,6 @@ impl eframe::App for TypeFever {
                 self.set_screen(tr.to, tr.dir, now);
             }
         self.sync_settings(&ctx, now, closing);
-        self.sync_server();
         self.net_poll(&ctx, now);
         let settings_nav = self.handle_input(&ctx, now);
         self.play_fanfare(now);

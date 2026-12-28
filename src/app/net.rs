@@ -170,6 +170,20 @@ impl TypeFever {
         }
     }
 
+    /// Says so once, until a race gets through again; never over a race.
+    fn race_not_sent(&mut self, why: backend::asks::NoAnswer, now: f64) {
+        if self.told_offline || matches!(self.screen, Screen::Racing) {
+            return;
+        }
+        self.told_offline = true;
+        let text = if why == backend::asks::NoAnswer::Outdated {
+            "Update typefever: until then, races only count on this computer."
+        } else {
+            "No connection to the server: this race only counts on this computer."
+        };
+        self.toast(text, now);
+    }
+
     /// Steam upkeep, every frame: callbacks, messages, avatars, progress.
     pub(super) fn net_poll(&mut self, ctx: &egui::Context, now: f64) {
         for event in self.backend.poll() {
@@ -181,9 +195,14 @@ impl TypeFever {
                     if r.flagged {
                         eprintln!("typefever: the server flagged race {}", r.race_id);
                     }
+                    self.told_offline = false;
                     self.daily_uploaded(&r);
                 }
                 backend::Event::Refused(id) => self.challenge.refused(&id),
+                backend::Event::NotSent(id, why) => {
+                    self.challenge.lost(&id);
+                    self.race_not_sent(why, now);
+                }
                 backend::Event::Answered(ask, answer) => self.server_answered(&ask, answer, now),
             }
         }

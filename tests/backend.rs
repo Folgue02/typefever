@@ -2,13 +2,11 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use typefever::backend::asks::{Answer, Ask, NoAnswer, RemoteReplay};
 use typefever::backend::client::{Call, Client, Method, Reply, Step, Transport};
 use typefever::backend::http::is_local;
-use typefever::backend::queue::{self, MAX_WAITING, Queue, Queued};
 use typefever::backend::types::{RaceKind, RaceUpload, random_uuid, version_less};
 use typefever::modes::GameMode;
 use typefever::race::Race;
@@ -36,28 +34,25 @@ impl Transport for Server {
     }
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("typefever-backend-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 fn race(timestamp: u64) -> RaceUpload {
     let mut replay = demo("The quick brown fox jumps over the lazy dog, twice.", "Me", 90.0);
     replay.timestamp = timestamp;
     RaceUpload::new(RaceKind::Solo, None, &replay).unwrap()
 }
 
-/// A client with `races` races waiting, and a server that gives `answers`.
-fn setup(name: &str, races: u64, answers: Vec<Result<(u16, String), String>>) -> (Client<Server>, Calls, PathBuf) {
-    let dir = scratch(name);
-    for i in 0..races {
-        queue::write(&dir, &Queued { steam_id: ME, race: race(i) }).unwrap();
-    }
+/// A client with `races` races to send, and a server that gives `answers`.
+fn setup(races: u64, answers: Vec<Result<(u16, String), String>>) -> (Client<Server>, Calls) {
     let calls = Calls::default();
     let server = Server { calls: calls.clone(), answers: RefCell::new(answers.into()) };
-    (Client::new(server, Queue::load(dir.clone()), ME), calls, dir)
+    let mut client = Client::new(server, ME);
+    for i in 0..races {
+        client.add(race(i));
+    }
+    (client, calls)
+}
+
+fn not_sent(step: Step) -> bool {
+    matches!(step, Step::NotSent { why: NoAnswer::Offline, client_race_id } if !client_race_id.is_empty())
 }
 
 fn signed_in(token: &str) -> Result<(u16, String), String> {
@@ -74,7 +69,7 @@ fn status(code: u16) -> Result<(u16, String), String> {
 
 #[test]
 fn signs_in_once_then_uploads_oldest_first() {
-    let (mut c, calls, dir) = setup("happy", 2, vec![signed_in("abc"), stored(), stored()]);
+    let (mut c, calls) = setup(2, vec![signed_in("abc"), stored(), stored()]);
     assert_eq!(c.step(100), Step::NeedTicket);
     c.set_ticket("beef".into());
     assert!(matches!(c.step(100), Step::Uploaded(r) if r.personal_best && r.race_id == "7" && !r.client_race_id.is_empty()));
@@ -86,12 +81,11 @@ fn signs_in_once_then_uploads_oldest_first() {
     assert!(calls[0].1.is_none() && calls[0].2.contains(r#""ticket":"beef""#));
     assert_eq!(calls[1].1.as_deref(), Some("abc"));
     assert!(calls[1].2.contains(r#""timestamp":0"#));
-    assert!(Queue::load(dir).is_empty(), "sent races leave the disk");
 }
 
 #[test]
 fn an_expired_token_signs_in_again_and_resends_the_same_race() {
-    let (mut c, calls, _) = setup("expired", 2, vec![signed_in("a"), stored(), status(401), signed_in("b"), stored()]);
+    let (mut c, calls) = setup(2, vec![signed_in("a"), stored(), status(401), signed_in("b"), stored()]);
     c.set_ticket("1".into());
     assert!(matches!(c.step(0), Step::Uploaded(_)));
     assert_eq!(c.step(0), Step::NeedTicket);
@@ -103,82 +97,10 @@ fn an_expired_token_signs_in_again_and_resends_the_same_race() {
 }
 
 #[test]
-fn a_new_token_refused_waits_instead_of_looping() {
-    let (mut c, _, _) = setup("refused", 1, vec![signed_in("a"), status(401)]);
-    c.set_ticket("1".into());
-    assert_eq!(c.step(1000), Step::Wait(30));
-    assert_eq!(c.step(1010), Step::Wait(20));
-    assert_eq!(c.step(1030), Step::NeedTicket);
-}
-
-#[test]
-fn no_connection_keeps_the_race_and_waits_longer_each_time() {
-    let down = || Err("no route".to_string());
-    let (mut c, _, dir) = setup("down", 1, vec![signed_in("a"), down(), down(), down()]);
-    c.set_ticket("1".into());
-    assert_eq!(c.step(0), Step::Wait(30));
-    assert_eq!(c.step(30), Step::Wait(60));
-    assert_eq!(c.step(90), Step::Wait(120));
-    assert_eq!(Queue::load(dir).len(), 1);
-}
-
-#[test]
-fn a_bad_race_is_dropped_and_a_server_error_lets_others_through() {
-    let (mut c, calls, dir) = setup("bad", 3, vec![signed_in("a"), status(422), status(500), stored(), stored()]);
-    c.set_ticket("1".into());
-    assert!(matches!(c.step(0), Step::Rejected { why, client_race_id } if why == "422 SOMETHING Why" && !client_race_id.is_empty()));
-    assert_eq!(c.step(0), Step::Wait(30));
-    assert!(matches!(c.step(30), Step::Uploaded(_)));
-    assert!(matches!(c.step(30), Step::Uploaded(_)));
-    let order: Vec<bool> = calls.borrow()[2..].iter().map(|c| c.2.contains(r#""timestamp":1"#)).collect();
-    assert_eq!(order, [true, false, true], "the one that failed went last");
-    assert!(Queue::load(dir).is_empty());
-}
-
-#[test]
-fn a_refusal_from_our_server_drops_the_race() {
-    let too_big = Ok((413, String::new()));
-    let (mut c, _, dir) = setup("refusal", 3, vec![signed_in("a"), status(409), status(404), too_big]);
-    c.set_ticket("1".into());
-    for _ in 0..3 {
-        assert!(matches!(c.step(0), Step::Rejected { .. }));
-    }
-    assert!(Queue::load(dir).is_empty());
-}
-
-#[test]
-fn a_ranked_race_goes_first_and_retries_fast_while_its_match_is_open() {
-    let (mut c, calls, dir) = setup("ranked", 1, vec![signed_in("a"), status(500), status(503), stored()]);
-    c.set_ticket("1".into());
-    assert_eq!(c.step(990), Step::Wait(30));
-    let mut ranked = race(1000);
-    ranked.kind = RaceKind::Ranked;
-    ranked.match_id = Some(random_uuid());
-    let item = Queued { steam_id: ME, race: ranked };
-    queue::write(&dir, &item).unwrap();
-    c.add(item, 1000);
-    assert_eq!(c.step(1001), Step::Wait(5));
-    assert!(matches!(c.step(1006), Step::Uploaded(_)));
-    assert!(calls.borrow()[2..].iter().all(|c| c.2.contains(r#""kind":"ranked""#)));
-}
-
-#[test]
-fn questions_go_before_uploads_and_ignore_their_wait() {
-    let daily = Ok((200, r#"{"day":"2026-12-28","mode":"classic","text":"Hi."}"#.to_string()));
-    let (mut c, calls, _) = setup("asks", 1, vec![signed_in("a"), status(503), daily]);
-    c.set_ticket("1".into());
-    assert_eq!(c.step(0), Step::Wait(30));
-    c.ask(Ask::Daily, 1);
-    assert!(matches!(c.step(1), Step::Answered(Ask::Daily, Ok(Answer::Daily(d))) if d.text == "Hi."));
-    assert_eq!(c.step(1), Step::Wait(29));
-    assert_eq!(calls.borrow()[2], ("/v1/daily".to_string(), Some("a".to_string()), "GET".to_string()));
-}
-
-#[test]
 fn a_question_always_gets_an_answer() {
     let ghost = Ask::Ghost { mode: GameMode::Classic, near: 104.0 };
     let missing = Ok((404, r#"{"code":"GHOST_NOT_FOUND"}"#.to_string()));
-    let (mut c, calls, _) = setup("answers", 0, vec![signed_in("a"), missing, Err("down".into()), signed_in("b"), status(401)]);
+    let (mut c, calls) = setup(0, vec![signed_in("a"), missing, Err("down".into()), signed_in("b"), status(401)]);
     c.ask(ghost.clone(), 0);
     assert_eq!(c.step(0), Step::NeedTicket);
     c.set_ticket("1".into());
@@ -191,7 +113,7 @@ fn a_question_always_gets_an_answer() {
     c.ask(bad.clone(), 0);
     assert!(matches!(c.step(0), Step::Answered(a, Err(NoAnswer::Refused(_))) if a == bad));
     // Steam never gave a ticket.
-    let (mut c, _, _) = setup("noticket", 0, vec![]);
+    let (mut c, _) = setup(0, vec![]);
     c.ask(Ask::Rating, 0);
     assert_eq!(c.step(0), Step::NeedTicket);
     assert_eq!(c.step(20), Step::Answered(Ask::Rating, Err(NoAnswer::Offline)));
@@ -201,7 +123,7 @@ fn a_question_always_gets_an_answer() {
 #[test]
 fn an_expired_token_asks_again_once_signed_in() {
     let rating = || Ok((200, r#"{"rating":1512.5,"rd":80.0,"tier":"gold","placementLeft":0,"wins":3,"races":9}"#.to_string()));
-    let (mut c, _, _) = setup("askexpired", 0, vec![signed_in("a"), rating(), status(401), signed_in("b"), rating()]);
+    let (mut c, _) = setup(0, vec![signed_in("a"), rating(), status(401), signed_in("b"), rating()]);
     c.set_ticket("1".into());
     c.ask(Ask::Rating, 0);
     assert!(matches!(c.step(0), Step::Answered(_, Ok(_))));
@@ -218,7 +140,7 @@ fn boards_and_matches_read_as_the_contract_says() {
     let open = r#"{"matchId":"m","mode":"classic","settled":false,"entries":[{"place":null,"steamId":"9","displayName":"Ana","wpm":null,"rating":null}]}"#;
     let ranked = r#"{"entries":[{"place":1,"steamId":"9","displayName":"Ana","avatarUrl":"x","rating":1950,"tier":"mythic"}],"you":{"place":7,"rating":1400}}"#;
     let joined = r#"{"matchId":"m","mode":"sprint60","text":"Go.","timeLimit":60}"#;
-    let (mut c, calls, _) = setup("boards", 0, vec![signed_in("a"), board, Ok((200, open.into())), Ok((200, ranked.into())), Ok((200, joined.into()))]);
+    let (mut c, calls) = setup(0, vec![signed_in("a"), board, Ok((200, open.into())), Ok((200, ranked.into())), Ok((200, joined.into()))]);
     c.set_ticket("1".into());
     c.ask(Ask::FriendsBoard { mode: GameMode::Words, steam_ids: vec![9, 10] }, 0);
     c.ask(Ask::Match { match_id: random_uuid() }, 0);
@@ -238,54 +160,6 @@ fn someone_elses_race_becomes_a_replay() {
     let replay = remote.clone().into_replay().unwrap();
     assert_eq!((replay.name.as_str(), replay.time_limit, replay.inputs.len()), ("Ana", Some(30.0), 2));
     assert!(RemoteReplay { version: 99, ..remote }.into_replay().is_none());
-}
-
-#[test]
-fn trouble_or_a_strange_answer_never_drops_a_race() {
-    let odd = |code| Ok((code, "<html>".to_string()));
-    let (mut c, _, dir) = setup("strange", 1, vec![signed_in("a"), odd(404), odd(200), status(408), status(429)]);
-    c.set_ticket("1".into());
-    assert_eq!(c.step(0), Step::Wait(30));
-    assert_eq!(c.step(30), Step::Wait(60));
-    assert_eq!(c.step(90), Step::Wait(120));
-    assert_eq!(c.step(210), Step::Wait(240));
-    assert_eq!(Queue::load(dir).len(), 1);
-}
-
-#[test]
-fn an_old_game_keeps_its_races_for_after_the_update() {
-    let answer = signed_in("a").map(|(s, b)| (s, b.replace("0.0.1", "99.0.0")));
-    let (mut c, calls, dir) = setup("old", 1, vec![answer]);
-    c.set_ticket("1".into());
-    assert_eq!(c.step(0), Step::Idle);
-    assert_eq!(c.step(9999), Step::Idle);
-    assert_eq!(calls.borrow().len(), 1);
-    assert_eq!(Queue::load(dir).len(), 1);
-}
-
-#[test]
-fn another_players_races_stay_put() {
-    let (mut c, calls, dir) = setup("shared", 0, vec![]);
-    let theirs = Queued { steam_id: ME + 1, race: race(5) };
-    queue::write(&dir, &theirs).unwrap();
-    c.queue.add(theirs);
-    assert_eq!(c.step(0), Step::Idle);
-    assert!(calls.borrow().is_empty());
-}
-
-#[test]
-fn the_queue_keeps_the_newest_and_adds_a_race_once() {
-    let dir = scratch("full");
-    let mut q = Queue::load(dir.clone());
-    for i in 0..=MAX_WAITING as u64 {
-        let item = Queued { steam_id: ME, race: race(i) };
-        queue::write(&dir, &item).unwrap();
-        q.add(item.clone());
-        q.add(item);
-    }
-    assert_eq!(q.len(), MAX_WAITING);
-    assert_eq!(q.next(ME, 0).unwrap().race.timestamp, 1);
-    assert_eq!(Queue::load(dir).len(), MAX_WAITING);
 }
 
 #[test]
@@ -343,7 +217,7 @@ fn done() -> Result<(u16, String), String> {
 fn account_requests_follow_the_contract() {
     let me = Ok((200, r#"{"steamId":"9","displayName":"Ana","modes":[],"showOnLeaderboards":false}"#.to_string()));
     let export = Ok((200, r#"{"races":[]}"#.to_string()));
-    let (mut c, calls, _) = setup("account", 0, vec![signed_in("a"), me, done(), export]);
+    let (mut c, calls) = setup(0, vec![signed_in("a"), me, done(), export]);
     c.set_ticket("1".into());
     c.ask(Ask::Me, 0);
     c.ask(Ask::ShowOnBoards(true), 0);
@@ -357,30 +231,97 @@ fn account_requests_follow_the_contract() {
 }
 
 #[test]
+fn a_race_that_cant_reach_the_server_is_not_tried_again() {
+    let odd = |code| Ok((code, "<html>".to_string()));
+    // No route, trouble there, or an answer that isn't our server's.
+    let (mut c, calls) = setup(7, vec![signed_in("a"), Err("no route".into()), status(500), status(408), status(429), odd(404), odd(200), stored()]);
+    c.set_ticket("1".into());
+    for _ in 0..6 {
+        assert!(not_sent(c.step(0)));
+    }
+    assert!(matches!(c.step(0), Step::Uploaded(_)), "back up: the next race goes");
+    assert_eq!(c.step(9999), Step::Idle);
+    assert_eq!(calls.borrow().len(), 8, "one try each");
+}
+
+#[test]
+fn a_race_is_not_sent_without_signing_in() {
+    // The server is down.
+    let (mut c, _) = setup(1, vec![Err("no route".into())]);
+    c.set_ticket("1".into());
+    assert!(not_sent(c.step(0)));
+    assert_eq!(c.step(0), Step::Idle);
+    // A new token is refused: no loop.
+    let (mut c, _) = setup(1, vec![signed_in("a"), status(401)]);
+    c.set_ticket("1".into());
+    assert!(not_sent(c.step(0)));
+    assert_eq!(c.step(0), Step::Idle);
+    // Steam never gives a ticket; a later race gets its own chance.
+    let (mut c, _) = setup(2, vec![signed_in("a"), stored()]);
+    assert_eq!(c.step(100), Step::NeedTicket);
+    assert_eq!(c.step(115), Step::NeedTicket);
+    assert!(not_sent(c.step(120)));
+    assert!(not_sent(c.step(120)));
+    c.add(race(9));
+    assert_eq!(c.step(500), Step::NeedTicket);
+    c.set_ticket("1".into());
+    assert!(matches!(c.step(501), Step::Uploaded(_)));
+}
+
+#[test]
+fn a_refusal_from_our_server_is_told_apart() {
+    let too_big = Ok((413, String::new()));
+    let (mut c, _) = setup(3, vec![signed_in("a"), status(422), status(409), too_big]);
+    c.set_ticket("1".into());
+    assert!(matches!(c.step(0), Step::Rejected { why, client_race_id } if why == "422 SOMETHING Why" && !client_race_id.is_empty()));
+    for _ in 0..2 {
+        assert!(matches!(c.step(0), Step::Rejected { .. }));
+    }
+    assert_eq!(c.step(0), Step::Idle);
+}
+
+#[test]
+fn an_old_game_sends_no_races() {
+    let answer = signed_in("a").map(|(s, b)| (s, b.replace("0.0.1", "99.0.0")));
+    let (mut c, calls) = setup(2, vec![answer]);
+    c.set_ticket("1".into());
+    for _ in 0..2 {
+        assert!(matches!(c.step(0), Step::NotSent { why: NoAnswer::Outdated, .. }));
+    }
+    assert_eq!(c.step(0), Step::Idle);
+    assert_eq!(calls.borrow().len(), 1);
+}
+
+#[test]
+fn questions_go_before_races() {
+    let daily = Ok((200, r#"{"day":"2026-12-28","mode":"classic","text":"Hi."}"#.to_string()));
+    let (mut c, calls) = setup(1, vec![signed_in("a"), daily, stored()]);
+    c.set_ticket("1".into());
+    c.ask(Ask::Daily, 0);
+    assert!(matches!(c.step(1), Step::Answered(Ask::Daily, Ok(Answer::Daily(d))) if d.text == "Hi."));
+    assert!(matches!(c.step(1), Step::Uploaded(_)));
+    assert_eq!(calls.borrow()[1], ("/v1/daily".to_string(), Some("a".to_string()), "GET".to_string()));
+}
+
+#[test]
 fn deleting_the_account_leaves_nothing_that_would_make_a_new_one() {
-    let (mut c, calls, dir) = setup("delete", 2, vec![signed_in("a"), done()]);
-    let other = Queued { steam_id: 42, race: race(9) };
-    queue::write(&dir, &other).unwrap();
-    c.add(other, 0);
+    let (mut c, calls) = setup(2, vec![signed_in("a"), done()]);
     c.set_ticket("1".into());
     c.ask(Ask::DeleteAccount, 0);
     c.ask(Ask::Me, 0);
     assert_eq!(c.step(0), Step::Answered(Ask::DeleteAccount, Ok(Answer::Done)));
     assert_eq!(c.step(0), Step::Idle, "nothing left to send");
     assert_eq!(calls.borrow()[1].2, "DELETE");
-    let left = Queue::load(dir);
-    assert_eq!(left.len(), 1, "someone else's race on this computer stays");
-    assert!(left.next(42, 0).is_some());
 }
 
 #[test]
-fn a_failed_delete_keeps_the_races() {
+fn a_failed_delete_is_not_taken_for_done() {
     let page = Ok((200, "<html>Sign in to the hotel".to_string()));
-    let (mut c, _, dir) = setup("nodelete", 1, vec![signed_in("a"), page, status(500)]);
+    let (mut c, _) = setup(1, vec![signed_in("a"), page, status(500), stored()]);
     c.set_ticket("1".into());
-    c.ask(Ask::DeleteAccount, 0);
-    c.ask(Ask::DeleteAccount, 0);
-    assert_eq!(c.step(0), Step::Answered(Ask::DeleteAccount, Err(NoAnswer::Offline)));
-    assert_eq!(c.step(0), Step::Answered(Ask::DeleteAccount, Err(NoAnswer::Offline)));
-    assert_eq!(Queue::load(dir).len(), 1);
+    for _ in 0..2 {
+        c.ask(Ask::DeleteAccount, 0);
+        assert_eq!(c.step(0), Step::Answered(Ask::DeleteAccount, Err(NoAnswer::Offline)));
+    }
+    assert!(matches!(c.step(0), Step::Uploaded(_)), "the race still goes");
 }

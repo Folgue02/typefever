@@ -122,6 +122,14 @@ impl TypeFever {
                 }
             }
             Some("settings-goals") => self.settings_screen.show_category("Goals"),
+            Some("home-notice") => {
+                self.account.demo = true;
+                self.settings.server_notice_seen = false;
+            }
+            Some("settings-deleted") => {
+                self.settings_screen.show_category("Privacy");
+                self.settings.account_deleted = true;
+            }
             Some(which @ ("settings-privacy" | "settings-delete")) => {
                 self.settings_screen.show_category("Privacy");
                 self.account.show = Some(true);

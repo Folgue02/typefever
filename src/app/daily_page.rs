@@ -331,9 +331,10 @@ impl TypeFever {
             }
             let note = match &c.sent {
                 Sent::Nothing | Sent::Counted => None,
-                Sent::Sending(_) => Some((icon::HOURGLASS, "Sending your last run. If the server can't be reached, it goes later.")),
+                Sent::Sending(_) => Some((icon::HOURGLASS, "Sending your last run…")),
                 Sent::Flagged => Some((icon::WARNING, "Your last run looked automated to the server, so it doesn't count.")),
                 Sent::Refused => Some((icon::WARNING, "The server didn't accept your last run.")),
+                Sent::Lost => Some((icon::WARNING, "Your last run didn't reach the server, so it doesn't count.")),
             };
             if let Some((glyph, text)) = note {
                 ui.add_space(4.0);

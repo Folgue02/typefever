@@ -8,15 +8,16 @@ Code: `src/backend/` (tests: `tests/backend.rs`).
 
 ## Uploading races
 
-- Finished races are queued on disk (`<data dir>/uploads/`, at most 200, the
-  oldest go first) and sent by a background thread. The game never waits.
+- A background thread sends each finished race once. The game never waits, and
+  nothing is stored: a race that can't reach the server isn't added later. It
+  still counts in the local history and stats, and the game says so once.
+- Only an expired sign-in (401) keeps a race, while it signs in again.
 - Only classic, words, sprint30 and sprint60. Not ghost, custom, practice or
   lessons, custom match rounds, or races cut short by a round's end.
 - Squad and casual races go up without a `matchId`; only ranked has one.
-- Dropped on a 4xx whose body has a `code` (except 401, 408 and 429), or a 413.
-  Anything else keeps the race for a retry, after 30 s up to an hour: a 4xx
-  without a `code` didn't come from our server.
-- A ranked race goes first and is retried every 5 s for 3 minutes.
+- A 4xx whose body has a `code` (except 401, 408 and 429), or a 413, is a refusal.
+  Anything else counts as not reaching the server: a 4xx without a `code` didn't
+  come from ours.
 
 ## Signing in
 
@@ -24,7 +25,7 @@ Code: `src/backend/` (tests: `tests/backend.rs`).
   plain Steam id for a server on this computer, else a Steam Web API ticket with
   the identity `typefever-api`, in hex.
 - The token stays in memory. A 401 means a new ticket and a new token.
-- If `minGameVersion` is newer than the game, races wait on disk for an update.
+- If `minGameVersion` is newer than the game, it takes no races until an update.
 
 ## Asking for things
 
@@ -37,13 +38,14 @@ leaderboards and online ghosts have no screen yet.
 
 ## Your account
 
-Settings › Privacy (`src/app/account.rs`): stop using the server, hide from
-leaderboards, save a copy of your data, delete the account.
+Races are always sent. If the server is down, solo play goes on and those races
+only count on this computer. Home says so once (`server_notice`), and Settings › Privacy says it always.
+That page (`src/app/account.rs`) can hide you from leaderboards, save a copy of
+your data and delete the account.
 
-- `settings.use_server` off drops the `Backend`: nothing is sent or queued. Races
-  already waiting stay on disk for if it's turned on again.
 - After a delete, any request that signs in would make a new account. So the client
-  drops that player's waiting races and questions, and the setting goes off at once.
+  drops the races and questions still to send, and `settings.account_deleted`
+  keeps the server off until the player starts a new account there.
 
 ## Trying it against a real server
 
@@ -52,11 +54,11 @@ first lines say how. Use a throwaway database: it deletes the player at the end.
 
 ## Which server
 
-- Debug builds use `http://localhost:8080`. If it isn't running, races wait on
-  disk and go up once it is. `TYPEFEVER_API_URL` picks another address; set it to
+- Debug builds use `http://localhost:8080`. If it isn't running, races
+  only count on this computer. `TYPEFEVER_API_URL` picks another address; set it to
   nothing (`TYPEFEVER_API_URL=`) to turn the server off.
 - Release builds use `API_URL` in `src/backend/mod.rs`. It is `None`, so they
-  queue and send nothing. Set it only when the server is deployed and tested.
+  send nothing. Set it only when the server is deployed and tested.
 
 ## When texts change
 

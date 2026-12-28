@@ -4,8 +4,7 @@
 use std::collections::VecDeque;
 
 use super::asks::{Answer, Ask, NoAnswer};
-use super::queue::{Queue, Queued};
-use super::types::{GAME_VERSION, Problem, RaceReceipt, SignIn, SignedIn, version_less};
+use super::types::{GAME_VERSION, Problem, RaceReceipt, RaceUpload, SignIn, SignedIn, version_less};
 
 pub struct Reply {
     pub status: u16,
@@ -46,55 +45,50 @@ pub enum Step {
     Idle,
     /// Needs a Steam ticket (`set_ticket`) to go on.
     NeedTicket,
-    /// Something failed; try again in this many seconds.
-    Wait(u64),
     Uploaded(RaceReceipt),
-    /// The server won't take this race, ever: it's off the queue.
+    /// The server won't take this race.
     Rejected { client_race_id: String, why: String },
+    /// The server couldn't be reached. The race isn't kept for later.
+    NotSent { client_race_id: String, why: NoAnswer },
     /// What came of a question (`ask`).
     Answered(Ask, Result<Answer, NoAnswer>),
 }
 
-const FIRST_WAIT: u64 = 30;
-const LONGEST_WAIT: u64 = 3600;
-/// Between tries of a ranked race whose match is still open.
-const URGENT_WAIT: u64 = 5;
+/// Steam gives a ticket within this, or the races waiting for it aren't sent.
+const TICKET_LIMIT: u64 = 20;
 /// The player is waiting for these: say so if there's no answer by now.
 const ASK_LIMIT: u64 = 20;
 
 pub struct Client<T> {
     transport: T,
-    pub queue: Queue,
-    /// Questions, and when each was asked. They go before uploads.
+    /// Races to send, in memory only: each gets one try.
+    races: VecDeque<RaceUpload>,
+    /// Questions, and when each was asked. They go before races.
     asks: VecDeque<(Ask, u64)>,
     steam_id: u64,
     ticket: Option<String>,
+    /// Since when races have been held up for a ticket.
+    ticket_wanted: Option<u64>,
     /// Kept in memory only, never on disk. It's used until the server says
     /// it's expired (401): the player's clock may be wrong, the server's isn't.
     token: Option<String>,
     /// The token has worked at least once.
     token_proven: bool,
-    /// This version is too old for the server: races wait for an update.
+    /// This version is too old for the server: it takes no races.
     outdated: bool,
-    failures: u32,
-    retry_at: u64,
 }
 
 impl<T: Transport> Client<T> {
-    pub fn new(transport: T, queue: Queue, steam_id: u64) -> Self {
-        Self { transport, queue, asks: VecDeque::new(), steam_id, ticket: None, token: None, token_proven: false, outdated: false, failures: 0, retry_at: 0 }
+    pub fn new(transport: T, steam_id: u64) -> Self {
+        Self { transport, races: VecDeque::new(), asks: VecDeque::new(), steam_id, ticket: None, ticket_wanted: None, token: None, token_proven: false, outdated: false }
     }
 
     pub fn set_ticket(&mut self, ticket: String) {
         self.ticket = Some(ticket);
     }
 
-    /// A race just queued. An urgent one doesn't sit out an earlier wait.
-    pub fn add(&mut self, item: Queued, now: u64) {
-        if item.is_urgent(now) {
-            self.retry_at = 0;
-        }
-        self.queue.add(item);
+    pub fn add(&mut self, race: RaceUpload) {
+        self.races.push_back(race);
     }
 
     pub fn ask(&mut self, ask: Ask, now: u64) {
@@ -109,23 +103,21 @@ impl<T: Transport> Client<T> {
         if self.outdated {
             return self.give_up(NoAnswer::Outdated);
         }
-        if self.asks.is_empty() {
-            if self.queue.next(self.steam_id, now).is_none() {
-                return Step::Idle;
-            }
-            if now < self.retry_at {
-                // A clock set back mustn't stop uploads for longer than a wait.
-                self.retry_at = self.retry_at.min(now + LONGEST_WAIT);
-                return Step::Wait(self.retry_at - now);
-            }
+        if self.asks.is_empty() && self.races.is_empty() {
+            return Step::Idle;
         }
         if self.token.is_none() {
             // A ticket works once.
-            let Some(ticket) = self.ticket.take() else { return Step::NeedTicket };
+            let Some(ticket) = self.ticket.take() else {
+                if !self.races.is_empty() && now.abs_diff(*self.ticket_wanted.get_or_insert(now)) >= TICKET_LIMIT {
+                    return self.drop_race(NoAnswer::Offline);
+                }
+                return Step::NeedTicket;
+            };
+            self.ticket_wanted = None;
             if let Err(why) = self.sign_in(&ticket) {
                 eprintln!("typefever: could not sign in to the server: {why}");
-                let wait = self.fail(now);
-                return if self.asks.is_empty() { wait } else { self.give_up(NoAnswer::Offline) };
+                return self.give_up(NoAnswer::Offline);
             }
             if self.outdated {
                 return self.give_up(NoAnswer::Outdated);
@@ -133,13 +125,24 @@ impl<T: Transport> Client<T> {
         }
         match self.asks.pop_front() {
             Some((ask, since)) => self.answer(ask, since),
-            None => self.upload(now),
+            None => self.upload(),
         }
     }
 
-    /// Drops the oldest question, if there is one.
+    /// Drops the oldest question, or without one the oldest race.
     fn give_up(&mut self, why: NoAnswer) -> Step {
-        self.asks.pop_front().map_or(Step::Idle, |(ask, _)| Step::Answered(ask, Err(why)))
+        match self.asks.pop_front() {
+            Some((ask, _)) => Step::Answered(ask, Err(why)),
+            None => self.drop_race(why),
+        }
+    }
+
+    fn drop_race(&mut self, why: NoAnswer) -> Step {
+        let race = self.races.pop_front();
+        if self.races.is_empty() {
+            self.ticket_wanted = None;
+        }
+        race.map_or(Step::Idle, |r| Step::NotSent { client_race_id: r.client_race_id, why })
     }
 
     fn answer(&mut self, ask: Ask, since: u64) -> Step {
@@ -179,7 +182,8 @@ impl<T: Transport> Client<T> {
         self.token = None;
         self.ticket = None;
         self.asks.clear();
-        self.queue.clear(self.steam_id);
+        self.races.clear();
+        self.ticket_wanted = None;
     }
 
     fn sign_in(&mut self, ticket: &str) -> Result<(), String> {
@@ -198,62 +202,50 @@ impl<T: Transport> Client<T> {
         Ok(())
     }
 
-    fn upload(&mut self, now: u64) -> Step {
-        let Some(item) = self.queue.next(self.steam_id, now) else { return Step::Idle };
-        let id = item.race.client_race_id.clone();
-        let body = match serde_json::to_string(&item.race) {
+    /// Sends the oldest race, once. Only an expired sign-in keeps it, for the
+    /// moment signing in again takes.
+    fn upload(&mut self) -> Step {
+        let Some(race) = self.races.front() else { return Step::Idle };
+        let id = race.client_race_id.clone();
+        let body = match serde_json::to_string(race) {
             Ok(b) => b,
             Err(e) => {
-                self.queue.remove(&id);
+                self.races.pop_front();
                 return Step::Rejected { client_race_id: id, why: e.to_string() };
             }
         };
         let Ok(reply) = self.transport.send(&Call::post("/v1/races", &body), self.token.as_deref()) else {
-            return self.fail(now);
+            return self.drop_race(NoAnswer::Offline);
         };
         match reply.status {
             200..300 => match serde_json::from_str::<RaceReceipt>(&reply.body) {
                 Ok(mut receipt) => {
-                    self.queue.remove(&id);
+                    self.races.pop_front();
                     receipt.client_race_id = id;
                     self.token_proven = true;
-                    self.failures = 0;
                     Step::Uploaded(receipt)
                 }
-                // Not our server's answer. Sending it again is safe.
-                Err(_) => self.fail(now),
+                // Not our server's answer.
+                Err(_) => self.drop_race(NoAnswer::Offline),
             },
             401 => {
                 self.token = None;
                 // Expired: sign in again. A brand new token refused means
-                // something else is wrong, so don't hammer the server.
-                if std::mem::take(&mut self.token_proven) { Step::NeedTicket } else { self.fail(now) }
+                // something else is wrong.
+                if std::mem::take(&mut self.token_proven) { Step::NeedTicket } else { self.drop_race(NoAnswer::Offline) }
             }
-            // The race itself is wrong, and always will be.
-            s if refused_for_good(s, &problem(&reply).code) => {
-                self.queue.remove(&id);
+            s if refused(s, &problem(&reply).code) => {
+                self.races.pop_front();
                 Step::Rejected { client_race_id: id, why: describe(&reply) }
             }
-            _ => {
-                self.queue.move_to_back(&id);
-                self.fail(now)
-            }
+            _ => self.drop_race(NoAnswer::Offline),
         }
-    }
-
-    /// Waits twice as long after each failure in a row, up to an hour.
-    fn fail(&mut self, now: u64) -> Step {
-        let urgent = self.queue.next(self.steam_id, now).is_some_and(|q| q.is_urgent(now));
-        let wait = if urgent { URGENT_WAIT } else { (FIRST_WAIT << self.failures.min(10)).min(LONGEST_WAIT) };
-        self.failures += 1;
-        self.retry_at = now + wait;
-        Step::Wait(wait)
     }
 }
 
 /// Our server gives a code with every no. A 4xx without one came from something
 /// else (a proxy, a wrong address), except 413, which can come before our code.
-fn refused_for_good(status: u16, code: &str) -> bool {
+fn refused(status: u16, code: &str) -> bool {
     match status {
         401 | 408 | 429 => false,
         413 => true,
