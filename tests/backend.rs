@@ -1,0 +1,331 @@
+//! Uploading races, against a made-up server.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use typefever::backend::asks::{Answer, Ask, NoAnswer, RemoteReplay};
+use typefever::backend::client::{Client, Reply, Step, Transport};
+use typefever::backend::http::is_local;
+use typefever::backend::queue::{self, MAX_WAITING, Queue, Queued};
+use typefever::backend::types::{RaceKind, RaceUpload, random_uuid, version_less};
+use typefever::modes::GameMode;
+use typefever::race::Race;
+use typefever::replay::demo;
+
+const ME: u64 = 76_561_198_000_000_001;
+
+/// What was asked: path, token, body.
+type Calls = Rc<RefCell<Vec<(String, Option<String>, String)>>>;
+
+struct Server {
+    calls: Calls,
+    answers: RefCell<VecDeque<Result<(u16, String), String>>>,
+}
+
+impl Transport for Server {
+    fn send(&self, path: &str, token: Option<&str>, body: Option<&str>) -> Result<Reply, String> {
+        self.calls.borrow_mut().push((path.into(), token.map(String::from), body.unwrap_or("GET").into()));
+        self.answers.borrow_mut().pop_front().expect("no more calls expected").map(|(status, body)| Reply { status, body })
+    }
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("typefever-backend-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn race(timestamp: u64) -> RaceUpload {
+    let mut replay = demo("The quick brown fox jumps over the lazy dog, twice.", "Me", 90.0);
+    replay.timestamp = timestamp;
+    RaceUpload::new(RaceKind::Solo, None, &replay).unwrap()
+}
+
+/// A client with `races` races waiting, and a server that gives `answers`.
+fn setup(name: &str, races: u64, answers: Vec<Result<(u16, String), String>>) -> (Client<Server>, Calls, PathBuf) {
+    let dir = scratch(name);
+    for i in 0..races {
+        queue::write(&dir, &Queued { steam_id: ME, race: race(i) }).unwrap();
+    }
+    let calls = Calls::default();
+    let server = Server { calls: calls.clone(), answers: RefCell::new(answers.into()) };
+    (Client::new(server, Queue::load(dir.clone()), ME), calls, dir)
+}
+
+fn signed_in(token: &str) -> Result<(u16, String), String> {
+    Ok((200, format!(r#"{{"accessToken":"{token}","expiresAt":"1766800000","tokenType":"Bearer","player":{{"steamId":"{ME}","displayName":"Me","avatarUrl":null}},"minGameVersion":"0.0.1"}}"#)))
+}
+
+fn stored() -> Result<(u16, String), String> {
+    Ok((201, r#"{"raceId":"7","flagged":false,"personalBest":true}"#.into()))
+}
+
+fn status(code: u16) -> Result<(u16, String), String> {
+    Ok((code, r#"{"code":"SOMETHING","detail":"Why"}"#.into()))
+}
+
+#[test]
+fn signs_in_once_then_uploads_oldest_first() {
+    let (mut c, calls, dir) = setup("happy", 2, vec![signed_in("abc"), stored(), stored()]);
+    assert_eq!(c.step(100), Step::NeedTicket);
+    c.set_ticket("beef".into());
+    assert!(matches!(c.step(100), Step::Uploaded(r) if r.personal_best && r.race_id == "7"));
+    assert!(matches!(c.step(100), Step::Uploaded(_)));
+    assert_eq!(c.step(100), Step::Idle);
+
+    let calls = calls.borrow();
+    assert_eq!(calls.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["/v1/auth/steam", "/v1/races", "/v1/races"]);
+    assert!(calls[0].1.is_none() && calls[0].2.contains(r#""ticket":"beef""#));
+    assert_eq!(calls[1].1.as_deref(), Some("abc"));
+    assert!(calls[1].2.contains(r#""timestamp":0"#));
+    assert!(Queue::load(dir).is_empty(), "sent races leave the disk");
+}
+
+#[test]
+fn an_expired_token_signs_in_again_and_resends_the_same_race() {
+    let (mut c, calls, _) = setup("expired", 2, vec![signed_in("a"), stored(), status(401), signed_in("b"), stored()]);
+    c.set_ticket("1".into());
+    assert!(matches!(c.step(0), Step::Uploaded(_)));
+    assert_eq!(c.step(0), Step::NeedTicket);
+    c.set_ticket("2".into());
+    assert!(matches!(c.step(0), Step::Uploaded(_)));
+    let calls = calls.borrow();
+    assert_eq!(calls[2].2, calls[4].2, "same body, same clientRaceId");
+    assert_eq!(calls[4].1.as_deref(), Some("b"));
+}
+
+#[test]
+fn a_new_token_refused_waits_instead_of_looping() {
+    let (mut c, _, _) = setup("refused", 1, vec![signed_in("a"), status(401)]);
+    c.set_ticket("1".into());
+    assert_eq!(c.step(1000), Step::Wait(30));
+    assert_eq!(c.step(1010), Step::Wait(20));
+    assert_eq!(c.step(1030), Step::NeedTicket);
+}
+
+#[test]
+fn no_connection_keeps_the_race_and_waits_longer_each_time() {
+    let down = || Err("no route".to_string());
+    let (mut c, _, dir) = setup("down", 1, vec![signed_in("a"), down(), down(), down()]);
+    c.set_ticket("1".into());
+    assert_eq!(c.step(0), Step::Wait(30));
+    assert_eq!(c.step(30), Step::Wait(60));
+    assert_eq!(c.step(90), Step::Wait(120));
+    assert_eq!(Queue::load(dir).len(), 1);
+}
+
+#[test]
+fn a_bad_race_is_dropped_and_a_server_error_lets_others_through() {
+    let (mut c, calls, dir) = setup("bad", 3, vec![signed_in("a"), status(422), status(500), stored(), stored()]);
+    c.set_ticket("1".into());
+    assert_eq!(c.step(0), Step::Rejected("422 SOMETHING Why".into()));
+    assert_eq!(c.step(0), Step::Wait(30));
+    assert!(matches!(c.step(30), Step::Uploaded(_)));
+    assert!(matches!(c.step(30), Step::Uploaded(_)));
+    let order: Vec<bool> = calls.borrow()[2..].iter().map(|c| c.2.contains(r#""timestamp":1"#)).collect();
+    assert_eq!(order, [true, false, true], "the one that failed went last");
+    assert!(Queue::load(dir).is_empty());
+}
+
+#[test]
+fn a_refusal_from_our_server_drops_the_race() {
+    let too_big = Ok((413, String::new()));
+    let (mut c, _, dir) = setup("refusal", 3, vec![signed_in("a"), status(409), status(404), too_big]);
+    c.set_ticket("1".into());
+    for _ in 0..3 {
+        assert!(matches!(c.step(0), Step::Rejected(_)));
+    }
+    assert!(Queue::load(dir).is_empty());
+}
+
+#[test]
+fn a_ranked_race_goes_first_and_retries_fast_while_its_match_is_open() {
+    let (mut c, calls, dir) = setup("ranked", 1, vec![signed_in("a"), status(500), status(503), stored()]);
+    c.set_ticket("1".into());
+    assert_eq!(c.step(990), Step::Wait(30));
+    let mut ranked = race(1000);
+    ranked.kind = RaceKind::Ranked;
+    ranked.match_id = Some(random_uuid());
+    let item = Queued { steam_id: ME, race: ranked };
+    queue::write(&dir, &item).unwrap();
+    c.add(item, 1000);
+    assert_eq!(c.step(1001), Step::Wait(5));
+    assert!(matches!(c.step(1006), Step::Uploaded(_)));
+    assert!(calls.borrow()[2..].iter().all(|c| c.2.contains(r#""kind":"ranked""#)));
+}
+
+#[test]
+fn questions_go_before_uploads_and_ignore_their_wait() {
+    let daily = Ok((200, r#"{"day":"2026-12-28","mode":"classic","text":"Hi."}"#.to_string()));
+    let (mut c, calls, _) = setup("asks", 1, vec![signed_in("a"), status(503), daily]);
+    c.set_ticket("1".into());
+    assert_eq!(c.step(0), Step::Wait(30));
+    c.ask(Ask::Daily, 1);
+    assert!(matches!(c.step(1), Step::Answered(Ask::Daily, Ok(Answer::Daily(d))) if d.text == "Hi."));
+    assert_eq!(c.step(1), Step::Wait(29));
+    assert_eq!(calls.borrow()[2], ("/v1/daily".to_string(), Some("a".to_string()), "GET".to_string()));
+}
+
+#[test]
+fn a_question_always_gets_an_answer() {
+    let ghost = Ask::Ghost { mode: GameMode::Classic, near: 104.0 };
+    let missing = Ok((404, r#"{"code":"GHOST_NOT_FOUND"}"#.to_string()));
+    let (mut c, calls, _) = setup("answers", 0, vec![signed_in("a"), missing, Err("down".into()), signed_in("b"), status(401)]);
+    c.ask(ghost.clone(), 0);
+    assert_eq!(c.step(0), Step::NeedTicket);
+    c.set_ticket("1".into());
+    assert_eq!(c.step(0), Step::Answered(ghost, Err(NoAnswer::Refused("GHOST_NOT_FOUND".into()))));
+    assert_eq!(calls.borrow()[1].0, "/v1/ghosts?mode=classic&near=104.0");
+    c.ask(Ask::Rating, 0);
+    assert_eq!(c.step(0), Step::Answered(Ask::Rating, Err(NoAnswer::Offline)));
+    // An id from another player can't lead anywhere else.
+    let bad = Ask::Match { match_id: "../../x?y".into() };
+    c.ask(bad.clone(), 0);
+    assert!(matches!(c.step(0), Step::Answered(a, Err(NoAnswer::Refused(_))) if a == bad));
+    // Steam never gave a ticket.
+    let (mut c, _, _) = setup("noticket", 0, vec![]);
+    c.ask(Ask::Rating, 0);
+    assert_eq!(c.step(0), Step::NeedTicket);
+    assert_eq!(c.step(20), Step::Answered(Ask::Rating, Err(NoAnswer::Offline)));
+    assert_eq!(c.step(20), Step::Idle);
+}
+
+#[test]
+fn an_expired_token_asks_again_once_signed_in() {
+    let rating = || Ok((200, r#"{"rating":1512.5,"rd":80.0,"tier":"gold","placementLeft":0,"wins":3,"races":9}"#.to_string()));
+    let (mut c, _, _) = setup("askexpired", 0, vec![signed_in("a"), rating(), status(401), signed_in("b"), rating()]);
+    c.set_ticket("1".into());
+    c.ask(Ask::Rating, 0);
+    assert!(matches!(c.step(0), Step::Answered(_, Ok(_))));
+    c.ask(Ask::Rating, 5);
+    assert_eq!(c.step(5), Step::NeedTicket);
+    c.set_ticket("2".into());
+    assert!(matches!(c.step(6), Step::Answered(_, Ok(Answer::Rating(r))) if r.wins == 3));
+}
+
+#[test]
+fn boards_and_matches_read_as_the_contract_says() {
+    let entry = r#"{"place":1,"steamId":"9","displayName":"Ana","avatarUrl":null,"wpm":120.5,"accuracy":0.98,"raceId":"4"}"#;
+    let board = Ok((200, format!(r#"{{"entries":[{entry}]}}"#)));
+    let open = r#"{"matchId":"m","mode":"classic","settled":false,"entries":[{"place":null,"steamId":"9","displayName":"Ana","wpm":null,"rating":null}]}"#;
+    let ranked = r#"{"entries":[{"place":1,"steamId":"9","displayName":"Ana","avatarUrl":"x","rating":1950,"tier":"mythic"}],"you":{"place":7,"rating":1400}}"#;
+    let joined = r#"{"matchId":"m","mode":"sprint60","text":"Go.","timeLimit":60}"#;
+    let (mut c, calls, _) = setup("boards", 0, vec![signed_in("a"), board, Ok((200, open.into())), Ok((200, ranked.into())), Ok((200, joined.into()))]);
+    c.set_ticket("1".into());
+    c.ask(Ask::FriendsBoard { mode: GameMode::Words, steam_ids: vec![9, 10] }, 0);
+    c.ask(Ask::Match { match_id: random_uuid() }, 0);
+    c.ask(Ask::RankedBoard, 0);
+    c.ask(Ask::JoinMatch { match_id: random_uuid(), mode: GameMode::Sprint60 }, 0);
+    assert!(matches!(c.step(0), Step::Answered(_, Ok(Answer::Board(b))) if b.you.is_none() && b.entries[0].display_name == "Ana"));
+    assert!(matches!(c.step(0), Step::Answered(_, Ok(Answer::Match(m))) if !m.settled && m.entries[0].place.is_none()));
+    assert!(matches!(c.step(0), Step::Answered(_, Ok(Answer::RankedBoard(b))) if b.you.as_ref().is_some_and(|y| y.place == 7)));
+    assert!(matches!(c.step(0), Step::Answered(_, Ok(Answer::JoinedMatch(j))) if j.time_limit == Some(60.0)));
+    assert_eq!(calls.borrow()[1].2, r#"{"steamIds":["9","10"]}"#);
+}
+
+#[test]
+fn someone_elses_race_becomes_a_replay() {
+    let json = r#"{"raceId":"4","steamId":"9","displayName":"Ana","version":1,"timestamp":5,"mode":"sprint30","text":"ab","timeLimit":30,"wpm":1.0,"accuracy":1.0,"seconds":30.0,"inputs":[[0,"a"],[9,"\b"]]}"#;
+    let remote: RemoteReplay = serde_json::from_str(json).unwrap();
+    let replay = remote.clone().into_replay().unwrap();
+    assert_eq!((replay.name.as_str(), replay.time_limit, replay.inputs.len()), ("Ana", Some(30.0), 2));
+    assert!(RemoteReplay { version: 99, ..remote }.into_replay().is_none());
+}
+
+#[test]
+fn trouble_or_a_strange_answer_never_drops_a_race() {
+    let odd = |code| Ok((code, "<html>".to_string()));
+    let (mut c, _, dir) = setup("strange", 1, vec![signed_in("a"), odd(404), odd(200), status(408), status(429)]);
+    c.set_ticket("1".into());
+    assert_eq!(c.step(0), Step::Wait(30));
+    assert_eq!(c.step(30), Step::Wait(60));
+    assert_eq!(c.step(90), Step::Wait(120));
+    assert_eq!(c.step(210), Step::Wait(240));
+    assert_eq!(Queue::load(dir).len(), 1);
+}
+
+#[test]
+fn an_old_game_keeps_its_races_for_after_the_update() {
+    let answer = signed_in("a").map(|(s, b)| (s, b.replace("0.0.1", "99.0.0")));
+    let (mut c, calls, dir) = setup("old", 1, vec![answer]);
+    c.set_ticket("1".into());
+    assert_eq!(c.step(0), Step::Idle);
+    assert_eq!(c.step(9999), Step::Idle);
+    assert_eq!(calls.borrow().len(), 1);
+    assert_eq!(Queue::load(dir).len(), 1);
+}
+
+#[test]
+fn another_players_races_stay_put() {
+    let (mut c, calls, dir) = setup("shared", 0, vec![]);
+    let theirs = Queued { steam_id: ME + 1, race: race(5) };
+    queue::write(&dir, &theirs).unwrap();
+    c.queue.add(theirs);
+    assert_eq!(c.step(0), Step::Idle);
+    assert!(calls.borrow().is_empty());
+}
+
+#[test]
+fn the_queue_keeps_the_newest_and_adds_a_race_once() {
+    let dir = scratch("full");
+    let mut q = Queue::load(dir.clone());
+    for i in 0..=MAX_WAITING as u64 {
+        let item = Queued { steam_id: ME, race: race(i) };
+        queue::write(&dir, &item).unwrap();
+        q.add(item.clone());
+        q.add(item);
+    }
+    assert_eq!(q.len(), MAX_WAITING);
+    assert_eq!(q.next(ME, 0).unwrap().race.timestamp, 1);
+    assert_eq!(Queue::load(dir).len(), MAX_WAITING);
+}
+
+#[test]
+fn only_counting_modes_upload() {
+    let mut replay = demo("Some text to type here.", "Me", 90.0);
+    for (mode, counts) in [("classic", true), ("words", true), ("sprint30", true), ("sprint60", true), ("ghost", false), ("custom", false), ("practice", false), ("lessons", false)] {
+        replay.mode = mode.into();
+        assert_eq!(RaceUpload::new(RaceKind::Solo, None, &replay).is_some(), counts, "{mode}");
+    }
+}
+
+#[test]
+fn a_race_is_sent_in_the_agreed_shape() {
+    let v = serde_json::to_value(race(3)).unwrap();
+    for key in ["clientRaceId", "gameVersion", "kind", "version", "timestamp", "mode", "text", "timeLimit", "wpm", "accuracy", "seconds", "inputs"] {
+        assert!(v.get(key).is_some(), "{key}");
+    }
+    assert_eq!(v["kind"], "solo");
+    assert_eq!(v["inputs"][0], serde_json::json!([0, "T"]));
+    assert!(v.get("matchId").is_none() && v.get("name").is_none());
+}
+
+#[test]
+fn a_race_knows_it_was_cut() {
+    let mut r = Race::new("ab");
+    r.type_char('a', 0.0);
+    r.cut(1.0);
+    assert!(r.was_cut());
+    let mut done = Race::new("ab");
+    done.type_char('a', 0.0);
+    done.type_char('b', 1.0);
+    done.cut(2.0);
+    assert!(!done.was_cut());
+}
+
+#[test]
+fn small_helpers() {
+    let id = random_uuid();
+    assert_eq!(id.len(), 36);
+    assert_eq!(id.as_bytes()[14], b'4');
+    assert!(matches!(id.as_bytes()[19], b'8' | b'9' | b'a' | b'b'));
+    assert_ne!(id, random_uuid());
+    assert!(version_less("1.9.2", "1.10.0") && !version_less("1.0.0", "1.0.0"));
+    assert!(is_local("http://localhost:8080") && is_local("http://127.0.0.1/x"));
+    for url in ["https://localhost", "http://example.com", "http://localhost.example.com", "http://localhost:1@example.com"] {
+        assert!(!is_local(url), "{url}");
+    }
+}

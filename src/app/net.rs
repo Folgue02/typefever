@@ -159,8 +159,29 @@ impl TypeFever {
         }
     }
 
+    /// Proves to the server who you are, for signing in. The only place that
+    /// decides what the proof is.
+    fn server_ticket(&mut self) {
+        if self.backend.takes_plain_id() {
+            self.backend.ticket(self.online.me().to_string());
+        } else {
+            // Arrives later, as `Event::Ticket`.
+            self.online.request_ticket();
+        }
+    }
+
     /// Steam upkeep, every frame: callbacks, messages, avatars, progress.
     pub(super) fn net_poll(&mut self, ctx: &egui::Context, now: f64) {
+        for event in self.backend.poll() {
+            match event {
+                backend::Event::NeedTicket => self.server_ticket(),
+                backend::Event::Uploaded(r) if r.flagged => eprintln!("typefever: the server flagged race {}", r.race_id),
+                backend::Event::Uploaded(_) => {}
+                // Nothing asks yet: ranked, leaderboards, online ghosts and the
+                // daily challenge have no screens.
+                backend::Event::Answered(..) => {}
+            }
+        }
         for event in self.online.poll() {
             match event {
                 Event::Entered => {
@@ -210,6 +231,7 @@ impl TypeFever {
                 // Timed from when it arrived, not from this frame: a hidden
                 // window gets no frames, and a late "start" would delay
                 // your countdown behind everyone else's.
+                Event::Ticket(ticket) => self.backend.ticket(ticket),
                 Event::Message(from, msg, age) => self.on_message(from, msg, now - age),
             }
         }

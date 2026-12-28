@@ -49,6 +49,8 @@ pub struct Race {
     pub samples: Vec<Sample>,
     /// Timed modes end when this many seconds have passed.
     time_limit: Option<f64>,
+    /// Ended by `cut`, not by finishing.
+    was_cut: bool,
     /// Every input that changed the race, for replays and ghosts.
     inputs: Vec<Input>,
 }
@@ -105,6 +107,7 @@ impl Race {
             missed: BTreeMap::new(),
             samples: Vec::new(),
             time_limit: None,
+            was_cut: false,
             inputs: Vec::new(),
         }
     }
@@ -312,8 +315,13 @@ impl Race {
     pub fn cut(&mut self, now: f64) {
         if self.has_started() && !self.is_finished() {
             self.finished_at = Some(now);
+            self.was_cut = true;
             self.push_sample(now);
         }
+    }
+
+    pub fn was_cut(&self) -> bool {
+        self.was_cut
     }
 
     /// Per expected key: [times it came up, times it was missed], for the

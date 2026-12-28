@@ -2,6 +2,7 @@
 //! `main.rs` only opens the window. Tests live in `tests/`.
 
 pub mod app;
+pub mod backend;
 pub mod background;
 pub mod casual;
 pub mod custom;
