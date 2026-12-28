@@ -61,7 +61,7 @@ struct Category {
 }
 
 /// The page about the server and your account on it.
-pub const PRIVACY: &str = "Privacy";
+const PRIVACY: &str = "Privacy";
 const SERVER_NOTE: &str = "Your races go to typefever's server with every key you type in them, for leaderboards, replays and catching cheaters. Nothing you type outside a race is sent.";
 
 const CATEGORIES: &[Category] = &[

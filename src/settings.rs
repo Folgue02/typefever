@@ -248,8 +248,6 @@ pub struct Settings {
     /// You deleted your account on the server: nothing is sent until you start
     /// a new one, or the next race would.
     pub account_deleted: bool,
-    /// You've seen the line on Home saying that races go to the server.
-    pub server_notice_seen: bool,
 }
 
 fn daily_goal() -> u8 {
@@ -269,7 +267,6 @@ impl Default for Settings {
             selection_glow: true,
             daily_goal: daily_goal(),
             account_deleted: false,
-            server_notice_seen: false,
         }
     }
 }

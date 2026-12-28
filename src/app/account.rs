@@ -48,16 +48,6 @@ impl TypeFever {
         self.toast("Your races are sent again, to a new account.", now);
     }
 
-    /// Home says once that races are sent, until you've read it.
-    pub(super) fn server_notice(&self) -> bool {
-        matches!(self.screen, Screen::Home) && !self.settings.server_notice_seen && self.server_block().is_none()
-    }
-
-    pub(super) fn dismiss_notice(&mut self) {
-        self.settings.server_notice_seen = true;
-        self.ui_sound(UiSound::Back, 1.0);
-    }
-
     pub(super) fn refresh_account(&mut self) {
         if !self.account.waiting && self.backend.ask(Ask::Me) {
             self.account.waiting = true;
