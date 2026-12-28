@@ -23,7 +23,7 @@ impl TypeFever {
                 self.navigate(Screen::Stats, Vec2::X, now);
             }
             MenuItem::Settings => self.open_settings(now),
-            MenuItem::Quit => self.ask_quit(ctx, now),
+            MenuItem::Quit => self.quit(ctx),
         }
     }
 
@@ -80,7 +80,7 @@ impl TypeFever {
             (_, Nav::Shortcut(egui::Key::T, _)) if items.contains(&MenuItem::Squad) => self.activate_menu(MenuItem::Squad, ctx, now),
             (_, Nav::Shortcut(egui::Key::S, _)) => self.activate_menu(MenuItem::Stats, ctx, now),
             (_, Nav::Shortcut(egui::Key::Comma, _)) => self.activate_menu(MenuItem::Settings, ctx, now),
-            (_, Nav::Shortcut(egui::Key::Q, _)) => self.activate_menu(MenuItem::Quit, ctx, now),
+            (_, Nav::Shortcut(egui::Key::Q, _)) => self.ask_quit(),
 
             (HomeFocus::Menu, Nav::Down) => {
                 self.menu_selected = (self.menu_selected + 1) % menu_len;

@@ -223,6 +223,8 @@ pub struct TypeFever {
     match_dialog: Option<custom_match::MatchDraft>,
     /// Asking "leave?" (x): what you'd leave, e.g. "the lobby".
     leave_dialog: Option<&'static str>,
+    /// Asking "quit?".
+    quit_dialog: bool,
     /// Casual lobby state (votes, rounds, chat).
     casual: CasualLobby,
     /// Level and progress (in %) last told to the squad.
@@ -399,6 +401,7 @@ impl TypeFever {
             custom_team: 0,
             match_dialog: None,
             leave_dialog: None,
+            quit_dialog: false,
             casual: CasualLobby::default(),
             level_sent: None,
             squad_open: false,
@@ -536,7 +539,11 @@ impl TypeFever {
             None => {}
         }
         if quit {
-            self.ask_quit(ctx, now);
+            self.ask_quit();
+        }
+        if self.quit_dialog {
+            self.quit_dialog_input(ctx);
+            return Vec::new();
         }
         if self.connection_dialog_shown(now).is_some() {
             if nav::collect(ctx).iter().any(|n| matches!(n, Nav::Activate | Nav::Back)) {
@@ -806,6 +813,7 @@ impl eframe::App for TypeFever {
         self.leave_dialog_ui(&ctx, now);
         self.delete_dialog(&ctx, now);
         self.connection_dialog(&ctx, now);
+        self.quit_dialog_ui(&ctx);
         self.paint_toast(&ctx, now);
 
         // Typing and transitions need every frame; the slow background alone

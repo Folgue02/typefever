@@ -135,6 +135,7 @@ impl TypeFever {
                     self.screen_since = -XP_ANIM - 1.0;
                 }
             }
+            Some("quit") => self.quit_dialog = true,
             Some("settings-goals") => self.settings_screen.show_category("Goals"),
             Some("settings-deleted") => {
                 self.settings_screen.show_category("Privacy");

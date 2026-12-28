@@ -151,6 +151,7 @@ impl TypeFever {
         // Your keys are for typing now: nothing may stay open over the race.
         self.casual.hosted = None;
         self.leave_dialog = None;
+        self.quit_dialog = false;
         self.account.deleting = None;
         self.code_entry = None;
         self.squad_open = false;
