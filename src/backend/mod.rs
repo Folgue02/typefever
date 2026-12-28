@@ -1,8 +1,8 @@
 //! The game's side of typefever-api (see `docs/backend-api.md`).
 //!
-//! A background thread sends each finished race once, so the game never waits
-//! on the network. A race that can't reach the server isn't kept for later: it
-//! only counts on this computer. Without a server, solo play is the same.
+//! A background thread sends each finished race, so the game never waits on the
+//! network. A race that can't reach the server within a few quick tries isn't
+//! kept for later: it only counts on this computer. Without a server, solo play is the same.
 //!
 //! - `types`: what goes over the wire
 //! - `asks`: questions the game asks (ranked, leaderboards, ghosts, daily)
@@ -123,7 +123,7 @@ fn api_url() -> Option<String> {
 }
 
 /// The background thread: works until there's nothing to do, then sleeps
-/// until a command, or until it's time to ask for a ticket again. Ends when the game drops its handle.
+/// until a command, or until it's time to try again. Ends when the game drops its handle.
 fn run(mut client: Client<http::Http>, inbox: &Receiver<Command>, outbox: &Sender<Event>) {
     let apply = |client: &mut Client<http::Http>, command: Command| match command {
         Command::Added(race) => client.add(*race),
@@ -161,6 +161,7 @@ fn run(mut client: Client<http::Http>, inbox: &Receiver<Command>, outbox: &Sende
                 let _ = outbox.send(Event::NeedTicket);
                 Some(TICKET_WAIT)
             }
+            Step::Wait(secs) => Some(Duration::from_secs(secs)),
             Step::Idle => None,
         };
         let command = match wait {

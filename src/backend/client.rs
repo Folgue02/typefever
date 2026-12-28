@@ -45,6 +45,8 @@ pub enum Step {
     Idle,
     /// Needs a Steam ticket (`set_ticket`) to go on.
     NeedTicket,
+    /// A race didn't get through; it's tried again in this many seconds.
+    Wait(u64),
     Uploaded(RaceReceipt),
     /// The server won't take this race.
     Rejected { client_race_id: String, why: String },
@@ -56,13 +58,19 @@ pub enum Step {
 
 /// Steam gives a ticket within this, or the races waiting for it aren't sent.
 const TICKET_LIMIT: u64 = 20;
+/// Seconds before each new try of a race: enough for a short connection drop.
+/// After the last one it's given up.
+const RETRIES: [u64; 2] = [2, 4];
 /// The player is waiting for these: say so if there's no answer by now.
 const ASK_LIMIT: u64 = 20;
 
 pub struct Client<T> {
     transport: T,
-    /// Races to send, in memory only: each gets one try.
+    /// Races to send, in memory only.
     races: VecDeque<RaceUpload>,
+    /// How often the oldest race has failed, and when it may go again.
+    failures: usize,
+    retry_at: u64,
     /// Questions, and when each was asked. They go before races.
     asks: VecDeque<(Ask, u64)>,
     steam_id: u64,
@@ -80,7 +88,7 @@ pub struct Client<T> {
 
 impl<T: Transport> Client<T> {
     pub fn new(transport: T, steam_id: u64) -> Self {
-        Self { transport, races: VecDeque::new(), asks: VecDeque::new(), steam_id, ticket: None, ticket_wanted: None, token: None, token_proven: false, outdated: false }
+        Self { transport, races: VecDeque::new(), failures: 0, retry_at: 0, asks: VecDeque::new(), steam_id, ticket: None, ticket_wanted: None, token: None, token_proven: false, outdated: false }
     }
 
     pub fn set_ticket(&mut self, ticket: String) {
@@ -106,6 +114,12 @@ impl<T: Transport> Client<T> {
         if self.asks.is_empty() && self.races.is_empty() {
             return Step::Idle;
         }
+        if self.asks.is_empty() && now < self.retry_at {
+            // A clock set back mustn't make it wait longer.
+            let wait = (self.retry_at - now).min(RETRIES[RETRIES.len() - 1]);
+            self.retry_at = now + wait;
+            return Step::Wait(wait);
+        }
         if self.token.is_none() {
             // A ticket works once.
             let Some(ticket) = self.ticket.take() else {
@@ -117,7 +131,7 @@ impl<T: Transport> Client<T> {
             self.ticket_wanted = None;
             if let Err(why) = self.sign_in(&ticket) {
                 eprintln!("typefever: could not sign in to the server: {why}");
-                return self.give_up(NoAnswer::Offline);
+                return if self.asks.is_empty() { self.race_failed(now) } else { self.give_up(NoAnswer::Offline) };
             }
             if self.outdated {
                 return self.give_up(NoAnswer::Outdated);
@@ -125,7 +139,7 @@ impl<T: Transport> Client<T> {
         }
         match self.asks.pop_front() {
             Some((ask, since)) => self.answer(ask, since),
-            None => self.upload(),
+            None => self.upload(now),
         }
     }
 
@@ -137,8 +151,23 @@ impl<T: Transport> Client<T> {
         }
     }
 
+    /// The oldest race is done with, whatever came of it.
+    fn take_race(&mut self) -> Option<RaceUpload> {
+        self.failures = 0;
+        self.retry_at = 0;
+        self.races.pop_front()
+    }
+
+    /// It didn't get through: try again in a moment, or give it up.
+    fn race_failed(&mut self, now: u64) -> Step {
+        let Some(&wait) = RETRIES.get(self.failures) else { return self.drop_race(NoAnswer::Offline) };
+        self.failures += 1;
+        self.retry_at = now + wait;
+        Step::Wait(wait)
+    }
+
     fn drop_race(&mut self, why: NoAnswer) -> Step {
-        let race = self.races.pop_front();
+        let race = self.take_race();
         if self.races.is_empty() {
             self.ticket_wanted = None;
         }
@@ -183,6 +212,8 @@ impl<T: Transport> Client<T> {
         self.ticket = None;
         self.asks.clear();
         self.races.clear();
+        self.failures = 0;
+        self.retry_at = 0;
         self.ticket_wanted = None;
     }
 
@@ -202,31 +233,31 @@ impl<T: Transport> Client<T> {
         Ok(())
     }
 
-    /// Sends the oldest race, once. Only an expired sign-in keeps it, for the
-    /// moment signing in again takes.
-    fn upload(&mut self) -> Step {
+    /// Sends the oldest race. Sending it again is safe: the server knows it by
+    /// its client race id.
+    fn upload(&mut self, now: u64) -> Step {
         let Some(race) = self.races.front() else { return Step::Idle };
         let id = race.client_race_id.clone();
         let body = match serde_json::to_string(race) {
             Ok(b) => b,
             Err(e) => {
-                self.races.pop_front();
+                self.take_race();
                 return Step::Rejected { client_race_id: id, why: e.to_string() };
             }
         };
         let Ok(reply) = self.transport.send(&Call::post("/v1/races", &body), self.token.as_deref()) else {
-            return self.drop_race(NoAnswer::Offline);
+            return self.race_failed(now);
         };
         match reply.status {
             200..300 => match serde_json::from_str::<RaceReceipt>(&reply.body) {
                 Ok(mut receipt) => {
-                    self.races.pop_front();
+                    self.take_race();
                     receipt.client_race_id = id;
                     self.token_proven = true;
                     Step::Uploaded(receipt)
                 }
                 // Not our server's answer.
-                Err(_) => self.drop_race(NoAnswer::Offline),
+                Err(_) => self.race_failed(now),
             },
             401 => {
                 self.token = None;
@@ -235,10 +266,10 @@ impl<T: Transport> Client<T> {
                 if std::mem::take(&mut self.token_proven) { Step::NeedTicket } else { self.drop_race(NoAnswer::Offline) }
             }
             s if refused(s, &problem(&reply).code) => {
-                self.races.pop_front();
+                self.take_race();
                 Step::Rejected { client_race_id: id, why: describe(&reply) }
             }
-            _ => self.drop_race(NoAnswer::Offline),
+            _ => self.race_failed(now),
         }
     }
 }
