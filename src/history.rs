@@ -1,93 +1,63 @@
-//! Local race history, stored as JSON in the platform data directory
-//! (e.g. `~/.local/share/typefever/history.json` on Linux).
+//! Your races. The server keeps them; the game holds them in memory while it
+//! runs, and nothing is written to this computer.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
 
-use serde::{Deserialize, Serialize};
-
-/// Mode id saved for custom match rounds. Not `custom`: that's the Custom
+/// Mode id for custom match rounds. Not `custom`: that's the Custom
 /// text training mode, which earns nothing and stays out of the stats.
 pub const MATCH_MODE: &str = "match";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RaceRecord {
+    /// The race's `clientRaceId` on the server.
+    pub id: String,
+    /// The server has it.
+    pub sent: bool,
     /// Unix timestamp (seconds).
     pub timestamp: u64,
-    pub passage: usize,
+    /// Number of the text, or of a sprint's first one. None for words.
+    pub passage: Option<usize>,
     pub wpm: f64,
     pub accuracy: f64,
     pub seconds: f64,
-    /// Game mode id, e.g. "classic" or "sprint30". Older records are classic.
-    #[serde(default = "classic")]
+    /// Game mode id, e.g. "classic" or "sprint30", or `MATCH_MODE`.
     pub mode: String,
     /// (place, racers) in online races; None in solo races.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<(u8, u8)>,
     /// Per expected key: [times it came up, times it was missed]. Only keys
-    /// that occurred; empty in records from before it was saved.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// that occurred.
     pub keys: BTreeMap<char, [u32; 2]>,
-}
-
-fn classic() -> String {
-    "classic".into()
 }
 
 #[derive(Debug, Default)]
 pub struct History {
+    /// Oldest first; no two have the same timestamp.
     pub records: Vec<RaceRecord>,
-    path: Option<PathBuf>,
-    notice: Option<String>,
 }
 
 impl History {
-    pub fn load() -> Self {
-        let path = directories::ProjectDirs::from("", "", "typefever")
-            .map(|d| d.data_dir().join("history.json"));
-        match path {
-            Some(p) => Self::load_from(p),
-            None => Self::default(),
-        }
-    }
-
-    /// Loads the history at `path`, never losing a damaged file.
-    pub fn load_from(path: PathBuf) -> Self {
-        let loaded = crate::store::load(&path);
-        let notice = loaded.notice("race history");
-        Self { records: loaded.value(), path: Some(path), notice }
-    }
-
-    /// Says once that the file was damaged, or that it couldn't be saved.
-    pub fn take_notice(&mut self) -> Option<String> {
-        self.notice.take()
-    }
-
     pub fn push(&mut self, record: RaceRecord) {
         self.records.push(record);
-        self.save_or_say();
     }
 
-    /// Set the place of the race at `timestamp`, once an online race's
-    /// results are all in.
-    pub fn set_place(&mut self, timestamp: u64, place: (u8, u8)) {
-        let Some(r) = self.records.iter_mut().rev().find(|r| r.timestamp == timestamp) else { return };
-        if r.place != Some(place) {
-            r.place = Some(place);
-            self.save_or_say();
+    pub fn find(&mut self, id: &str) -> Option<&mut RaceRecord> {
+        self.records.iter_mut().rev().find(|r| r.id == id)
+    }
+
+    /// Takes in what the server has. Races from this session that it doesn't
+    /// have stay, until the game closes.
+    pub fn merge(&mut self, server: Vec<RaceRecord>) {
+        let theirs: HashSet<String> = server.iter().map(|r| r.id.clone()).collect();
+        for r in &mut self.records {
+            r.sent |= theirs.contains(&r.id);
         }
-    }
-
-    fn save_or_say(&mut self) {
-        if let Err(e) = self.save() {
-            eprintln!("typefever: could not save history: {e}");
-            self.notice = Some(format!("Couldn't save your race: {e}. It's lost if you close typefever now."));
+        // One you raced just now keeps its time here: replays go by it.
+        let ours: HashSet<String> = self.records.iter().map(|r| r.id.clone()).collect();
+        self.records.extend(server.into_iter().filter(|r| !ours.contains(&r.id)));
+        self.records.sort_by_key(|r| r.timestamp);
+        for i in 1..self.records.len() {
+            self.records[i].timestamp = self.records[i].timestamp.max(self.records[i - 1].timestamp + 1);
         }
-    }
-
-    fn save(&self) -> std::io::Result<()> {
-        let Some(path) = &self.path else { return Ok(()) };
-        crate::store::save(path, &self.records)
     }
 
     /// Experience: roughly the number of correct characters ever typed.
@@ -95,13 +65,13 @@ impl History {
         xp_of(&self.records)
     }
 
-    /// (level, progress to the next level 0..1)
     /// Average speed of the last 10 races, if any.
     pub fn recent_wpm(&self) -> Option<f32> {
         let last: Vec<f64> = self.records.iter().rev().take(10).map(|r| r.wpm).collect();
         (!last.is_empty()).then(|| (last.iter().sum::<f64>() / last.len() as f64) as f32)
     }
 
+    /// (level, progress to the next level 0..1)
     pub fn level(&self) -> (u32, f32) {
         level_of(self.xp())
     }

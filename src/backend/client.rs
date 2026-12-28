@@ -15,6 +15,7 @@ pub struct Reply {
 pub enum Method {
     Get,
     Post,
+    Put,
     Patch,
     Delete,
 }
@@ -178,7 +179,7 @@ impl<T: Transport> Client<T> {
         let Some((method, path, body)) = ask.request() else {
             return Step::Answered(ask, Err(NoAnswer::Refused("INVALID_ID".into())));
         };
-        let result = match self.transport.send(&Call { method, path: &path, body: body.as_deref(), large: ask == Ask::Export }, self.token.as_deref()) {
+        let result = match self.transport.send(&Call { method, path: &path, body: body.as_deref(), large: matches!(ask, Ask::Export | Ask::Races) }, self.token.as_deref()) {
             Err(_) => Err(NoAnswer::Offline),
             Ok(r) => match r.status {
                 200..300 => {

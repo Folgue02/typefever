@@ -226,6 +226,8 @@ pub struct Online {
     steam: Option<Steam>,
     /// Why online play is off, when it is.
     why_off: String,
+    /// Without Steam, in tests: who you are to a server on this computer.
+    test_id: u64,
     lobby: Option<LobbyId>,
     visibility: Visibility,
     owner: u64,
@@ -311,10 +313,18 @@ impl Online {
         online
     }
 
+    /// No Steam, but a server in development takes you for `id`.
+    pub fn offline_as(id: u64) -> Self {
+        let mut online = Self::offline("Online play is turned off (TYPEFEVER_TEST_STEAM_ID)");
+        online.test_id = id;
+        online
+    }
+
     pub fn offline(why: &str) -> Self {
         Self {
             steam: None,
             why_off: why.into(),
+            test_id: 0,
             lobby: None,
             visibility: Visibility::Friends,
             owner: 0,
@@ -362,7 +372,7 @@ impl Online {
         match &self.steam {
             Some(s) => s.me.raw(),
             None if self.fake => 1,
-            None => 0,
+            None => self.test_id,
         }
     }
 

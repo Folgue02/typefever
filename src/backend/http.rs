@@ -10,7 +10,9 @@ use super::client::{Call, Method, Reply, Transport};
 /// Answers are small; anything bigger isn't ours.
 const MAX_REPLY: u64 = 1024 * 1024;
 const TIME: Duration = Duration::from_secs(20);
-/// An export has every race with its keystrokes.
+/// To be connected at all: the player may be waiting for it.
+const CONNECT_TIME: Duration = Duration::from_secs(10);
+/// An export has every race with its keystrokes, and the list of races grows.
 const MAX_LARGE_REPLY: u64 = 512 * 1024 * 1024;
 const LARGE_TIME: Duration = Duration::from_secs(300);
 
@@ -36,6 +38,7 @@ impl Http {
             .https_only(!is_local(base))
             .http_status_as_error(false)
             .max_redirects(0)
+            .timeout_connect(Some(CONNECT_TIME))
             .user_agent(format!("typefever/{}", super::types::GAME_VERSION))
             .build()
             .new_agent();
@@ -76,8 +79,12 @@ impl Transport for Http {
                 }
                 r.call()
             }
-            Method::Post | Method::Patch => {
-                let r = if call.method == Method::Post { self.agent.post(url) } else { self.agent.patch(url) };
+            Method::Post | Method::Put | Method::Patch => {
+                let r = match call.method {
+                    Method::Post => self.agent.post(url),
+                    Method::Put => self.agent.put(url),
+                    _ => self.agent.patch(url),
+                };
                 let mut r = r.config().timeout_global(Some(time)).build().header("Content-Type", "application/json");
                 if let Some(a) = &auth {
                     r = r.header("Authorization", a);

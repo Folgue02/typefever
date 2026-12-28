@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::client::Method;
-use super::types::text_or_number;
+use super::types::{StoredRace, text_or_number};
 use crate::modes::GameMode;
 use crate::race::Input;
 use crate::replay::Replay;
@@ -32,6 +32,10 @@ pub enum Ask {
     Ghost { mode: GameMode, near: f64 },
     Replay { race_id: String },
     Daily,
+    /// All your races.
+    Races,
+    /// Where you finished in an online race, by its client race id.
+    Place { race: String, place: u8, racers: u8 },
     /// Your account on the server.
     Me,
     /// Whether others see you on leaderboards, and get your runs.
@@ -52,6 +56,7 @@ pub enum Answer {
     RankedBoard(RankedBoard),
     Replay(RemoteReplay),
     Daily(Daily),
+    Races(Vec<StoredRace>),
     Me(Me),
     /// The JSON as it came.
     Export(String),
@@ -98,6 +103,11 @@ impl Ask {
             Self::Ghost { mode, near } => get(format!("/v1/ghosts?mode={}&near={near:.1}", mode.id())),
             Self::Replay { race_id } => get(format!("/v1/races/{}/replay", id(race_id)?)),
             Self::Daily => get("/v1/daily".into()),
+            Self::Races => get(format!("{ME}/races")),
+            Self::Place { race, place, racers } => {
+                let body = serde_json::json!({ "place": place, "racers": racers }).to_string();
+                Some((Method::Put, format!("/v1/races/{}/place", id(race)?), Some(body)))
+            }
             Self::Me => get(ME.into()),
             Self::ShowOnBoards(show) => {
                 let body = serde_json::json!({ "showOnLeaderboards": show }).to_string();
@@ -121,13 +131,20 @@ impl Ask {
             Self::RankedBoard => Answer::RankedBoard(json(body)?),
             Self::Ghost { .. } | Self::Replay { .. } => Answer::Replay(json(body)?),
             Self::Daily => Answer::Daily(json(body)?),
+            Self::Races => {
+                #[derive(Deserialize)]
+                struct Races {
+                    races: Vec<StoredRace>,
+                }
+                Answer::Races(json::<Races>(body)?.races)
+            }
             Self::Me => Answer::Me(json(body)?),
             Self::Export => {
                 json::<serde_json::Map<String, serde_json::Value>>(body)?;
                 Answer::Export(body.to_string())
             }
             // Something else's page (a hotel's sign-in) must not read as done.
-            Self::ShowOnBoards(_) | Self::DeleteAccount => body.trim().is_empty().then_some(Answer::Done)?,
+            Self::ShowOnBoards(_) | Self::DeleteAccount | Self::Place { .. } => body.trim().is_empty().then_some(Answer::Done)?,
         })
     }
 }

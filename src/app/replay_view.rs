@@ -1,16 +1,13 @@
 //! Watching replays and racing ghosts.
 
 use super::*;
+use super::my_races::ReplayFor;
 use crate::widgets::GlassFrame;
 
 impl TypeFever {
     /// Race against the recorded run `timestamp`, on its text and rules.
     pub(super) fn start_ghost(&mut self, timestamp: u64, now: f64) {
-        let Some(replay) = self.replays.get(timestamp) else {
-            self.ui_sound(UiSound::Back, 0.9);
-            self.toast("That race has no replay.", now);
-            return;
-        };
+        let Some(replay) = self.replay_or_ask(timestamp, ReplayFor::Ghost, now) else { return };
         self.race_against(replay, now);
     }
 
@@ -24,11 +21,7 @@ impl TypeFever {
 
     /// Watch the recorded race `timestamp`.
     pub(super) fn open_replay(&mut self, timestamp: u64, number: Option<usize>, now: f64) {
-        let Some(replay) = self.replays.get(timestamp) else {
-            self.ui_sound(UiSound::Back, 0.9);
-            self.toast("No replay for this race. Races are recorded from now on.", now);
-            return;
-        };
+        let Some(replay) = self.replay_or_ask(timestamp, ReplayFor::Watch(number), now) else { return };
         self.ui_sound(UiSound::Select, 1.0);
         self.watch(replay, number, now);
     }

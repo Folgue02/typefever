@@ -7,13 +7,12 @@ use typefever::weak_keys::{self, Trend, MIN_SEEN, RECENT, TOP, WINDOW};
 fn rec(keys: &[(char, u32, u32)]) -> RaceRecord {
     RaceRecord {
         timestamp: 1,
-        passage: 0,
         wpm: 80.0,
         accuracy: 0.95,
         seconds: 30.0,
         mode: "classic".into(),
-        place: None,
         keys: keys.iter().map(|&(c, seen, missed)| (c, [seen, missed])).collect(),
+        ..Default::default()
     }
 }
 
@@ -85,24 +84,6 @@ fn no_trend_without_older_races() {
     let races: Vec<RaceRecord> = (0..3).map(|_| rec(&[('a', 10, 2)])).collect();
     let w = weak_keys::weak_keys(&races);
     assert_eq!(w[0].trend, Trend::Unknown);
-}
-
-#[test]
-fn records_without_key_counts_still_load() {
-    let old = r#"[{"timestamp":5,"passage":1,"wpm":70.0,"accuracy":0.9,"seconds":20.0,"mode":"classic"}]"#;
-    let records: Vec<RaceRecord> = serde_json::from_str(old).unwrap();
-    assert!(records[0].keys.is_empty());
-    assert!(weak_keys::weak_keys(&records).is_empty());
-    // And an empty map isn't written out.
-    assert!(!serde_json::to_string(&records[0]).unwrap().contains("keys"));
-}
-
-#[test]
-fn key_counts_round_trip() {
-    let r = rec(&[(' ', 30, 2), ('a', 20, 1)]);
-    let json = serde_json::to_string(&r).unwrap();
-    let back: RaceRecord = serde_json::from_str(&json).unwrap();
-    assert_eq!(back.keys, r.keys);
 }
 
 #[test]

@@ -40,6 +40,17 @@ const TEXT_DIM: u32 = 0x8b91a1;
 /// What quiet text was before; now only the text still to type.
 const UNTYPED: u32 = 0x6f7585;
 
+impl Rgb {
+    /// This color moved toward `to`: 0 is this one, 1 is `to`.
+    pub fn mix(self, to: Rgb, t: f32) -> Rgb {
+        let mut out = self.0;
+        for (o, to) in out.iter_mut().zip(to.0) {
+            *o = (f32::from(*o) + (f32::from(to) - f32::from(*o)) * t).round() as u8;
+        }
+        Rgb(out)
+    }
+}
+
 impl Palette {
     /// Text you haven't typed yet: big, so it can be fainter, and typed text
     /// stands out from it.

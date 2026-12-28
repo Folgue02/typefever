@@ -3,7 +3,7 @@ use typefever::profile::BadgeKind;
 use typefever::recap::{Gap, Recap};
 
 fn rec(wpm: f64, mode: &str) -> RaceRecord {
-    RaceRecord { timestamp: 1_000_000, passage: 0, wpm, accuracy: 0.95, seconds: 30.0, mode: mode.into(), place: None, keys: Default::default() }
+    RaceRecord { timestamp: 1_000_000, wpm, accuracy: 0.95, seconds: 30.0, mode: mode.into(), ..Default::default() }
 }
 
 fn recs(wpms: &[f64]) -> Vec<RaceRecord> {

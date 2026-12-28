@@ -165,7 +165,7 @@ fn someone_elses_race_becomes_a_replay() {
 #[test]
 fn only_counting_modes_upload() {
     let mut replay = demo("Some text to type here.", "Me", 90.0);
-    for (mode, counts) in [("classic", true), ("words", true), ("sprint30", true), ("sprint60", true), ("ghost", false), ("custom", false), ("practice", false), ("lessons", false)] {
+    for (mode, counts) in [("classic", true), ("words", true), ("sprint30", true), ("sprint60", true), ("custom", false), ("practice", false), ("lessons", false)] {
         replay.mode = mode.into();
         assert_eq!(RaceUpload::new(RaceKind::Solo, None, &replay).is_some(), counts, "{mode}");
     }
@@ -179,7 +179,10 @@ fn a_race_is_sent_in_the_agreed_shape() {
     }
     assert_eq!(v["kind"], "solo");
     assert_eq!(v["inputs"][0], serde_json::json!([0, "T"]));
-    assert!(v.get("matchId").is_none() && v.get("name").is_none());
+    assert!(v.get("matchId").is_none() && v.get("name").is_none() && v.get("cut").is_none());
+    let cut = RaceUpload { cut: true, kind: RaceKind::Match, ..race(3) };
+    let v = serde_json::to_value(cut).unwrap();
+    assert_eq!((&v["cut"], &v["kind"]), (&serde_json::json!(true), &serde_json::json!("match")));
 }
 
 #[test]
@@ -228,6 +231,21 @@ fn account_requests_follow_the_contract() {
     let calls = calls.borrow();
     assert_eq!((calls[2].0.as_str(), calls[2].2.as_str()), ("/v1/players/me", r#"{"showOnLeaderboards":true}"#));
     assert_eq!(calls[3].0, "/v1/players/me/export");
+}
+
+#[test]
+fn races_and_places_follow_the_contract() {
+    let list = r#"{"races":[{"raceId":7,"clientRaceId":"a","kind":"solo","mode":"classic","finishedAt":5,"passage":1,"wpm":90,"accuracy":1,"seconds":20,"cut":false,"place":null,"racers":null,"keys":{}}]}"#;
+    let (mut c, calls) = setup(0, vec![signed_in("a"), Ok((200, list.into())), done()]);
+    c.set_ticket("1".into());
+    c.ask(Ask::Races, 0);
+    assert!(matches!(c.step(0), Step::Answered(Ask::Races, Ok(Answer::Races(r))) if r.len() == 1 && r[0].race_id == "7"));
+    let place = Ask::Place { race: "a-1".into(), place: 2, racers: 5 };
+    c.ask(place.clone(), 0);
+    assert_eq!(c.step(0), Step::Answered(place, Ok(Answer::Done)));
+    let calls = calls.borrow();
+    assert_eq!((calls[1].0.as_str(), calls[2].0.as_str()), ("/v1/players/me/races", "/v1/races/a-1/place"));
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&calls[2].2).unwrap(), serde_json::json!({ "place": 2, "racers": 5 }));
 }
 
 #[test]

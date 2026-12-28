@@ -1,26 +1,34 @@
 use typefever::replay::*;
-use std::collections::BTreeSet;
 use typefever::history::History;
 use typefever::race::Race;
 use typefever::history::RaceRecord;
 
 fn rec(ts: u64, wpm: f64, mode: &str) -> RaceRecord {
-    RaceRecord { timestamp: ts, passage: 0, wpm, accuracy: 1.0, seconds: 10.0, mode: mode.into(), place: None, keys: Default::default() }
+    RaceRecord { timestamp: ts, wpm, accuracy: 1.0, seconds: 10.0, mode: mode.into(), ..Default::default() }
 }
 
 #[test]
-fn keeps_latest_and_each_modes_best() {
+fn a_replay_is_here_or_on_the_server() {
     let mut h = History::default();
-    h.records.push(rec(1, 150.0, "classic"));
-    h.records.push(rec(2, 40.0, "sprint30"));
-    for i in 0..KEEP_LATEST as u64 {
-        h.records.push(rec(100 + i, 60.0, "classic"));
-    }
-    let have: BTreeSet<u64> = h.records.iter().map(|r| r.timestamp).collect();
-    let keep = keep_set(&h, &have);
-    assert!(keep.contains(&1), "best classic kept");
-    assert!(keep.contains(&2), "best sprint kept");
-    assert_eq!(keep.len(), KEEP_LATEST + 2);
+    h.push(rec(1, 150.0, "match"));
+    h.push(rec(2, 90.0, "classic"));
+    h.push(rec(3, 120.0, "sprint30"));
+    h.push(rec(4, 140.0, "classic"));
+    let mut store = ReplayStore::default();
+    store.on_server(1, "11".into());
+    store.on_server(3, "13".into());
+    store.add(Replay { timestamp: 2, ..demo("some text that is long enough to have a mistake", "me", 90.0) });
+    assert!(store.has(2) && store.has(3) && !store.has(4));
+    assert_eq!(store.best(&h), Some(3), "no replay for 4, and match rounds aren't ghosts");
+
+    assert!(store.get(3).is_none());
+    assert_eq!(store.arrived("99", None), None, "someone else's");
+    assert_eq!(store.arrived("13", None), Some(3));
+    assert!(store.failed(3) && store.has(3));
+    let theirs = demo("some text that is long enough to have a mistake", "me", 120.0);
+    assert_eq!(store.arrived("13", Some(Replay { timestamp: 999, ..theirs })), Some(3));
+    assert_eq!(store.get(3).map(|r| r.timestamp), Some(3));
+    assert!(!store.failed(3));
 }
 
 #[test]

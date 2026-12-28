@@ -489,8 +489,9 @@ impl StatsScreen {
         let Some(r) = self.selected(p).cloned() else {
             return;
         };
-        if self.details.as_ref().map(|d| d.0) != Some(r.timestamp) {
-            self.details = Some((r.timestamp, replays.get(r.timestamp).map(|rep| Details::of(&rep))));
+        // Again once its replay has come from the server.
+        if self.details.as_ref().is_none_or(|d| d.0 != r.timestamp || d.1.is_none()) {
+            self.details = Some((r.timestamp, replays.get(r.timestamp).map(Details::of)));
         }
         let d = self.details.as_ref().and_then(|d| d.1.as_ref());
         let training = GameMode::from_id(&r.mode).is_some_and(|g| g.is_training());
@@ -532,8 +533,15 @@ impl StatsScreen {
             }
             Some(_) => {}
             None => {
+                let text = if !replays.has(r.timestamp) {
+                    "No speed graph, replay or ghost for this one."
+                } else if replays.failed(r.timestamp) {
+                    "The speed graph couldn't be loaded. Open the race again to retry."
+                } else {
+                    "Loading the speed graph…"
+                };
                 ui.label(
-                    egui::RichText::new("Played before replays were recorded: no speed graph, replay or ghost for this one.")
+                    egui::RichText::new(text)
                         .size(size::SMALL)
                         .color(pal.text_dim.color()),
                 );

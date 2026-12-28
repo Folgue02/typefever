@@ -10,9 +10,10 @@
 use typefever::backend::asks::{Answer, Ask, NoAnswer};
 use typefever::backend::client::{Client, Step};
 use typefever::backend::http::{Http, is_local};
-use typefever::backend::types::{RaceKind, RaceUpload};
+use typefever::backend::types::{RaceKind, RaceUpload, random_uuid};
 use typefever::daily::now;
-use typefever::replay::demo;
+use typefever::race::Race;
+use typefever::replay::{Replay, demo};
 
 fn player() -> u64 {
     std::env::var("TYPEFEVER_TEST_STEAM_ID").ok().and_then(|s| s.parse().ok()).expect("set TYPEFEVER_TEST_STEAM_ID")
@@ -60,7 +61,46 @@ fn a_players_whole_life() {
     assert!(board.you.is_some());
     let Ok(Answer::Replay(theirs)) = ask(&mut c, Ask::Replay { race_id: receipt.race_id }) else { panic!("no replay") };
     let theirs = theirs.into_replay().unwrap();
-    assert_eq!((theirs.text, theirs.inputs), (daily.text, replay.inputs));
+    assert_eq!((theirs.text, theirs.inputs), (daily.text.clone(), replay.inputs.clone()));
+
+    // A custom match round its clock ended, with a place told later.
+    let mut run = Race::new(&daily.text);
+    for &i in &replay.inputs[..60] {
+        run.apply(i);
+    }
+    let end = replay.inputs[59].t() + 0.5;
+    run.cut(end);
+    let r = run.result().unwrap();
+    let round = Replay { mode: "classic".into(), time_limit: None, wpm: r.wpm, accuracy: r.accuracy, seconds: r.seconds, inputs: r.inputs, ..replay.clone() };
+    let round = RaceUpload { cut: true, ..RaceUpload::new(RaceKind::Match, None, &round).unwrap() };
+    c.add(round.clone());
+    let Step::Uploaded(cut) = c.step(now()) else { panic!("cut race not uploaded") };
+    println!("cut race: {cut:?}");
+    assert!(!cut.flagged && !cut.personal_best);
+    assert_eq!(ask(&mut c, Ask::Place { race: round.client_race_id.clone(), place: 2, racers: 5 }), Ok(Answer::Done));
+    assert!(matches!(ask(&mut c, Ask::Place { race: random_uuid(), place: 1, racers: 2 }), Err(NoAnswer::Refused(code)) if code == "RACE_NOT_FOUND"));
+    let mut ghost = replay.clone();
+    ghost.mode = "classic".into();
+    ghost.time_limit = None;
+    c.add(RaceUpload::new(RaceKind::Ghost, None, &ghost).unwrap());
+    let Step::Uploaded(against) = c.step(now()) else { panic!("ghost race not uploaded") };
+    assert!(!against.flagged);
+
+    // All of them come back as the game would have kept them.
+    let Ok(Answer::Races(races)) = ask(&mut c, Ask::Races) else { panic!("no races") };
+    println!("races: {races:?}");
+    let races: Vec<_> = races.into_iter().map(|r| r.into_record()).collect();
+    assert_eq!(races.iter().map(|r| r.mode.as_str()).collect::<Vec<_>>(), [daily.mode.as_str(), "match", "ghost"]);
+    assert_eq!((races[1].id.as_str(), races[1].place), (round.client_race_id.as_str(), Some((2, 5))));
+    assert_eq!(races[1].keys, run.key_counts(), "cut short");
+    let mut whole = replay.new_race();
+    for &i in &replay.inputs {
+        whole.apply(i);
+    }
+    assert_eq!(races[0].keys, whole.key_counts());
+    assert!((races[1].wpm - r.wpm).abs() < 0.5 && (races[1].seconds - r.seconds).abs() < 0.1);
+    let Ok(Answer::Replay(back)) = ask(&mut c, Ask::Replay { race_id: cut.race_id }) else { panic!("no replay of the cut race") };
+    assert_eq!(back.inputs.len(), 60);
 
     assert_eq!(ask(&mut c, Ask::ShowOnBoards(false)), Ok(Answer::Done));
     let Ok(Answer::Board(board)) = ask(&mut c, Ask::DailyBoard) else { panic!("no board") };

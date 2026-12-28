@@ -10,7 +10,11 @@ impl TypeFever {
             return;
         }
         let text = self.passages[self.passage].clone();
+        if screen.is_some_and(|s| !matches!(s, "stats-new" | "offline" | "connecting" | "no-connection")) {
+            self.dev_history(&text);
+        }
         match screen {
+            Some(which @ ("offline" | "connecting" | "no-connection")) => self.dev_connection(which),
             Some("stats-race") => self.stats_screen.open_details(1),
             Some("race-long") => {
                 // The longest text, nearly done.
@@ -87,7 +91,7 @@ impl TypeFever {
                 }
                 let Some(result) = race.result() else { return };
                 let mode = if which == "results-ghost" { GameMode::Ghost } else { GameMode::Classic };
-                let rec = |i: u64, wpm: f64, accuracy: f64, seconds: f64| RaceRecord { timestamp: 1_760_000_000 + i * 600, passage: 0, wpm, accuracy, seconds, mode: mode.id().into(), place: None, keys: Default::default() };
+                let rec = |i: u64, wpm: f64, accuracy: f64, seconds: f64| RaceRecord { timestamp: 1_760_000_000 + i * 600, wpm, accuracy, seconds, mode: mode.id().into(), ..Default::default() };
                 self.history.records = (0..11).map(|i| rec(i, usual - 4.0 + (i % 5) as f64, 0.96, 40.0)).collect();
                 let last = rec(20, result.wpm, result.accuracy, result.seconds);
                 self.recap = Recap::new(&self.history.records, &last, (which == "results-ghost").then_some(Gap::Seconds(2.1)));
@@ -118,7 +122,7 @@ impl TypeFever {
                 let today = (0..today).rev().map(|i| now - 60 * i);
                 self.history.records = past
                     .chain(today)
-                    .map(|timestamp| RaceRecord { timestamp, passage: 0, wpm: 80.0, accuracy: 0.96, seconds: 40.0, mode: "classic".into(), place: None, keys: Default::default() })
+                    .map(|timestamp| RaceRecord { timestamp, wpm: 80.0, accuracy: 0.96, seconds: 40.0, mode: "classic".into(), ..Default::default() })
                     .collect();
                 let xp = self.history.xp();
                 self.results_xp = (xp - 300.0, xp);
@@ -359,8 +363,30 @@ impl TypeFever {
         self.challenge.today = Some(today);
     }
 
+    /// Two weeks of made-up races, the latest ones with a replay.
+    fn dev_history(&mut self, text: &str) {
+        let now = crate::daily::now();
+        for i in 0..78u64 {
+            let mode = ["classic", "classic", "sprint30", "classic", "words", "classic", "ghost", "match"][(i % 8) as usize];
+            let ago = (77 - i) * 4 * 3600 + 600;
+            let wobble = (i as f64 * 1.7).sin();
+            self.history.push(RaceRecord {
+                timestamp: now - ago,
+                wpm: 84.0 + 0.15 * i as f64 + 7.0 * wobble,
+                accuracy: 0.965 + 0.02 * wobble,
+                seconds: if mode == "sprint30" { 30.0 } else { 28.0 + 4.0 * wobble },
+                mode: mode.into(),
+                place: (mode == "match").then_some((2, 4)),
+                ..Default::default()
+            });
+            if i >= 70 {
+                self.replays.add(Replay { timestamp: now - ago, ..crate::replay::demo(text, &self.username, 90.0 + wobble) });
+            }
+        }
+    }
+
     /// Debug builds, stats test screens: made-up races with per-key counts
-    /// for the weak keys card, since older history has none. Kept in memory.
+    /// for the weak keys card. Kept in memory.
     pub(super) fn dev_key_records(&self) -> Option<Vec<RaceRecord>> {
         let screen = std::env::var("TYPEFEVER_DEV_SCREEN").ok().filter(|_| cfg!(debug_assertions))?;
         if !matches!(screen.as_str(), "stats" | "compare" | "stats-race") {
@@ -399,7 +425,7 @@ impl TypeFever {
                         (c, [seen, missed.min(seen)])
                     })
                     .collect();
-                RaceRecord { timestamp: 1_800_000_000 + i as u64 * 600, passage: 0, wpm: 80.0, accuracy: 0.96, seconds: 40.0, mode: "classic".into(), place: None, keys }
+                RaceRecord { timestamp: 1_800_000_000 + i as u64 * 600, wpm: 80.0, accuracy: 0.96, seconds: 40.0, mode: "classic".into(), keys, ..Default::default() }
             })
             .collect();
         Some(records)

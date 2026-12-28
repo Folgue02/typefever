@@ -1,7 +1,7 @@
 //! Racing and results, solo or online.
 
 use super::*;
-use crate::backend::types::{RaceKind, RaceUpload};
+use crate::backend::types::random_uuid;
 
 impl TypeFever {
     pub(super) fn random_passage(&mut self) -> usize {
@@ -299,13 +299,16 @@ impl TypeFever {
             let mut timestamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
-            // Replays are named by timestamp, so two races can't share one.
+            // Replays go by timestamp, so two races can't share one.
             if let Some(last) = self.history.records.last() {
                 timestamp = timestamp.max(last.timestamp + 1);
             }
+            let id = random_uuid();
             let record = RaceRecord {
+                id: id.clone(),
+                sent: false,
                 timestamp,
-                passage: self.passage,
+                passage: (self.mode != GameMode::Words).then_some(self.passage),
                 wpm: result.wpm,
                 accuracy: result.accuracy,
                 seconds: result.seconds,
@@ -320,7 +323,7 @@ impl TypeFever {
             let recap = Recap::new(&self.history.records, &record, ghost);
             self.history.push(record);
             if let Some(net) = self.net.as_mut().filter(|_| !in_round) {
-                net.unsettled = Some((now, timestamp));
+                net.unsettled = Some((now, id.clone()));
             }
             if self.net.as_ref().is_some_and(|n| n.set.is_some()) {
                 self.online.set_last(result.wpm as f32);
@@ -331,7 +334,8 @@ impl TypeFever {
                 let replay = Replay {
                     version: crate::replay::VERSION,
                     timestamp,
-                    mode: self.mode.id().to_string(),
+                    // A ghost race is in the mode of the run it was against.
+                    mode: self.ghost.as_ref().filter(|_| self.net.is_none()).map_or(self.mode.id(), |g| &g.replay.mode).to_string(),
                     name: self.username.clone(),
                     text: self.race_text.clone(),
                     time_limit: self.race.time_limit(),
@@ -340,9 +344,9 @@ impl TypeFever {
                     seconds: result.seconds,
                     inputs: result.inputs.clone(),
                 };
-                self.replays.save(&replay, &self.history);
-                self.upload(&replay);
-                self.results_replay = self.replays.has(timestamp).then_some(timestamp);
+                self.upload(&id, &replay);
+                self.replays.add(replay);
+                self.results_replay = Some(timestamp);
             }
             // Custom matches: all rounds once it's over, else the round just raced.
             let view = match &self.custom_match {
@@ -353,27 +357,6 @@ impl TypeFever {
             self.results_view = ResultsView { view, player: Some(self.online.me()), details: None };
             self.celebrate(recap, now);
             self.navigate(Screen::Results(result), Vec2::Y, now);
-        }
-    }
-
-    /// Queues a finished race for the server, if it's one that counts.
-    fn upload(&mut self, replay: &Replay) {
-        // Not typed to the end: the round's time ran out.
-        if self.race.was_cut() {
-            return;
-        }
-        let kind = match &self.net {
-            None if self.is_daily() => RaceKind::Daily,
-            None => RaceKind::Solo,
-            Some(n) if n.round.is_some() => return,
-            Some(n) if n.set.is_some() => RaceKind::Casual,
-            Some(_) => RaceKind::Squad,
-        };
-        if let Some(race) = RaceUpload::new(kind, None, replay) {
-            if kind == RaceKind::Daily && self.backend.is_on() {
-                self.challenge.sent = crate::challenge::Sent::Sending(race.client_race_id.clone());
-            }
-            self.backend.upload(race);
         }
     }
 
