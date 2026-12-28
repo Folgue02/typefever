@@ -69,7 +69,8 @@ your data and delete the account.
 ## Trying it against a real server
 
 `tests/live_server.rs` runs the real client through a player's whole life. Its
-first lines say how. Use a throwaway database: it deletes the player at the end.
+first lines say how. `tests/live_app.rs` opens the game itself against one. Use a throwaway
+database: both delete the player at the end.
 
 ## Which server
 

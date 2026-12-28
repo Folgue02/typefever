@@ -195,6 +195,9 @@ impl TypeFever {
                 backend::Event::Uploaded(r) => {
                     if r.flagged {
                         eprintln!("typefever: the server flagged race {}", r.race_id);
+                        if !matches!(self.screen, Screen::Racing) {
+                            self.toast("The server couldn't confirm that race, so it won't count or be saved.", now);
+                        }
                     }
                     self.connection_seen();
                     self.race_uploaded(&r);

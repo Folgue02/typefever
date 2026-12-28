@@ -313,12 +313,14 @@ impl TypeFever {
         let deck = || crate::passages::Deck::new(passages.len(), &[]);
         let (mut deck, sprint_deck) = (deck(), deck());
         let passage = deck.deal();
+        let test_id = std::env::var("TYPEFEVER_TEST_STEAM_ID").ok().and_then(|s| s.parse::<u64>().ok());
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
             Some("lobby" | "online" | "online-full" | "casual-warmup" | "invite" | "squad" | "squad-home" | "home-friends" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-solo" | "casual-leave" | "casual-home" | "casual-results") => {
                 Online::fake(&username)
             }
             Some(_) => Online::offline("Online play is off on test screens"),
+            None if cfg!(debug_assertions) && test_id.is_some() => Online::offline_as(test_id.unwrap_or(0)),
             None if std::env::var_os("TYPEFEVER_NO_STEAM").is_some() => Online::offline("Online play is turned off (TYPEFEVER_NO_STEAM)"),
             None => Online::start(),
         };
