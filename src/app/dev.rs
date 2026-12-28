@@ -12,6 +12,16 @@ impl TypeFever {
         let text = self.passages[self.passage].clone();
         match screen {
             Some("stats-race") => self.stats_screen.open_details(1),
+            Some("race-long") => {
+                // The longest text, nearly done.
+                self.race_text = self.passages.iter().max_by_key(|p| p.len()).cloned().unwrap_or(text);
+                self.race = Race::new(&self.race_text);
+                self.race.start_at(-30.0);
+                let typed: Vec<char> = self.race.text().to_vec();
+                for (i, &c) in typed[..typed.len() - 40].iter().enumerate() {
+                    self.race.type_char(c, -30.0 + i as f64 * 0.1);
+                }
+            }
             Some(which @ ("daily" | "daily-offline" | "daily-empty")) => self.dev_daily(which, text),
             Some("replay") => {
                 let replay = crate::replay::demo(&text, &self.username, 92.0);

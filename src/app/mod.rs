@@ -110,6 +110,8 @@ struct Transition {
 
 pub struct TypeFever {
     passages: Vec<String>,
+    deck: crate::passages::Deck,
+    sprint_deck: crate::passages::Deck,
     passage: usize,
     race: Race,
     screen: Screen,
@@ -258,12 +260,7 @@ pub struct TypeFever {
 
 impl TypeFever {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        let passages: Vec<String> = include_str!("../../assets/passages.txt")
-            .split("\n\n")
-            .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
-            .filter(|p| !p.is_empty())
-            .collect();
-        let passage = rand::random_range(0..passages.len());
+        let passages = crate::passages::load();
         let (settings, settings_notice) = Settings::load_with_notice();
         let username = std::env::var("USER")
             .or_else(|_| std::env::var("USERNAME"))
@@ -278,7 +275,7 @@ impl TypeFever {
         // TYPEFEVER_DEV_SCREEN=race|stats|settings|modes
         let dev_screen = std::env::var("TYPEFEVER_DEV_SCREEN").ok().filter(|_| cfg!(debug_assertions));
         let screen = match dev_screen.as_deref() {
-            Some("race") => Screen::Racing,
+            Some("race" | "race-long") => Screen::Racing,
             Some("play" | "modes" | "multiplayer") => Screen::Play,
             Some("stats" | "compare" | "stats-race" | "stats-new") => Screen::Stats,
             Some("settings" | "settings-goals" | "settings-privacy" | "settings-delete" | "settings-deleted") => Screen::Settings,
@@ -308,6 +305,17 @@ impl TypeFever {
             _ => Screen::Home,
         };
         let mut history = History::load();
+        let deck_for = |timed: bool| {
+            let raced: Vec<usize> = history
+                .records
+                .iter()
+                .filter(|r| GameMode::from_id(&r.mode).is_some_and(|m| if timed { m.time_limit().is_some() } else { m == GameMode::Classic }))
+                .map(|r| r.passage)
+                .collect();
+            crate::passages::Deck::new(passages.len(), &raced)
+        };
+        let (mut deck, sprint_deck) = (deck_for(false), deck_for(true));
+        let passage = deck.deal();
         let file_notice = history.take_notice().or(settings_notice);
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
@@ -332,6 +340,8 @@ impl TypeFever {
             race: Race::new(&passages[passage]),
             race_text: passages[passage].clone(),
             passages,
+            deck,
+            sprint_deck,
             passage,
             screen,
             transition: None,

@@ -129,7 +129,7 @@ impl GameMode {
     pub fn rules(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Self::Classic => &[
-                (icon::TEXT_ALIGN_LEFT, "One passage, about 30 to 40 words"),
+                (icon::TEXT_ALIGN_LEFT, "One passage, about 25 to 65 words"),
                 (icon::ARROW_U_UP_LEFT, "Fix your mistakes to keep going"),
                 (icon::CHART_LINE_UP, "Counts toward your stats and level"),
             ],

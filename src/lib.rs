@@ -13,6 +13,7 @@ pub mod history;
 pub mod modes;
 pub mod nav;
 pub mod online;
+pub mod passages;
 pub mod profile;
 pub mod race;
 pub mod ranking;

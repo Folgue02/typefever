@@ -5,13 +5,7 @@ use crate::backend::types::{RaceKind, RaceUpload};
 
 impl TypeFever {
     pub(super) fn random_passage(&mut self) -> usize {
-        if self.passages.len() > 1 {
-            let mut next = self.passage;
-            while next == self.passage {
-                next = rand::random_range(0..self.passages.len());
-            }
-            self.passage = next;
-        }
+        self.passage = self.deck.deal();
         self.passage
     }
 
@@ -41,11 +35,10 @@ impl TypeFever {
             random_words(WORDS_PER_RACE)
         } else if mode.time_limit().is_some() {
             // Timed modes chain passages so the text never runs out.
-            let parts: Vec<String> = (0..10).map(|_| {
-                let i = self.random_passage();
-                self.passages[i].clone()
-            }).collect();
-            parts.join(" ")
+            // From a deck of their own: you only see the first few.
+            let dealt: Vec<usize> = (0..10).map(|_| self.sprint_deck.deal()).collect();
+            self.passage = dealt[0];
+            dealt.iter().map(|&i| self.passages[i].as_str()).collect::<Vec<_>>().join(" ")
         } else {
             let i = self.random_passage();
             self.passages[i].clone()

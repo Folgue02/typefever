@@ -19,6 +19,8 @@ Effort is small, medium or large.
 29, and the link in 24 (Compare is still open). The rest is open. The findings below are left as they were
 written, except 18, which was wrong.
 
+**2, too few passages:** now 190, dealt like a deck (`src/passages.rs`).
+
 ## The five worst
 
 1. In a full online race, the text you have to type is off the screen (1).
