@@ -322,8 +322,9 @@ impl TypeFever {
                     ui.label(egui::RichText::new("Hidden").size(size::HEADING).color(pal.text.color()));
                     ui.label(egui::RichText::new("You're off the leaderboards. Change it in Settings › Privacy.").size(size::SMALL).color(pal.text_dim.color()));
                 }
-                None if c.sent == Sent::Nothing => {
-                    let text = if c.board.is_some() { "Not raced yet" } else { "No leaderboard yet" };
+                // Raced or not: the server doesn't say why someone has no place.
+                None if matches!(c.sent, Sent::Nothing | Sent::Counted) => {
+                    let text = if c.board.is_some() { "No place yet" } else { "No leaderboard yet" };
                     ui.label(egui::RichText::new(text).size(size::HEADING).color(pal.text.color()));
                 }
                 None => {}
