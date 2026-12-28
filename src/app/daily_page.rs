@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::backend::asks::{Answer, Ask, NoAnswer};
-use crate::challenge::{Sent, day_label, time_left};
+use crate::challenge::{Challenge, Sent, day_label, time_left};
 use crate::widgets::GlassFrame;
 
 impl TypeFever {
@@ -82,8 +82,12 @@ impl TypeFever {
     }
 
     /// Your run reached the server: your place may have changed.
-    pub(super) fn daily_uploaded(&mut self, receipt: &crate::backend::types::RaceReceipt) {
+    pub(super) fn daily_uploaded(&mut self, receipt: &crate::backend::types::RaceReceipt, now: f64) {
         if self.challenge.uploaded(receipt) {
+            // Said now: the page is about to move on to the new day.
+            if Challenge::was_late(receipt) && !receipt.flagged && !matches!(self.screen, Screen::Racing) {
+                self.toast("That daily challenge is over, so your run counts as a normal race.", now);
+            }
             self.refresh_daily();
         }
     }

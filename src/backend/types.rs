@@ -84,6 +84,9 @@ pub struct RaceReceipt {
     pub flagged: bool,
     #[serde(default)]
     pub personal_best: bool,
+    /// What it was stored as: a daily run that came too late is a solo race.
+    #[serde(default)]
+    pub kind: Option<RaceKind>,
     /// The id the race went up with; filled in by the client.
     #[serde(skip)]
     pub client_race_id: String,

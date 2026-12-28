@@ -196,7 +196,7 @@ impl TypeFever {
                         eprintln!("typefever: the server flagged race {}", r.race_id);
                     }
                     self.told_offline = false;
-                    self.daily_uploaded(&r);
+                    self.daily_uploaded(&r, now);
                 }
                 backend::Event::Refused(id) => self.challenge.refused(&id),
                 backend::Event::NotSent(id, why) => {
