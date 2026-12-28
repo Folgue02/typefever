@@ -62,6 +62,11 @@ fn only_your_latest_run_changes_what_was_sent() {
     c.sent = Sent::Sending("three".into());
     c.refused("three");
     assert_eq!(c.sent, Sent::Refused);
+    c.sent = Sent::Sending("four".into());
+    c.lost("three");
+    assert_eq!(c.sent, Sent::Sending("four".into()));
+    c.lost("four");
+    assert_eq!(c.sent, Sent::Lost);
 }
 
 #[test]

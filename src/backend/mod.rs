@@ -1,12 +1,11 @@
 //! The game's side of typefever-api (see `docs/backend-api.md`).
 //!
-//! Finished races go into a queue on disk and a background thread uploads
-//! them, so nothing here ever waits on the network or loses a race. Everything
-//! is best-effort: without a server the game plays the same.
+//! A background thread sends each finished race once, so the game never waits
+//! on the network. A race that can't reach the server isn't kept for later: it
+//! only counts on this computer. Without a server, solo play is the same.
 //!
 //! - `types`: what goes over the wire
 //! - `asks`: questions the game asks (ranked, leaderboards, ghosts, daily)
-//! - `queue`: races waiting on disk
 //! - `client`: signing in, asking and uploading, one step at a time (no threads, no
 //!   network of its own, so tests can drive it)
 //! - `http`: the real network
@@ -14,20 +13,17 @@
 pub mod asks;
 pub mod client;
 pub mod http;
-pub mod queue;
 pub mod types;
 
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::time::Duration;
 
 use asks::{Answer, Ask, NoAnswer};
 use client::{Client, Step};
-use queue::{Queue, Queued};
 use types::{RaceReceipt, RaceUpload};
 
-/// Where the server lives, for release builds. None: they upload nothing and
-/// queue nothing. Stays None until the server is deployed and tested.
+/// Where the server lives, for release builds. None: they upload
+/// nothing. Stays None until the server is deployed and tested.
 const API_URL: Option<&str> = None;
 /// Debug builds use a server on this computer.
 const DEV_URL: &str = "http://localhost:8080";
@@ -42,19 +38,19 @@ pub enum Event {
     Uploaded(RaceReceipt),
     /// The server won't take this race (its client race id).
     Refused(String),
+    /// This race never reached the server, and won't.
+    NotSent(String, NoAnswer),
     /// What came of an `ask`.
     Answered(Ask, Result<Answer, NoAnswer>),
 }
 
 enum Command {
-    Added(Queued),
+    Added(Box<RaceUpload>),
     Ticket(String),
     Ask(Ask),
 }
 
 struct Running {
-    dir: PathBuf,
-    steam_id: u64,
     /// The server runs on this computer, in development.
     local: bool,
     commands: Sender<Command>,
@@ -69,18 +65,14 @@ impl Backend {
     /// `steam_id` 0 means Steam isn't running.
     pub fn start(steam_id: u64) -> Self {
         let Some(url) = api_url().filter(|_| steam_id != 0) else { return Self::default() };
-        let Some(dir) = directories::ProjectDirs::from("", "", "typefever").map(|d| d.data_dir().join("uploads")) else {
-            return Self::default();
-        };
         let (commands, inbox) = channel();
         let (outbox, events) = channel();
-        let queue_dir = dir.clone();
         let local = http::is_local(&url);
         std::thread::spawn(move || {
-            let client = Client::new(http::Http::new(&url), Queue::load(queue_dir), steam_id);
+            let client = Client::new(http::Http::new(&url), steam_id);
             run(client, &inbox, &outbox);
         });
-        Self(Some(Running { dir, steam_id, local, commands, events }))
+        Self(Some(Running { local, commands, events }))
     }
 
     /// There's a server to talk to (it may still be out of reach).
@@ -88,16 +80,11 @@ impl Backend {
         self.0.is_some()
     }
 
-    /// Queues a race. It's on disk when this returns, so closing the game
-    /// right after a race doesn't lose it.
+    /// Sends a race, in the background. `Event::Uploaded`, `Refused` or
+    /// `NotSent` follows.
     pub fn upload(&self, race: RaceUpload) {
-        let Some(r) = &self.0 else { return };
-        let item = Queued { steam_id: r.steam_id, race };
-        match queue::write(&r.dir, &item) {
-            Ok(()) => {
-                let _ = r.commands.send(Command::Added(item));
-            }
-            Err(e) => eprintln!("typefever: could not queue a race for upload: {e}"),
+        if let Some(r) = &self.0 {
+            let _ = r.commands.send(Command::Added(Box::new(race)));
         }
     }
 
@@ -111,14 +98,6 @@ impl Backend {
     /// a minute, whatever happens. False (and no event) if there's no server.
     pub fn ask(&self, ask: Ask) -> bool {
         self.0.as_ref().is_some_and(|r| r.commands.send(Command::Ask(ask)).is_ok())
-    }
-
-    /// Turns it off and deletes this player's waiting races, after their
-    /// account was deleted.
-    pub fn forget(&mut self) {
-        if let Some(r) = self.0.take() {
-            queue::clear(&r.dir, r.steam_id);
-        }
     }
 
     /// A Steam ticket, after `Event::NeedTicket`.
@@ -144,16 +123,15 @@ fn api_url() -> Option<String> {
 }
 
 /// The background thread: works until there's nothing to do, then sleeps
-/// until a command or the next retry. Ends when the game drops its handle.
+/// until a command, or until it's time to ask for a ticket again. Ends when the game drops its handle.
 fn run(mut client: Client<http::Http>, inbox: &Receiver<Command>, outbox: &Sender<Event>) {
     let apply = |client: &mut Client<http::Http>, command: Command| match command {
-        Command::Added(item) => client.add(item, crate::daily::now()),
+        Command::Added(race) => client.add(*race),
         Command::Ticket(t) => client.set_ticket(t),
         Command::Ask(a) => client.ask(a, crate::daily::now()),
     };
     loop {
-        // Between uploads too: a question doesn't wait for the whole queue,
-        // and turning the server off stops it at once.
+        // Between uploads too: turning the server off stops it at once.
         loop {
             match inbox.try_recv() {
                 Ok(c) => apply(&mut client, c),
@@ -171,6 +149,10 @@ fn run(mut client: Client<http::Http>, inbox: &Receiver<Command>, outbox: &Sende
                 let _ = outbox.send(Event::Refused(client_race_id));
                 continue;
             }
+            Step::NotSent { client_race_id, why } => {
+                let _ = outbox.send(Event::NotSent(client_race_id, why));
+                continue;
+            }
             Step::Answered(ask, answer) => {
                 let _ = outbox.send(Event::Answered(ask, answer));
                 continue;
@@ -179,7 +161,6 @@ fn run(mut client: Client<http::Http>, inbox: &Receiver<Command>, outbox: &Sende
                 let _ = outbox.send(Event::NeedTicket);
                 Some(TICKET_WAIT)
             }
-            Step::Wait(secs) => Some(Duration::from_secs(secs)),
             Step::Idle => None,
         };
         let command = match wait {

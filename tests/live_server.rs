@@ -10,7 +10,6 @@
 use typefever::backend::asks::{Answer, Ask, NoAnswer};
 use typefever::backend::client::{Client, Step};
 use typefever::backend::http::{Http, is_local};
-use typefever::backend::queue::{self, Queue, Queued};
 use typefever::backend::types::{RaceKind, RaceUpload};
 use typefever::daily::now;
 use typefever::replay::demo;
@@ -37,9 +36,7 @@ fn ask(c: &mut Client<Http>, ask: Ask) -> Result<Answer, NoAnswer> {
 fn a_players_whole_life() {
     let url = std::env::var("TYPEFEVER_TEST_API").expect("set TYPEFEVER_TEST_API");
     assert!(is_local(&url), "only a server on this computer");
-    let dir = std::env::temp_dir().join(format!("typefever-live-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut c = Client::new(Http::new(&url), Queue::load(dir.clone()), player());
+    let mut c = Client::new(Http::new(&url), player());
 
     // Never delete someone's real races.
     let Ok(Answer::Export(json)) = ask(&mut c, Ask::Export) else { panic!("no export") };
@@ -54,13 +51,10 @@ fn a_players_whole_life() {
     replay.mode = daily.mode.clone();
     replay.timestamp = now();
     let race = RaceUpload::new(RaceKind::Daily, None, &replay).unwrap();
-    let item = Queued { steam_id: player(), race };
-    queue::write(&dir, &item).unwrap();
-    c.add(item, now());
+    c.add(race);
     let Step::Uploaded(receipt) = c.step(now()) else { panic!("not uploaded") };
     println!("receipt: {receipt:?}");
     assert!(!receipt.flagged);
-    assert!(Queue::load(dir.clone()).is_empty());
 
     let Ok(Answer::Board(board)) = ask(&mut c, Ask::DailyBoard) else { panic!("no board") };
     assert!(board.you.is_some());
@@ -81,5 +75,4 @@ fn a_players_whole_life() {
     // Signing in again starts over, as someone nobody hid.
     assert!(matches!(ask(&mut c, Ask::Me), Ok(Answer::Me(m)) if m.show_on_leaderboards));
     assert_eq!(ask(&mut c, Ask::DeleteAccount), Ok(Answer::Done));
-    let _ = std::fs::remove_dir_all(&dir);
 }

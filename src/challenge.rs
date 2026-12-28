@@ -12,13 +12,15 @@ const DAY: u64 = 86_400;
 pub enum Sent {
     #[default]
     Nothing,
-    /// Queued, by its client race id.
+    /// On its way, by its client race id.
     Sending(String),
     Counted,
     /// Stored, but it counts nowhere: it looked automated to the server.
     Flagged,
     /// The server wouldn't take it.
     Refused,
+    /// The server couldn't be reached, so it doesn't count.
+    Lost,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -105,6 +107,12 @@ impl Challenge {
     pub fn refused(&mut self, client_race_id: &str) {
         if self.sent == Sent::Sending(client_race_id.into()) {
             self.sent = Sent::Refused;
+        }
+    }
+
+    pub fn lost(&mut self, client_race_id: &str) {
+        if self.sent == Sent::Sending(client_race_id.into()) {
+            self.sent = Sent::Lost;
         }
     }
 

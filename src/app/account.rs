@@ -1,5 +1,5 @@
-//! Your account on the server (Settings › Privacy): whether it's used at all,
-//! leaderboards, saving a copy of your data, and deleting the account.
+//! Your account on the server (Settings › Privacy): leaderboards,
+//! saving a copy of your data, and deleting the account.
 
 use super::*;
 use crate::backend::asks::{Answer, Ask, NoAnswer};
@@ -30,25 +30,32 @@ impl TypeFever {
         }
         Some(if let Some(why) = self.online.unavailable() {
             why.into()
-        } else if !self.settings.use_server {
-            "Sending races is turned off in Settings › Privacy".into()
+        } else if self.settings.account_deleted {
+            "You deleted your account. Start a new one in Settings › Privacy".into()
         } else {
             "typefever's server isn't open yet".into()
         })
     }
 
-    /// Starts or stops using the server when the setting changes.
-    pub(super) fn sync_server(&mut self) {
-        let on = self.settings.use_server;
-        if on == self.server_used || self.test_screen {
-            return;
+    /// After deleting yours: races are sent again, and make a new one.
+    fn start_account(&mut self, now: f64) {
+        self.settings.account_deleted = false;
+        if !self.test_screen {
+            self.backend = Backend::start(self.online.me());
         }
-        self.server_used = on;
-        // Races waiting on disk stay there, for if it's turned on again.
-        self.backend = if on { Backend::start(self.online.me()) } else { Backend::default() };
-        self.challenge = Default::default();
-        self.account = Account::default();
         self.refresh_account();
+        self.ui_sound(UiSound::Select, 1.0);
+        self.toast("Your races are sent again, to a new account.", now);
+    }
+
+    /// Home says once that races are sent, until you've read it.
+    pub(super) fn server_notice(&self) -> bool {
+        matches!(self.screen, Screen::Home) && !self.settings.server_notice_seen && self.server_block().is_none()
+    }
+
+    pub(super) fn dismiss_notice(&mut self) {
+        self.settings.server_notice_seen = true;
+        self.ui_sound(UiSound::Back, 1.0);
     }
 
     pub(super) fn refresh_account(&mut self) {
@@ -59,10 +66,14 @@ impl TypeFever {
 
     pub(super) fn account_view(&self) -> AccountView {
         let a = &self.account;
-        AccountView { closed: self.server_block().is_some(), show: a.show, trouble: a.trouble, busy: a.busy }
+        AccountView { closed: self.server_block().is_some(), show: a.show, trouble: a.trouble, busy: a.busy, deleted: self.settings.account_deleted }
     }
 
     pub(super) fn account_act(&mut self, act: AccountAct, now: f64) {
+        if act == AccountAct::Delete && self.settings.account_deleted && self.online.unavailable().is_none() {
+            self.start_account(now);
+            return;
+        }
         let refuse = if let Some(why) = self.server_block() {
             Some(format!("{why}."))
         } else if self.account.busy.is_some() {
@@ -163,16 +174,17 @@ impl TypeFever {
 
     /// Any race sent from here on would make a new account, so that stops too.
     fn account_deleted(&mut self, now: f64) {
-        self.backend.forget();
-        self.settings.use_server = false;
-        self.server_used = false;
+        self.backend = Backend::default();
+        self.settings.account_deleted = true;
         // At once: closing the game now mustn't bring it back.
-        self.settings.save();
-        self.saved_settings = self.settings.clone();
+        if !self.test_screen {
+            self.settings.save();
+            self.saved_settings = self.settings.clone();
+        }
         self.challenge = Default::default();
         self.account = Account::default();
         self.ui_sound(UiSound::Back, 1.0);
-        self.toast("Your account is deleted, and sending races is off. Turning it on again starts a new account.", now);
+        self.toast("Your account is deleted, and your races are no longer sent.", now);
     }
 
     // ---- the delete dialog
@@ -227,7 +239,7 @@ impl TypeFever {
                 ui.add_space(6.0);
             };
             line(ui, "Your races, replays, leaderboard places and rating on typefever's server are deleted. Nobody can bring them back.");
-            line(ui, "The races and stats on this computer stay, and sending races is turned off.");
+            line(ui, "The races and stats on this computer stay. New races aren't sent until you start a new account.");
             ui.add_space(8.0);
             ui.label(egui::RichText::new("Type the word to go on:").size(size::BODY).color(pal.text.color()));
             ui.add_space(4.0);

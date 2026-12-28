@@ -20,7 +20,7 @@ const ALL: &[&str] = &[
     "home-streak", "home-done", "home-keep", "home-new", "results-goal", "settings-goals",
     "ghost", "race-blocked", "race-caps", "race-sprint", "results-best", "results-ghost",
     "daily", "daily-offline", "daily-empty", "results-daily",
-    "settings-privacy", "settings-delete",
+    "settings-privacy", "settings-delete", "settings-deleted", "home-notice",
 ];
 
 /// Frames to run before the picture, at 60 per second: enough for the
