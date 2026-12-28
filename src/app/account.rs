@@ -43,9 +43,10 @@ impl TypeFever {
         if !self.test_screen {
             self.backend = Backend::start(self.online.me());
         }
+        self.reconnect(now);
         self.refresh_account();
         self.ui_sound(UiSound::Select, 1.0);
-        self.toast("Your races are sent again, to a new account.", now);
+        self.toast("Your races are saved again, to a new account.", now);
     }
 
     pub(super) fn refresh_account(&mut self) {
@@ -173,12 +174,15 @@ impl TypeFever {
             unsaved = self.settings.save().err();
             self.saved_settings = self.settings.clone();
         }
+        // Whatever it was asking goes unanswered.
+        self.connection = Default::default();
+        self.forget_races();
         self.challenge = Default::default();
         self.account = Account::default();
         self.ui_sound(UiSound::Back, 1.0);
         match unsaved {
             Some(e) => self.toast(&format!("Your account is deleted, but that couldn't be saved on this computer: {e}. Races may be sent again next time."), now),
-            None => self.toast("Your account is deleted, and your races are no longer sent.", now),
+            None => self.toast("Your account is deleted, and your races are no longer saved.", now),
         }
     }
 
@@ -233,8 +237,8 @@ impl TypeFever {
                 ui.label(egui::RichText::new(text).size(size::BODY).color(pal.text_dim.color()));
                 ui.add_space(6.0);
             };
-            line(ui, "Your races, replays, leaderboard places and rating on typefever's server are deleted. Nobody can bring them back.");
-            line(ui, "The races and stats on this computer stay. New races aren't sent until you start a new account.");
+            line(ui, "Your races, stats, level, replays, leaderboard places and rating are deleted. Nobody can bring them back.");
+            line(ui, "You can go on playing, but races aren't saved until you start a new account.");
             ui.add_space(8.0);
             ui.label(egui::RichText::new("Type the word to go on:").size(size::BODY).color(pal.text.color()));
             ui.add_space(4.0);

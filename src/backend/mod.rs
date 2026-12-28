@@ -1,8 +1,8 @@
 //! The game's side of typefever-api (see `docs/backend-api.md`).
 //!
 //! A background thread sends each finished race, so the game never waits on the
-//! network. A race that can't reach the server within a few quick tries isn't
-//! kept for later: it only counts on this computer. Without a server, solo play is the same.
+//! network. The server keeps your races: nothing is stored on this computer. One
+//! that can't reach it within a few quick tries is gone when the game closes.
 //!
 //! - `types`: what goes over the wire
 //! - `asks`: questions the game asks (ranked, leaderboards, ghosts, daily)

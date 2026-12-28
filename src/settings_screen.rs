@@ -62,7 +62,7 @@ struct Category {
 
 /// The page about the server and your account on it.
 const PRIVACY: &str = "Privacy";
-const SERVER_NOTE: &str = "Your races go to typefever's server with every key you type in them, for leaderboards, replays and catching cheaters. Nothing you type outside a race is sent.";
+const SERVER_NOTE: &str = "Your races go to typefever's server with every key you type in them, for your stats, leaderboards, replays and catching cheaters. They're kept there, not on this computer. Nothing you type outside a race is sent.";
 
 const CATEGORIES: &[Category] = &[
     Category {
@@ -166,7 +166,7 @@ fn info(row: Row) -> RowInfo {
         Row::DailyGoal => i(icon::TARGET, "Daily goal", "Races a day. Home shows how today is going."),
         Row::ShowOnBoards => i(icon::RANKING, "Show me on leaderboards", "Off: others can't see you there or watch your runs."),
         Row::ExportData => i(icon::DOWNLOAD_SIMPLE, "Save a copy", "Everything the server has about you, in one file."),
-        Row::DeleteAccount => i(icon::TRASH, "Delete my account", "For good, with its races there. Races on this computer stay."),
+        Row::DeleteAccount => i(icon::TRASH, "Delete my account", "For good, with your races, stats and replays."),
     }
 }
 

@@ -1,14 +1,17 @@
 //! JSON that goes to and from typefever-api.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::history::{MATCH_MODE, RaceRecord};
 use crate::modes::GameMode;
 use crate::race::Input;
 use crate::replay::Replay;
 
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// How the race was run. Custom matches aren't uploaded.
+/// How the race was run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RaceKind {
@@ -20,6 +23,10 @@ pub enum RaceKind {
     Ranked,
     /// Today's challenge.
     Daily,
+    /// A custom match round.
+    Match,
+    /// Against a recorded run.
+    Ghost,
 }
 
 /// `POST /v1/races`: the replay, which the server plays back to check it.
@@ -43,11 +50,14 @@ pub struct RaceUpload {
     pub accuracy: f64,
     pub seconds: f64,
     pub inputs: Vec<Input>,
+    /// The round's time ran out before the end of the text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 impl RaceUpload {
-    /// None for races the server doesn't take: only classic, words and the
-    /// sprints count, since ghost, practice and custom texts are chosen.
+    /// None for races the server doesn't take: texts of your own, practice
+    /// and lessons.
     pub fn new(kind: RaceKind, match_id: Option<String>, replay: &Replay) -> Option<Self> {
         let counts = matches!(
             GameMode::from_id(&replay.mode),
@@ -67,7 +77,51 @@ impl RaceUpload {
             accuracy: replay.accuracy,
             seconds: replay.seconds,
             inputs: replay.inputs.clone(),
+            cut: false,
         })
+    }
+}
+
+/// One of your races, as the server lists them (`GET /v1/players/me/races`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredRace {
+    #[serde(deserialize_with = "text_or_number")]
+    pub race_id: String,
+    pub client_race_id: String,
+    /// Text, so a kind added later doesn't spoil the list.
+    pub kind: String,
+    pub mode: String,
+    pub finished_at: u64,
+    pub passage: Option<usize>,
+    pub wpm: f64,
+    pub accuracy: f64,
+    pub seconds: f64,
+    pub place: Option<u8>,
+    pub racers: Option<u8>,
+    #[serde(default)]
+    pub keys: BTreeMap<char, [u32; 2]>,
+}
+
+impl StoredRace {
+    pub fn into_record(self) -> RaceRecord {
+        RaceRecord {
+            id: self.client_race_id,
+            sent: true,
+            timestamp: self.finished_at,
+            passage: self.passage,
+            wpm: self.wpm,
+            accuracy: self.accuracy,
+            seconds: self.seconds,
+            // The stats keep these two apart from the mode of their text.
+            mode: match self.kind.as_str() {
+                "match" => MATCH_MODE.into(),
+                "ghost" => GameMode::Ghost.id().into(),
+                _ => self.mode,
+            },
+            place: self.place.zip(self.racers),
+            keys: self.keys,
+        }
     }
 }
 

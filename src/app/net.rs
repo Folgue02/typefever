@@ -1,6 +1,7 @@
 //! Online races: lobbies, messages, progress and standings.
 
 use super::*;
+use crate::backend::asks::Ask;
 
 impl TypeFever {
     /// Quick match: join or open a casual lobby.
@@ -184,20 +185,6 @@ impl TypeFever {
         }
     }
 
-    /// Says so once, until a race gets through again; never over a race.
-    fn race_not_sent(&mut self, why: backend::asks::NoAnswer, now: f64) {
-        if self.told_offline || matches!(self.screen, Screen::Racing) {
-            return;
-        }
-        self.told_offline = true;
-        let text = if why == backend::asks::NoAnswer::Outdated {
-            "Update typefever: until then, races only count on this computer."
-        } else {
-            "No connection to the server: this race only counts on this computer."
-        };
-        self.toast(text, now);
-    }
-
     /// Steam upkeep, every frame: callbacks, messages, avatars, progress.
     pub(super) fn net_poll(&mut self, ctx: &egui::Context, now: f64) {
         for event in self.backend.poll() {
@@ -209,15 +196,23 @@ impl TypeFever {
                     if r.flagged {
                         eprintln!("typefever: the server flagged race {}", r.race_id);
                     }
-                    self.told_offline = false;
+                    self.connection_seen();
+                    self.race_uploaded(&r);
                     self.daily_uploaded(&r, now);
                 }
                 backend::Event::Refused(id) => self.challenge.refused(&id),
                 backend::Event::NotSent(id, why) => {
                     self.challenge.lost(&id);
-                    self.race_not_sent(why, now);
+                    if why == backend::asks::NoAnswer::Offline {
+                        self.connection_lost(now);
+                    }
                 }
-                backend::Event::Answered(ask, answer) => self.server_answered(&ask, answer, now),
+                backend::Event::Answered(ask, answer) => {
+                    if ask != Ask::Races && answer == Err(backend::asks::NoAnswer::Offline) {
+                        self.connection_lost(now);
+                    }
+                    self.server_answered(&ask, answer, now);
+                }
             }
         }
         for event in self.online.poll() {
@@ -375,7 +370,7 @@ impl TypeFever {
 
         // Your place is final once everyone has finished or left (or after
         // a wait): a faster finisher's message may arrive after your own finish.
-        if let Some((at, timestamp)) = self.net.as_ref().and_then(|n| n.unsettled) {
+        if let Some((at, id)) = self.net.as_ref().and_then(|n| n.unsettled.clone()) {
             let all_in = self.net.as_ref().is_some_and(|n| n.racers.iter().all(|r| r.done.is_some() || r.gone));
             if all_in || now - at > PLACE_WAIT {
                 let place = self.standings(now).iter().position(|s| s.you).unwrap_or(0) + 1;
@@ -383,7 +378,7 @@ impl TypeFever {
                     let place = (place.min(255) as u8, (net.racers.len() + 1).min(255) as u8);
                     net.place = Some(place);
                     net.unsettled = None;
-                    self.history.set_place(timestamp, place);
+                    self.set_place(&id, place);
                 }
             }
         }
@@ -569,9 +564,8 @@ pub(super) struct NetRace {
     pub(super) last_sent: f64,
     /// Your (place, racers) once you finish.
     pub(super) place: Option<(u8, u8)>,
-    /// When you finished and the history record it went into, until the
-    /// place is settled.
-    pub(super) unsettled: Option<(f64, u64)>,
+    /// When you finished and the id of that race, until the place is settled.
+    pub(super) unsettled: Option<(f64, String)>,
     /// Ids in the order they finished, you included.
     pub(super) finished: Vec<u64>,
     /// Set for a custom match round.

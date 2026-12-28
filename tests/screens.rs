@@ -22,6 +22,7 @@ const ALL: &[&str] = &[
     "daily", "daily-offline", "daily-empty", "results-daily",
     "settings-privacy", "settings-delete", "settings-deleted",
     "online", "online-full", "casual-warmup",
+    "connecting", "no-connection", "offline",
 ];
 
 /// Frames to run before the picture, at 60 per second: enough for the

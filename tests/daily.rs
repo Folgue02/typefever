@@ -8,7 +8,7 @@ const TODAY: u64 = 20_814 * DAY;
 const NOON: u64 = TODAY + 12 * 3600;
 
 fn at(timestamp: u64) -> RaceRecord {
-    RaceRecord { timestamp, passage: 0, wpm: 60.0, accuracy: 0.97, seconds: 30.0, mode: "classic".into(), place: None, keys: Default::default() }
+    RaceRecord { timestamp, wpm: 60.0, accuracy: 0.97, seconds: 30.0, mode: "classic".into(), ..Default::default() }
 }
 
 /// One race at noon on each of these days before today (0 = today).

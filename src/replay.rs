@@ -1,19 +1,13 @@
 //! Replays: the inputs of a finished race, with its text, so it can be played
-//! back or raced as a ghost. One small JSON file per race in
-//! `<data dir>/replays/<timestamp>.json`, named after the race's history record.
-//!
-//! Only some are kept: the latest `KEEP_LATEST` races and the best race of
-//! each mode. Older replays are deleted; their stats stay in the history.
+//! back or raced as a ghost. The server keeps them.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::history::History;
 use crate::race::{Input, Keystroke, Race, Sample};
 
-pub const KEEP_LATEST: usize = 100;
 /// Bumped if the format or the race rules change in a way old replays can't follow.
 pub const VERSION: u32 = 1;
 
@@ -97,87 +91,60 @@ impl Playhead {
     }
 }
 
-/// Replays on disk.
+/// Your replays: the races of this session, and the server's once asked for.
 #[derive(Default)]
 pub struct ReplayStore {
-    dir: Option<PathBuf>,
-    /// Timestamps that have a replay file.
-    index: BTreeSet<u64>,
-    /// Why the last replay couldn't be saved, until it's been said.
-    notice: Option<String>,
+    held: BTreeMap<u64, Replay>,
+    /// Race ids on the server, by timestamp.
+    on_server: BTreeMap<u64, String>,
+    /// Ones the server couldn't give.
+    failed: BTreeSet<u64>,
 }
 
 impl ReplayStore {
-    pub fn load() -> Self {
-        let dir = directories::ProjectDirs::from("", "", "typefever").map(|d| d.data_dir().join("replays"));
-        let index = dir
-            .as_ref()
-            .and_then(|d| std::fs::read_dir(d).ok())
-            .map(|entries| {
-                entries
-                    .filter_map(|e| e.ok())
-                    .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json")?.parse().ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        Self { dir, index, notice: None }
-    }
-
-    /// Says once that a replay couldn't be saved, if so.
-    pub fn take_notice(&mut self) -> Option<String> {
-        self.notice.take()
-    }
-
+    /// It can be watched, now or once the server has given it.
     pub fn has(&self, timestamp: u64) -> bool {
-        self.index.contains(&timestamp)
+        self.held.contains_key(&timestamp) || self.on_server.contains_key(&timestamp)
     }
 
-    pub fn timestamps(&self) -> &BTreeSet<u64> {
-        &self.index
+    pub fn get(&self, timestamp: u64) -> Option<&Replay> {
+        self.held.get(&timestamp)
     }
 
-    fn path(&self, timestamp: u64) -> Option<PathBuf> {
-        self.dir.as_ref().map(|d| d.join(format!("{timestamp}.json")))
+    /// What to ask the server for, if it isn't here yet.
+    pub fn server_id(&self, timestamp: u64) -> Option<&str> {
+        self.on_server.get(&timestamp).map(String::as_str)
     }
 
-    pub fn get(&self, timestamp: u64) -> Option<Replay> {
-        if !self.has(timestamp) {
-            return None;
-        }
-        let text = std::fs::read_to_string(self.path(timestamp)?).ok()?;
-        let r: Replay = serde_json::from_str(&text).ok()?;
-        (r.version == VERSION).then_some(r)
+    pub fn failed(&self, timestamp: u64) -> bool {
+        self.failed.contains(&timestamp)
     }
 
-    /// Saves a replay, then drops the ones no longer worth keeping.
-    pub fn save(&mut self, replay: &Replay, history: &History) {
-        let Some(path) = self.path(replay.timestamp) else { return };
-        let result = serde_json::to_string(replay).map_err(std::io::Error::from).and_then(|s| crate::store::write(&path, s.as_bytes()));
-        match result {
-            Ok(()) => {
-                self.index.insert(replay.timestamp);
-                self.prune(history);
+    pub fn add(&mut self, replay: Replay) {
+        self.held.insert(replay.timestamp, replay);
+    }
+
+    pub fn on_server(&mut self, timestamp: u64, race_id: String) {
+        self.on_server.insert(timestamp, race_id);
+    }
+
+    /// The server's answer for one of yours: its timestamp. None if
+    /// the race isn't yours.
+    pub fn arrived(&mut self, race_id: &str, replay: Option<Replay>) -> Option<u64> {
+        let timestamp = *self.on_server.iter().find(|(_, id)| *id == race_id)?.0;
+        match replay {
+            Some(r) => {
+                self.failed.remove(&timestamp);
+                self.add(Replay { timestamp, ..r });
             }
-            Err(e) => {
-                eprintln!("typefever: could not save replay: {e}");
-                self.notice = Some(format!("Couldn't save this race's replay: {e}."));
+            None => {
+                self.failed.insert(timestamp);
             }
         }
+        Some(timestamp)
     }
 
-    /// Keeps the latest races and each mode's best; deletes the rest.
-    fn prune(&mut self, history: &History) {
-        let keep = keep_set(history, &self.index);
-        let drop: Vec<u64> = self.index.iter().filter(|t| !keep.contains(t)).copied().collect();
-        for t in drop {
-            if let Some(p) = self.path(t) {
-                let _ = std::fs::remove_file(p);
-            }
-            self.index.remove(&t);
-        }
-    }
-
-    /// The fastest race that still has a replay, as a ghost to race against.
+    /// The fastest race that has a replay, as a ghost to race against.
     pub fn best(&self, history: &History) -> Option<u64> {
         history
             .records
@@ -186,25 +153,6 @@ impl ReplayStore {
             .max_by(|a, b| a.wpm.total_cmp(&b.wpm))
             .map(|r| r.timestamp)
     }
-}
-
-/// Timestamps to keep: the latest `KEEP_LATEST` races, and each mode's
-/// fastest race among those that have a replay.
-pub fn keep_set(history: &History, have: &BTreeSet<u64>) -> BTreeSet<u64> {
-    let mut keep: BTreeSet<u64> = history.records.iter().rev().take(KEEP_LATEST).map(|r| r.timestamp).collect();
-    let mut modes: Vec<&str> = history.records.iter().map(|r| r.mode.as_str()).collect();
-    modes.sort_unstable();
-    modes.dedup();
-    for m in modes {
-        if let Some(best) = history
-            .of_mode(m)
-            .filter(|r| have.contains(&r.timestamp))
-            .max_by(|a, b| a.wpm.total_cmp(&b.wpm))
-        {
-            keep.insert(best.timestamp);
-        }
-    }
-    keep
 }
 
 /// A made-up run of `text` at about `wpm`, with one fixed mistake (debug screens).

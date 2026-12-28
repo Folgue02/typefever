@@ -34,12 +34,14 @@ use crate::widgets::{self, ease_in, ease_out, key_badge, paint_icon, size};
 mod account;
 mod banner;
 mod casual_lobby;
+mod connection;
 mod custom_match;
 mod daily_page;
 mod dev;
 mod home;
 mod kit;
 mod leave;
+mod my_races;
 mod net;
 mod online_results;
 mod passage;
@@ -173,8 +175,11 @@ pub struct TypeFever {
     online: Online,
     /// Uploads finished races, when there's a server.
     backend: Backend,
-    /// You've been told that races aren't reaching the server.
-    told_offline: bool,
+    connection: connection::Connection,
+    /// One of your replays, asked for from the server.
+    replay_wanted: Option<my_races::ReplayWanted>,
+    /// The race on the stats page whose replay was last asked for.
+    details_asked: Option<u64>,
     /// The daily challenge, as the server told it.
     challenge: crate::challenge::Challenge,
     /// Selected row of its leaderboard.
@@ -304,19 +309,10 @@ impl TypeFever {
             }),
             _ => Screen::Home,
         };
-        let mut history = History::load();
-        let deck_for = |timed: bool| {
-            let raced: Vec<usize> = history
-                .records
-                .iter()
-                .filter(|r| GameMode::from_id(&r.mode).is_some_and(|m| if timed { m.time_limit().is_some() } else { m == GameMode::Classic }))
-                .map(|r| r.passage)
-                .collect();
-            crate::passages::Deck::new(passages.len(), &raced)
-        };
-        let (mut deck, sprint_deck) = (deck_for(false), deck_for(true));
+        // Your races come from the server, once connected.
+        let deck = || crate::passages::Deck::new(passages.len(), &[]);
+        let (mut deck, sprint_deck) = (deck(), deck());
         let passage = deck.deal();
-        let file_notice = history.take_notice().or(settings_notice);
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
             Some("lobby" | "online" | "online-full" | "casual-warmup" | "invite" | "squad" | "squad-home" | "home-friends" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-solo" | "casual-leave" | "casual-home" | "casual-results") => {
@@ -329,12 +325,6 @@ impl TypeFever {
         // Test screens never upload anything.
         let backend = if dev_screen.is_some() || settings.account_deleted { Backend::default() } else { Backend::start(online.me()) };
         let username = online.my_name().unwrap_or(username);
-        let results_xp = if matches!(dev_screen.as_deref(), Some("results" | "results-goal")) {
-            let xp = history.xp();
-            (xp - 300.0, xp)
-        } else {
-            (0.0, 0.0)
-        };
         cc_zoom_setup(&_cc.egui_ctx);
         let mut app = Self {
             race: Race::new(&passages[passage]),
@@ -347,7 +337,7 @@ impl TypeFever {
             transition: None,
             enter_dir: Vec2::ZERO,
             screen_since: 0.0,
-            history,
+            history: History::default(),
             last_error_at: f64::NEG_INFINITY,
             caps: Default::default(),
             username,
@@ -361,7 +351,7 @@ impl TypeFever {
             },
             play_selected: 0,
             play_dir: 1.0,
-            results_xp,
+            results_xp: (0.0, 0.0),
             recap: Recap::default(),
             fanfare: Vec::new(),
             play_page_since: 0.0,
@@ -373,7 +363,7 @@ impl TypeFever {
             stats_screen: StatsScreen::default(),
             profile: Profile::default(),
             compare_with: None,
-            replays: ReplayStore::load(),
+            replays: ReplayStore::default(),
             ghost: None,
             replay_view: None,
             results_replay: None,
@@ -382,7 +372,9 @@ impl TypeFever {
             toast: None,
             online,
             backend,
-            told_offline: false,
+            connection: if dev_screen.is_some() { connection::Connection::online() } else { connection::Connection::opening() },
+            replay_wanted: None,
+            details_asked: None,
             challenge: Default::default(),
             daily_sel: 0,
             daily_watch: None,
@@ -431,7 +423,7 @@ impl TypeFever {
             bg_calm: 1.0,
         };
         app.dev_setup(dev_screen.as_deref());
-        if let Some(n) = file_notice {
+        if let Some(n) = settings_notice {
             app.toast(&n, 0.0);
         }
         app
@@ -514,7 +506,7 @@ impl TypeFever {
             return Vec::new();
         }
         // Global shortcuts.
-        let (open_settings, open_lobby, quit, zoom) = ctx.input_mut(|i| {
+        let (open_settings, open_lobby, retry, quit, zoom) = ctx.input_mut(|i| {
             let cmd = egui::Modifiers::COMMAND;
             let zoom = if i.consume_key(cmd, egui::Key::Plus)
                 || i.consume_key(cmd, egui::Key::Equals)
@@ -531,6 +523,7 @@ impl TypeFever {
             (
                 i.consume_key(cmd, egui::Key::Comma),
                 i.consume_key(cmd, egui::Key::L),
+                i.consume_key(cmd, egui::Key::R),
                 i.consume_key(cmd, egui::Key::Q),
                 zoom,
             )
@@ -542,6 +535,15 @@ impl TypeFever {
         }
         if quit {
             self.ask_quit(ctx, now);
+        }
+        if self.connection_dialog_shown(now).is_some() {
+            if nav::collect(ctx).iter().any(|n| matches!(n, Nav::Activate | Nav::Back)) {
+                self.close_connection_dialog();
+            }
+            return Vec::new();
+        }
+        if retry {
+            self.retry_connection(now);
         }
         if open_lobby && !matches!(self.screen, Screen::Racing) {
             self.open_banner(now);
@@ -610,18 +612,6 @@ impl TypeFever {
         Vec::new()
     }
 
-    /// Says when a race couldn't be saved; never over a race.
-    fn report_saves(&mut self, now: f64) {
-        if matches!(self.screen, Screen::Racing) {
-            return;
-        }
-        // Without its history a race is gone; without its replay, only that is.
-        let replay = self.replays.take_notice();
-        if let Some(n) = self.history.take_notice().or(replay) {
-            self.toast(&n, now);
-        }
-    }
-
     /// Apply palette / font changes and save settings shortly after edits.
     fn sync_settings(&mut self, ctx: &egui::Context, now: f64, closing: bool) {
         if self.applied_palette.as_ref() != Some(&self.settings.palette) {
@@ -648,7 +638,8 @@ impl TypeFever {
         }
     }
 
-    fn paint_background(&mut self, ctx: &egui::Context, dt: f32) {
+    fn paint_background(&mut self, ctx: &egui::Context, now: f64, dt: f32) {
+        let palette = self.background_palette(now, dt);
         let bg = &self.settings.background;
         let calm_target = if bg.calm_while_racing && self.racing_now() { 0.35 } else { 1.0 };
         self.bg_calm += (calm_target - self.bg_calm) * (1.0 - (-dt * 1.5).exp());
@@ -662,7 +653,7 @@ impl TypeFever {
             &painter,
             ctx.content_rect(),
             &background::Params {
-                palette: &self.settings.palette,
+                palette: &palette,
                 phase: self.bg_phase,
                 intensity: bg.intensity * self.bg_calm,
                 glass: &glass,
@@ -720,19 +711,30 @@ impl eframe::App for TypeFever {
                 self.set_screen(tr.to, tr.dir, now);
             }
         self.sync_settings(&ctx, now, closing);
-        self.report_saves(now);
         self.net_poll(&ctx, now);
+        self.connection_upkeep(now);
         let settings_nav = self.handle_input(&ctx, now);
         self.play_fanfare(now);
         if !self.fanfare.is_empty() {
             ctx.request_repaint();
         }
-        self.paint_background(&ctx, dt);
+        self.paint_background(&ctx, now, dt);
 
         egui::Panel::top("top_bar")
             .frame(egui::Frame::new().inner_margin(Margin { left: 24, right: 20, top: 14, bottom: 4 }))
             .show_separator_line(false)
             .show(ui, |ui| self.top_bar(ui, now));
+
+        if self.offline_banner_shown() {
+            let clicked = egui::Panel::top("offline")
+                .frame(egui::Frame::new().inner_margin(Margin { left: 24, right: 24, top: 0, bottom: 4 }))
+                .show_separator_line(false)
+                .show(ui, |ui| self.offline_banner(ui, now))
+                .inner;
+            if clicked {
+                self.retry_connection(now);
+            }
+        }
 
         // In a lobby, match or search while elsewhere: a reminder stripe.
         if let Some(banner) = self.banner(now) {
@@ -801,6 +803,7 @@ impl eframe::App for TypeFever {
         }
         self.leave_dialog_ui(&ctx, now);
         self.delete_dialog(&ctx, now);
+        self.connection_dialog(&ctx, now);
         self.paint_toast(&ctx, now);
 
         // Typing and transitions need every frame; the slow background alone

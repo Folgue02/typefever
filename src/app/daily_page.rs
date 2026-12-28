@@ -56,6 +56,21 @@ impl TypeFever {
             self.account_answered(ask, answer, now);
             return;
         }
+        match (ask, answer.as_ref()) {
+            (Ask::Races, Ok(Answer::Races(races))) => {
+                self.races_loaded(races.clone());
+                self.connection_answered(None, now);
+                return;
+            }
+            (Ask::Races, trouble) => {
+                self.connection_answered(Some(trouble.err().unwrap_or(&NoAnswer::Offline)), now);
+                return;
+            }
+            // Shown from memory; the server not having it changes little.
+            (Ask::Place { .. }, _) => return,
+            (Ask::Replay { race_id }, _) => self.replay_arrived(race_id, &answer, now),
+            _ => {}
+        }
         let Ask::Replay { race_id } = ask else {
             self.challenge.answered(ask, answer);
             return;

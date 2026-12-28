@@ -17,7 +17,7 @@ TYPEFEVER_SHOTS=stats,compare TYPEFEVER_SHOT_SIZE=1300x860 cargo test --test scr
 
 ## Use a copy of the settings, never the user's
 
-The app reads its settings from `$XDG_DATA_HOME/typefever/settings.json`. Copy the user's `~/.local/share/typefever` into a scratch folder and point `XDG_DATA_HOME` at it, so nothing of theirs changes. Set `TYPEFEVER_NO_STEAM=1` too.
+The app reads its settings from `$XDG_DATA_HOME/typefever/settings.json`. Copy the user's `~/.local/share/typefever/settings.json` into a scratch folder (races on test screens are made up) and point `XDG_DATA_HOME` at it, so nothing of theirs changes. Set `TYPEFEVER_NO_STEAM=1` too.
 
 To compare palettes, make one copy per palette and edit `palette` in each `settings.json` (the presets are in `src/settings.rs`, `Palette::presets`). Worst cases for the background: Graphite (near-white lines) and Lagoon (bright cyan).
 

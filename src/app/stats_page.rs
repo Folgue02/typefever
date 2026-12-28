@@ -1,6 +1,7 @@
 //! The stats page around `StatsScreen`.
 
 use super::*;
+use super::my_races::ReplayFor;
 
 impl TypeFever {
     pub(super) fn stats_screen(&mut self, ui: &mut egui::Ui, nav: &[Nav], now: f64) {
@@ -99,6 +100,15 @@ impl TypeFever {
             );
             if closed {
                 screen.details_open = false;
+            }
+        }
+
+        // Its replay, for the speed graph: asked for once each time it opens.
+        let open = self.stats_screen.details_race(&self.profile, &self.replays).filter(|_| self.stats_screen.details_open).map(|(ts, ..)| ts);
+        if open != self.details_asked {
+            self.details_asked = open;
+            if let Some(ts) = open {
+                self.want_replay(ts, ReplayFor::Details);
             }
         }
 
