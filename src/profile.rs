@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::history::{level_of, History, RaceRecord};
 use crate::modes::GameMode;
 
-/// How many of the latest races a profile carries.
+/// How many of the latest races a profile sent to someone carries.
 pub const RECENT: usize = 50;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -21,7 +21,7 @@ pub struct Profile {
     pub overall: ModeStats,
     /// One entry per mode played, in menu order.
     pub modes: Vec<ModeStats>,
-    /// Latest races, newest first.
+    /// Every race, newest first (the latest few in one from another player).
     pub recent: Vec<RaceRow>,
     pub badges: Vec<Badge>,
 }
@@ -170,7 +170,6 @@ impl Profile {
             .iter()
             .enumerate()
             .rev()
-            .take(RECENT)
             .map(|(i, r)| RaceRow {
                 number: i + 1,
                 mode: r.mode.clone(),
@@ -192,6 +191,12 @@ impl Profile {
             recent,
             badges: BadgeKind::ALL.into_iter().map(|kind| Badge { kind, earned: kind.earned(records) }).collect(),
         }
+    }
+
+    /// As it's sent to other players: only the latest races.
+    pub fn for_sending(mut self) -> Profile {
+        self.recent.truncate(RECENT);
+        self
     }
 
     /// Stats for one mode id, or every mode for "all".

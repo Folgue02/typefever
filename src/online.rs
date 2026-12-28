@@ -254,7 +254,7 @@ impl Online {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("typefever: Steam is not available: {e}");
-                return Self::offline("Steam isn't running. Start Steam to play online");
+                return Self::offline("Steam isn't running. To play online, start Steam and then restart typefever");
             }
         };
         let me = client.user().steam_id();

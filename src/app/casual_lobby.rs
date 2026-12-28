@@ -18,6 +18,8 @@ pub(super) struct CasualLobby {
     pub(super) next: Option<f64>,
     /// Clock runner: the race already scored, so each is scored once.
     pub(super) scored: Option<u32>,
+    /// Clock runner: a round the others race while you're in a solo race.
+    pub(super) hosted: Option<NetRace>,
     /// Keyboard selection in the vote.
     pub(super) sel: usize,
     /// The keys are on the player list (else on the vote).
@@ -85,16 +87,30 @@ impl TypeFever {
     }
 
     /// Clock runner: start a round of `mode` for everyone in the lobby.
-    fn casual_start_round(&mut self, mode: GameMode, set: casual::SetRound, now: f64) {
+    pub(super) fn casual_start_round(&mut self, mode: GameMode, set: casual::SetRound, now: f64) {
         let text = self.text_for(mode);
         let race: u32 = rand::random();
         let time_limit = mode.time_limit();
-        // Whoever is in a solo race sits this round out instead of losing it.
-        let racers: Vec<u64> = self.online.members().iter().filter(|m| !m.busy).map(|m| m.id).collect();
+        // Whoever is in a solo race sits this round out instead of losing it,
+        // and so do you.
+        let me = self.online.me();
+        let solo = self.net.is_none() && self.racing_now();
+        let racers: Vec<u64> = self.online.members().iter().filter(|m| if m.id == me { !solo } else { !m.busy }).map(|m| m.id).collect();
+        if racers.is_empty() {
+            self.casual.set = None;
+            self.casual_open_ballot(now);
+            return;
+        }
         let msg = Msg::Start { race, mode: mode.id().to_string(), text: text.clone(), time_limit, racers: racers.clone(), round: None, set: Some(set.clone()) };
         self.online.send(&msg, true);
         self.online.set_lobby_value("phase", &casual::phase(set.round, mode.id()));
-        self.begin_net_race(race, mode, text, time_limit, &racers, None, now);
+        if solo {
+            let others = self.net_racers(&racers);
+            self.casual.hosted = Some(NetRace { set: Some(set.clone()), quit: true, ..NetRace::new(race, others, now) });
+            self.toast("A casual round started. You'll race the next one.", now);
+        } else {
+            self.begin_net_race(race, mode, text, time_limit, &racers, None, now);
+        }
         self.casual_started(set, mode);
     }
 
@@ -107,13 +123,16 @@ impl TypeFever {
         let players = self.online.members().len();
 
         // A round running: wait for everyone, or the cutoff.
-        if let Some(net) = &self.net
-            && net.set.is_some()
-            && self.casual.scored != Some(net.id)
-        {
-            let me_done = self.race.is_finished() || net.quit;
+        let open = |n: &&NetRace| n.set.is_some() && self.casual.scored != Some(n.id);
+        if let Some(net) = self.net.as_ref().filter(open).or(self.casual.hosted.as_ref().filter(open)) {
+            let in_it = self.net.as_ref().is_some_and(|n| n.id == net.id);
+            let me_done = !in_it || self.race.is_finished() || net.quit;
             let all_in = net.racers.iter().all(|r| r.done.is_some() || r.gone);
-            let end = self.round_end().unwrap_or(f64::INFINITY);
+            let end = if in_it {
+                self.round_end().unwrap_or(f64::INFINITY)
+            } else {
+                casual::round_end(net.go_at, net.racers.iter().filter_map(|r| r.done.map(|f| f64::from(f.seconds))).reduce(f64::min))
+            };
             if (me_done && all_in) || now > end + PLACE_WAIT {
                 self.casual.scored = Some(net.id);
                 self.casual.next = Some(now + casual::BREAK);

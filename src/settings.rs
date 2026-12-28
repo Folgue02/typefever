@@ -36,6 +36,12 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// The other team's color: far from the accent, also for color-blind eyes.
+    pub fn rival(&self) -> Rgb {
+        let [r, g, b] = self.accent.0;
+        if b > r && b > g { Rgb::hex(0xffa23d) } else { Rgb::hex(0xa878ff) }
+    }
+
     pub fn presets() -> Vec<Palette> {
         let p = |name: &str, bg, card, accent, lines: [u32; 3]| Palette {
             name: name.to_string(),

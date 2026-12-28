@@ -443,7 +443,7 @@ pub(super) fn player_row(ui: &mut egui::Ui, pal: &Palette, r: &PlayerRow) -> Row
         widgets::level_badge(&painter, av, level, pal);
     }
     if r.gone {
-        super::racing::crossed_out(ui.painter(), av, pal);
+        super::racer_rows::crossed_out(ui.painter(), av, pal);
     }
     let tx = av.right() + 14.0;
     // Right side first, so the name knows how much room it has.

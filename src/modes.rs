@@ -114,8 +114,8 @@ impl GameMode {
                  right finger learns it."
             }
             Self::Ghost => {
-                "Race a recording of your fastest run on its own text. Its caret and \
-                 progress bar move along with yours. To race any other past run, pick \
+                "Race a recording of your fastest run on its own text. Its \
+                 progress bar runs next to yours, above the text. To race any other past run, pick \
                  it in Stats and press g."
             }
             Self::CustomText => {
@@ -129,7 +129,7 @@ impl GameMode {
     pub fn rules(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Self::Classic => &[
-                (icon::TEXT_ALIGN_LEFT, "One passage, about 40 to 70 words"),
+                (icon::TEXT_ALIGN_LEFT, "One passage, about 30 to 40 words"),
                 (icon::ARROW_U_UP_LEFT, "Fix your mistakes to keep going"),
                 (icon::CHART_LINE_UP, "Counts toward your stats and level"),
             ],
@@ -363,7 +363,7 @@ impl Entry {
             Self::Squad(_) => Group::Squad.rules(),
             Self::Custom => &[
                 (icon::USERS_THREE, "Two teams, set up by the leader"),
-                (icon::FLAG_CHECKERED, "1, 3 or 5 rounds of passages, words or sprints"),
+                (icon::FLAG_CHECKERED, "1 to 15 rounds of passages, words or sprints"),
                 (icon::TROPHY, "Higher team average takes the round"),
             ],
             Self::Daily => &[

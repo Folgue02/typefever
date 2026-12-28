@@ -67,7 +67,11 @@ impl TypeFever {
     /// Starts a solo race on the current text.
     pub(super) fn restart(&mut self, now: f64) {
         // An online race that's over would lend this one its old clock.
-        self.net = None;
+        let over = self.net.take();
+        if self.is_casual() && self.online.is_host() {
+            // The others may still be racing: this game runs their clock.
+            self.casual.hosted = over.filter(|n| n.set.is_some() && self.casual.scored != Some(n.id)).or(self.casual.hosted.take());
+        }
         let limit = match &mut self.ghost {
             Some(g) => {
                 g.head = Playhead::new(&g.replay);
@@ -432,7 +436,8 @@ impl TypeFever {
             let join_order = |id: u64| self.net.as_ref().and_then(|n| n.racers.iter().position(|r| r.id == id)).unwrap_or(0);
             let mut rows: Vec<usize> = (0..standings.len()).collect();
             rows.sort_by_key(|&i| (!standings[i].you, join_order(standings[i].id)));
-            for i in rows {
+            let layout = self.racer_layout(ui, rows.len());
+            let racers = rows.into_iter().map(|i| {
                 let s = &standings[i];
                 let share = if timed { s.typed as f32 / lead * race.progress_at(now) } else { s.typed as f32 / total };
                 let shown = if s.you { progress } else { share };
@@ -442,22 +447,19 @@ impl TypeFever {
                     None if s.you => look.live_stats.then(|| race.wpm(now)),
                     None => look.live_stats.then_some(s.wpm as f64),
                 };
-                racer_row(
-                    ui,
-                    &pal,
-                    &Racer {
-                        name: &names[i],
-                        seed: (s.id % 3) as usize,
-                        progress: p,
-                        wpm,
-                        you: s.you,
-                        avatar: self.avatars.get(&s.id).map(|t| t.id()),
-                        place: s.done.map(|_| i + 1),
-                        gone: s.gone && s.done.is_none(),
-                    },
-                );
-                ui.add_space(10.0);
-            }
+                Racer {
+                    name: &names[i],
+                    seed: (s.id % 3) as usize,
+                    progress: p,
+                    wpm,
+                    you: s.you,
+                    avatar: self.avatars.get(&s.id).map(|t| t.id()),
+                    place: s.done.map(|_| i + 1),
+                    gone: s.gone && s.done.is_none(),
+                }
+            });
+            let racers: Vec<Racer> = racers.collect();
+            racer_rows(ui, &pal, &racers, layout);
         } else if look.progress_bar {
             let mut racers = vec![Racer {
                 name: &self.username,
@@ -482,10 +484,8 @@ impl TypeFever {
                     gone: false,
                 });
             }
-            for r in &racers {
-                racer_row(ui, &pal, r);
-                ui.add_space(10.0);
-            }
+            let layout = self.racer_layout(ui, racers.len());
+            racer_rows(ui, &pal, &racers, layout);
         } else {
             ui.add_space(12.0);
         }
@@ -499,9 +499,7 @@ impl TypeFever {
         }
         // The text gets what's left once the key hints have their place, so
         // they never fall off the window.
-        const HINT_GAP: f32 = 14.0;
-        let hints_h = if ui.available_width() < 520.0 { 52.0 } else { 26.0 };
-        let room = ui.available_height() - HINT_GAP - hints_h;
+        let room = ui.available_height() - HINT_GAP - hints_height(ui.available_width());
         self.passage_card(ui, &pal, race, now, flash, room);
 
         let countdown = self.net.as_ref().map(|n| n.go_at - now);
@@ -530,84 +528,6 @@ impl TypeFever {
         };
         key_hints(ui, &pal, hints);
     }
-}
-
-/// One racer above the text: you, a ghost, or another player.
-pub(super) struct Racer<'a> {
-    pub(super) name: &'a str,
-    /// Picks the avatar colors.
-    pub(super) seed: usize,
-    pub(super) progress: f32,
-    /// None hides the number (live stats off).
-    pub(super) wpm: Option<f64>,
-    pub(super) you: bool,
-    /// Steam picture; initials otherwise.
-    pub(super) avatar: Option<egui::TextureId>,
-    /// Finishing place, online.
-    pub(super) place: Option<usize>,
-    /// Left the race: dimmed, with an X over the picture.
-    pub(super) gone: bool,
-}
-
-/// Avatar, name, progress bar and wpm on the right.
-pub(super) fn racer_row(ui: &mut egui::Ui, pal: &Palette, r: &Racer) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::hover());
-    let mut painter = ui.painter().clone();
-    if r.gone {
-        painter.set_opacity(0.35);
-    }
-    let painter = &painter;
-    let av = Rect::from_min_size(rect.min, Vec2::splat(rect.height()));
-    match r.avatar {
-        Some(tex) => widgets::avatar_image(painter, av, tex),
-        None => {
-            let initials: String = r.name.chars().take(2).collect::<String>().to_uppercase();
-            widgets::avatar(painter, av, &initials, pal, r.seed);
-        }
-    }
-    let wpm_w = 92.0;
-    let left = av.right() + 16.0;
-    let right = rect.right() - wpm_w;
-    let name_color = if r.you { pal.text.color() } else { pal.text_dim.color() };
-    let name = painter.text(Pos2::new(left, rect.top() + 12.0), Align2::LEFT_CENTER, r.name, FontId::proportional(size::BODY), name_color);
-    if let Some(place) = r.place {
-        let color = if place == 1 { pal.accent.color() } else { pal.text_dim.color() };
-        let glyph = if place == 1 { icon::TROPHY } else { icon::FLAG_CHECKERED };
-        painter.text(
-            Pos2::new(name.right() + 10.0, rect.top() + 12.0),
-            Align2::LEFT_CENTER,
-            format!("{glyph} {}", ordinal(place)),
-            FontId::proportional(size::SMALL),
-            color,
-        );
-    }
-    // Bar
-    let y = rect.bottom() - 14.0;
-    let track = Rect::from_x_y_ranges(left..=right, y - 4.0..=y + 4.0);
-    painter.rect_filled(track, 4.0, pal.text.alpha(0.07));
-    let fill = if r.you { pal.accent.color() } else { pal.accent.alpha(0.4) };
-    let w = track.width() * r.progress.clamp(0.0, 1.0);
-    if w > 0.5 {
-        painter.rect_filled(Rect::from_min_size(track.min, Vec2::new(w.max(8.0), track.height())), 4.0, fill);
-    }
-    if r.gone {
-        crossed_out(&ui.painter().clone(), av, pal);
-    }
-    if let Some(wpm) = r.wpm {
-        let x = rect.right();
-        painter.text(Pos2::new(x - 34.0, y - 2.0), Align2::RIGHT_BOTTOM, format!("{wpm:.0}"), FontId::proportional(size::HEADING + 4.0), if r.you { pal.accent.color() } else { pal.text_dim.color() });
-        painter.text(Pos2::new(x, y - 4.0), Align2::RIGHT_BOTTOM, "wpm", FontId::proportional(size::CAPTION), pal.text_dim.color());
-    }
-}
-
-/// An X over someone's picture: they left the race.
-pub(super) fn crossed_out(painter: &egui::Painter, av: Rect, pal: &Palette) {
-    let c = av.center();
-    let d = av.width() * 0.28;
-    painter.circle_filled(c, av.width() * 0.42, pal.background.alpha(0.55));
-    let stroke = Stroke::new(3.0, pal.error.color());
-    painter.line_segment([c + Vec2::new(-d, -d), c + Vec2::new(d, d)], stroke);
-    painter.line_segment([c + Vec2::new(-d, d), c + Vec2::new(d, -d)], stroke);
 }
 
 /// Big "3, 2, 1, go" over the middle of the window. `left` is seconds to go.

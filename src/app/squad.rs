@@ -98,7 +98,7 @@ impl TypeFever {
                         ui.label(egui::RichText::new("Connecting to a lobby…").size(size::TITLE).strong());
                     });
                     ui.add_space(8.0);
-                    ui.label(egui::RichText::new("Quick match joins an open lobby of the same mode, or opens a new one.").size(size::BODY).color(dim));
+                    ui.label(egui::RichText::new("Quick match joins an open lobby, or opens a new one. You vote on the mode there.").size(size::BODY).color(dim));
                     return;
                 }
                 if !in_lobby {
@@ -210,6 +210,7 @@ impl TypeFever {
                 None => self.open_invites(now),
             },
             Nav::Shortcut(key, m) if !m.ctrl && !m.alt => match key {
+                egui::Key::R if self.in_squad() && self.online.is_host() => self.race_from_squad_page(now),
                 egui::Key::I => self.open_invites(now),
                 egui::Key::C => self.copy_code(now),
                 egui::Key::P => {
@@ -231,6 +232,12 @@ impl TypeFever {
             },
             _ => {}
         }
+    }
+
+    /// The leader picks what the squad races.
+    fn race_from_squad_page(&mut self, now: f64) {
+        self.squad_open = false;
+        self.open_play(Group::Squad, now);
     }
 
     /// Open a squad member's profile on the stats page, compared with yours.
@@ -323,6 +330,7 @@ impl TypeFever {
             Leader(u64),
             Kick(u64),
             Leave,
+            Race,
             Invite,
             InviteFriend(usize),
             Copy,
@@ -344,7 +352,7 @@ impl TypeFever {
         let status = if n <= 1 {
             "Friends only · just you so far · invite friends or join a squad with its code".to_string()
         } else if leader {
-            format!("Friends only · {n} of {} · you lead: what you start from the menu, the squad plays", online::MAX_MEMBERS)
+            format!("Friends only · {n} of {} · you lead: start the races from Squad race", online::MAX_MEMBERS)
         } else {
             let name = members.iter().find(|m| m.id == owner).map_or("the leader", |m| m.name.as_str());
             format!("Friends only · {n} of {} · {name} leads: you race what they start", online::MAX_MEMBERS)
@@ -354,7 +362,13 @@ impl TypeFever {
             act = Some(SquadAct::Home);
         }
 
-        let mut bar = Bar { primary: Some((icon::PAPER_PLANE_TILT, "Invite friends", "i")), ..Default::default() };
+        const INVITE: (&str, &str, &str) = (icon::PAPER_PLANE_TILT, "Invite friends", "i");
+        let can_race = leader && self.in_squad();
+        let mut bar = if can_race {
+            Bar { primary: Some((Group::Squad.glyph(), "Squad race", "r")), secondary: vec![INVITE], ..Default::default() }
+        } else {
+            Bar { primary: Some(INVITE), ..Default::default() }
+        };
         if in_lobby {
             bar.back = Some((icon::SIGN_OUT, "Leave squad", "x"));
         }
@@ -433,7 +447,7 @@ impl TypeFever {
                         }
                     });
                     ui.add_space(10.0);
-                    ui.label(egui::RichText::new("To race together, pick a mode from Play or Multiplayer as usual: it starts for the whole squad.").size(size::SMALL).color(dim));
+                    ui.label(egui::RichText::new(if leader { "To race together, open Squad race (r) and pick a mode. It starts for the whole squad." } else { "The leader picks the mode. The race starts for the whole squad." }).size(size::SMALL).color(dim));
                 };
                 let side = |ui: &mut egui::Ui, act: &mut Option<SquadAct>| {
                     // Squad code.
@@ -525,7 +539,8 @@ impl TypeFever {
         });
         match hit {
             Some(BarHit::Back) => act = Some(SquadAct::Leave),
-            Some(BarHit::Primary) => act = Some(SquadAct::Invite),
+            Some(BarHit::Primary) if can_race => act = Some(SquadAct::Race),
+            Some(BarHit::Primary | BarHit::Secondary(_)) => act = Some(SquadAct::Invite),
             _ => {}
         }
 
@@ -539,6 +554,7 @@ impl TypeFever {
             Some(SquadAct::Leader(id)) => self.make_leader(id, now),
             Some(SquadAct::Kick(id)) => self.kick(id, now),
             Some(SquadAct::Leave) => self.ask_leave_lobby(now),
+            Some(SquadAct::Race) => self.race_from_squad_page(now),
             Some(SquadAct::Invite) => self.open_invites(now),
             Some(SquadAct::InviteFriend(i)) => self.invite_friend(i, now),
             Some(SquadAct::Copy) => self.copy_code(now),
