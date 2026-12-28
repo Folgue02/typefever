@@ -100,6 +100,43 @@ pub fn collect(ctx: &egui::Context) -> Vec<Nav> {
     out
 }
 
+/// The key a hint's label stands for ("esc", "ctrl ⌫", "g"), as a press; none
+/// for hints that name several keys.
+pub fn hint_key(label: &str) -> Option<egui::Event> {
+    let (key, modifiers) = match label {
+        "esc" => (Key::Escape, Modifiers::NONE),
+        "enter" => (Key::Enter, Modifiers::NONE),
+        "space" => (Key::Space, Modifiers::NONE),
+        "tab" => (Key::Tab, Modifiers::NONE),
+        "ctrl ⌫" => (Key::Backspace, Modifiers::CTRL),
+        l if l.len() == 1 => (Key::from_name(&l.to_uppercase())?, Modifiers::NONE),
+        _ => return None,
+    };
+    Some(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers })
+}
+
+fn clicked_id() -> egui::Id {
+    egui::Id::unique("nav_clicked_hint")
+}
+
+/// A clicked hint presses its key, on the next frame.
+pub fn press(ctx: &egui::Context, key: egui::Event) {
+    ctx.data_mut(|d| d.insert_temp(clicked_id(), key));
+    ctx.request_repaint();
+}
+
+/// Adds the key of a hint clicked last frame to this frame's input.
+pub fn take_press(ctx: &egui::Context) {
+    let clicked = ctx.data_mut(|d| {
+        let key = d.get_temp::<egui::Event>(clicked_id());
+        d.remove::<egui::Event>(clicked_id());
+        key
+    });
+    if let Some(key) = clicked {
+        ctx.input_mut(|i| i.events.push(key));
+    }
+}
+
 /// Movement repeats while held; activations and shortcuts never do.
 fn moves(nav: Nav) -> bool {
     matches!(nav, Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::BigLeft | Nav::BigRight | Nav::NextSection | Nav::PrevSection)

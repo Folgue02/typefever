@@ -15,8 +15,9 @@ Findings marked *from code* were read, not seen happening.
 **Labels.** **Clear bug**: it's wrong whatever your taste. **Your call**: a design choice.
 Effort is small, medium or large.
 
-**Fixed since** (branch `fix/ux-bugs`): 1, 3, 4, 5, 8, 17, the message in 15, and everything
-in "Wrong words". The rest is open. The findings below are left as they were written.
+**Fixed since:** 1, 3, 4, 5, 8, 17, the message in 15, and everything in "Wrong words"; then 23, 25, 26, 27,
+29, and the link in 24 (Compare is still open). The rest is open. The findings below are left as they were
+written, except 18, which was wrong.
 
 ## The five worst
 
@@ -208,13 +209,9 @@ in "Wrong words". The rest is open. The findings below are left as they were wri
 - **Fix:** Pick a fixed second color for Team B in each palette, and check the pairs for color blindness.
 - **Evidence:** `src/app/custom_match.rs:787`, `src/settings.rs:51-56`; `wide/custom`, `wide/custom-results`.
 
-### 18. "1st of 4" above a table that says you're 2nd
-**Clear bug · small**
-
-- **What happens:** After a casual round the title is your place in that round, but the table opens on "This set", where your place can differ.
-- **Why it hurts:** The page contradicts itself at the moment you care most.
-- **Fix:** Open on the round just raced, or title it "1st in round 2 · 2nd in the set".
-- **Evidence:** `wide/casual-results`; `src/app/online_results/standings.rs:98-118`.
+### 18. Withdrawn
+This said casual results open on the whole set under a title about one round. They don't: they open on the
+round just raced (`src/app/racing.rs`, `ResultsView`). The screenshot was a made-up test state.
 
 ### 19. One group, several names
 **Clear bug (wrong instructions), your call (the names) · small**

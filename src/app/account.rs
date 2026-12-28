@@ -159,7 +159,7 @@ impl TypeFever {
     fn save_export(&mut self, json: &str, now: f64) {
         let dirs = directories::UserDirs::new();
         let dir = dirs.as_ref().map(|d| d.download_dir().filter(|p| p.is_dir()).unwrap_or(d.home_dir()));
-        let saved = dir.ok_or_else(|| std::io::Error::other("no home folder")).and_then(|d| crate::store::write_new(d, "typefever-data", json.as_bytes()));
+        let saved = dir.ok_or_else(|| std::io::Error::other("no home folder")).and_then(|d| crate::store::write_new(d, "typefever-data", "json", json.as_bytes()));
         match saved {
             Ok(path) => {
                 self.ui_sound(UiSound::Select, 1.1);
@@ -176,15 +176,20 @@ impl TypeFever {
     fn account_deleted(&mut self, now: f64) {
         self.backend = Backend::default();
         self.settings.account_deleted = true;
+        let mut unsaved = None;
         // At once: closing the game now mustn't bring it back.
         if !self.test_screen {
-            self.settings.save();
+            // Closing with it unsaved would send races again, to a new account.
+            unsaved = self.settings.save().err();
             self.saved_settings = self.settings.clone();
         }
         self.challenge = Default::default();
         self.account = Account::default();
         self.ui_sound(UiSound::Back, 1.0);
-        self.toast("Your account is deleted, and your races are no longer sent.", now);
+        match unsaved {
+            Some(e) => self.toast(&format!("Your account is deleted, but that couldn't be saved on this computer: {e}. Races may be sent again next time."), now),
+            None => self.toast("Your account is deleted, and your races are no longer sent.", now),
+        }
     }
 
     // ---- the delete dialog

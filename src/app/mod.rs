@@ -497,6 +497,7 @@ impl TypeFever {
     }
 
     fn handle_input(&mut self, ctx: &egui::Context, now: f64) -> Vec<Nav> {
+        nav::take_press(ctx);
         // Typing the word: no shortcut may get in between.
         if self.account.deleting.is_some() {
             self.delete_input(ctx, now);
@@ -599,6 +600,18 @@ impl TypeFever {
         Vec::new()
     }
 
+    /// Says when a race couldn't be saved; never over a race.
+    fn report_saves(&mut self, now: f64) {
+        if matches!(self.screen, Screen::Racing) {
+            return;
+        }
+        // Without its history a race is gone; without its replay, only that is.
+        let replay = self.replays.take_notice();
+        if let Some(n) = self.history.take_notice().or(replay) {
+            self.toast(&n, now);
+        }
+    }
+
     /// Apply palette / font changes and save settings shortly after edits.
     fn sync_settings(&mut self, ctx: &egui::Context, now: f64, closing: bool) {
         if self.applied_palette.as_ref() != Some(&self.settings.palette) {
@@ -616,7 +629,9 @@ impl TypeFever {
         if self.settings != self.saved_settings && !self.test_screen {
             let since = *self.settings_changed_at.get_or_insert(now);
             if closing || now - since > 0.6 {
-                self.settings.save();
+                if let Err(e) = self.settings.save() {
+                    self.toast(&format!("Couldn't save your settings: {e}."), now);
+                }
                 self.saved_settings = self.settings.clone();
                 self.settings_changed_at = None;
             }
@@ -695,6 +710,7 @@ impl eframe::App for TypeFever {
                 self.set_screen(tr.to, tr.dir, now);
             }
         self.sync_settings(&ctx, now, closing);
+        self.report_saves(now);
         self.net_poll(&ctx, now);
         let settings_nav = self.handle_input(&ctx, now);
         self.play_fanfare(now);
