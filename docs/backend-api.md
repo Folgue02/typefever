@@ -42,7 +42,7 @@ leaderboards and online ghosts have no screen yet.
 ## Your account
 
 Races are always sent. If the server is down, solo play goes on and those races
-only count on this computer. Home says so once (`server_notice`), and Settings › Privacy says it always.
+only count on this computer. Settings › Privacy says so.
 That page (`src/app/account.rs`) can hide you from leaderboards, save a copy of
 your data and delete the account.
 
