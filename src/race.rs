@@ -311,6 +311,25 @@ impl Race {
         }
     }
 
+    /// Per expected key: [times it came up, times it was missed], for the
+    /// part of the text the race reached (a miss counts the key's position
+    /// as reached). Misses are capped at occurrences, so a key retried at the
+    /// same spot can't go past 100%.
+    pub fn key_counts(&self) -> BTreeMap<char, [u32; 2]> {
+        let correct = self.correct_len();
+        let reached = (correct + usize::from(self.typed.len() > correct)).min(self.text.len());
+        let mut keys: BTreeMap<char, [u32; 2]> = BTreeMap::new();
+        for &c in &self.text[..reached] {
+            keys.entry(c).or_default()[0] += 1;
+        }
+        for (c, &n) in &self.missed {
+            if let Some(k) = keys.get_mut(c) {
+                k[1] = n.min(k[0]);
+            }
+        }
+        keys
+    }
+
     pub fn result(&self) -> Option<RaceResult> {
         let end = self.finished_at?;
         Some(RaceResult {

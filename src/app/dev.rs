@@ -222,4 +222,50 @@ impl TypeFever {
             _ => {}
         }
     }
+
+    /// Debug builds, stats test screens: made-up races with per-key counts
+    /// for the weak keys card, since older history has none. Kept in memory.
+    pub(super) fn dev_key_records(&self) -> Option<Vec<RaceRecord>> {
+        let screen = std::env::var("TYPEFEVER_DEV_SCREEN").ok().filter(|_| cfg!(debug_assertions))?;
+        if !matches!(screen.as_str(), "stats" | "compare" | "stats-race") {
+            return None;
+        }
+        // (key, times per race, miss rate in the older races, in the latest ones)
+        let keys: &[(char, u32, f64, f64)] = &[
+            (' ', 40, 0.070, 0.055),
+            ('e', 25, 0.020, 0.020),
+            ('t', 18, 0.030, 0.025),
+            ('a', 16, 0.025, 0.030),
+            ('o', 15, 0.040, 0.035),
+            ('i', 14, 0.050, 0.070),
+            ('n', 13, 0.020, 0.020),
+            ('s', 12, 0.080, 0.040),
+            ('r', 12, 0.060, 0.065),
+            ('h', 11, 0.020, 0.010),
+            ('l', 8, 0.045, 0.060),
+            ('c', 6, 0.110, 0.060),
+            ('y', 4, 0.130, 0.170),
+            ('b', 3, 0.150, 0.152),
+            ('v', 2, 0.180, 0.120),
+            ('T', 1, 0.120, 0.200),
+            ('q', 0, 0.5, 0.5),
+        ];
+        let records = (0..crate::weak_keys::WINDOW)
+            .map(|i| {
+                let latest = i >= crate::weak_keys::WINDOW - crate::weak_keys::RECENT;
+                let keys = keys
+                    .iter()
+                    .map(|&(c, n, old, new)| {
+                        let seen = if n == 0 { u32::from(i % 10 == 0) } else { n };
+                        let rate = if latest { new } else { old };
+                        // Spread the misses over the races, not all in one.
+                        let missed = ((f64::from(seen) * rate * (i + 1) as f64).floor() - (f64::from(seen) * rate * i as f64).floor()) as u32;
+                        (c, [seen, missed.min(seen)])
+                    })
+                    .collect();
+                RaceRecord { timestamp: 1_800_000_000 + i as u64 * 600, passage: 0, wpm: 80.0, accuracy: 0.96, seconds: 40.0, mode: "classic".into(), place: None, keys }
+            })
+            .collect();
+        Some(records)
+    }
 }

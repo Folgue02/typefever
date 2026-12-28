@@ -1,6 +1,7 @@
 //! Local race history, stored as JSON in the platform data directory
 //! (e.g. `~/.local/share/typefever/history.json` on Linux).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,10 @@ pub struct RaceRecord {
     /// (place, racers) in online races; None in solo races.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<(u8, u8)>,
+    /// Per expected key: [times it came up, times it was missed]. Only keys
+    /// that occurred; empty in records from before it was saved.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<char, [u32; 2]>,
 }
 
 fn classic() -> String {

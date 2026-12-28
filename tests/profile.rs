@@ -2,7 +2,7 @@ use typefever::profile::*;
 use typefever::history::{History, MATCH_MODE, RaceRecord};
 
 fn rec(day: u64, wpm: f64, mode: &str) -> RaceRecord {
-    RaceRecord { timestamp: day * 86_400 + 100, passage: 0, wpm, accuracy: 0.97, seconds: 30.0, mode: mode.into(), place: None }
+    RaceRecord { timestamp: day * 86_400 + 100, passage: 0, wpm, accuracy: 0.97, seconds: 30.0, mode: mode.into(), place: None, keys: Default::default() }
 }
 
 #[test]

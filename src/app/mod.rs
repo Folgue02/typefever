@@ -253,7 +253,7 @@ impl TypeFever {
         let screen = match dev_screen.as_deref() {
             Some("race") => Screen::Racing,
             Some("play" | "modes" | "multiplayer") => Screen::Play,
-            Some("stats" | "compare" | "stats-race") => Screen::Stats,
+            Some("stats" | "compare" | "stats-race" | "stats-new") => Screen::Stats,
             Some("settings" | "settings-goals") => Screen::Settings,
             Some("lobby" | "invite" | "casual" | "casual-solo" | "casual-leave") => Screen::Lobby,
             Some("squad" | "squad-home" | "home-friends") => Screen::Home,
@@ -401,7 +401,7 @@ impl TypeFever {
         // Coming back from a replay keeps the page as it was.
         if matches!(to, Screen::Stats) && !matches!(self.screen, Screen::Replay) {
             self.stats_screen.on_open();
-            self.profile = Profile::from_history(&self.username, &self.history);
+            self.refresh_profile();
             self.compare_with = self.next_compare.take();
             self.compare_id = self.next_compare_id.take();
         }

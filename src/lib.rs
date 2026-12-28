@@ -20,4 +20,5 @@ pub mod settings_screen;
 pub mod sound;
 pub mod stats_screen;
 pub mod store;
+pub mod weak_keys;
 pub mod widgets;
