@@ -214,6 +214,8 @@ pub enum Entry {
     Squad(GameMode),
     /// Teams, rounds and averages (not built yet).
     Custom,
+    /// The daily challenge's page. Whether it's open depends on the server.
+    Daily,
     Group(Group),
 }
 
@@ -227,6 +229,7 @@ impl Group {
                 Mode(GameMode::Sprint30),
                 Mode(GameMode::Sprint60),
                 Mode(GameMode::Ghost),
+                Daily,
                 Mode(GameMode::CustomText),
                 Group(self::Group::Training),
             ],
@@ -321,6 +324,7 @@ impl Entry {
         match self {
             Self::Mode(m) | Self::Online(_, m) | Self::Squad(m) => m.label(),
             Self::Custom => "Custom match",
+            Self::Daily => "Daily challenge",
             Self::Group(g) => g.label(),
         }
     }
@@ -329,6 +333,7 @@ impl Entry {
         match self {
             Self::Mode(m) | Self::Online(_, m) | Self::Squad(m) => m.hint(),
             Self::Custom => "Teams, rounds and averages",
+            Self::Daily => "One text for everyone",
             Self::Group(g) => g.hint(),
         }
     }
@@ -337,6 +342,7 @@ impl Entry {
         match self {
             Self::Mode(m) | Self::Online(_, m) | Self::Squad(m) => m.glyph(),
             Self::Custom => icon::SWORD,
+            Self::Daily => icon::CALENDAR_CHECK,
             Self::Group(g) => g.glyph(),
         }
     }
@@ -345,6 +351,7 @@ impl Entry {
         match self {
             Self::Mode(m) | Self::Online(_, m) | Self::Squad(m) => m.description(),
             Self::Custom => "Split your squad into two teams and play a set of rounds. Everyone types the same text each round, and the team with the higher average speed takes it.",
+            Self::Daily => "Everyone in the world races the same text today. See where you stand, watch the fastest runs, and come back tomorrow for a new one.",
             Self::Group(g) => g.description(),
         }
     }
@@ -359,6 +366,12 @@ impl Entry {
                 (icon::FLAG_CHECKERED, "1, 3 or 5 rounds of passages, words or sprints"),
                 (icon::TROPHY, "Higher team average takes the round"),
             ],
+            Self::Daily => &[
+                (icon::REPEAT, "Race it as often as you like"),
+                (icon::TROPHY, "Your fastest run counts"),
+                (icon::CLOCK, "A new text at midnight UTC"),
+                (icon::GLOBE, "Needs Steam and the typefever server"),
+            ],
             Self::Group(g) => g.rules(),
         }
     }
@@ -370,7 +383,7 @@ impl Entry {
             Self::Online(Queue::Casual, _) => None,
             Self::Online(Queue::Ranked, _) => Some("Coming later"),
             Self::Squad(_) => None,
-            Self::Custom => None,
+            Self::Custom | Self::Daily => None,
             Self::Group(_) => None,
         }
     }

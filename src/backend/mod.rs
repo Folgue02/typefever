@@ -40,6 +40,8 @@ pub enum Event {
     /// Get a Steam ticket and hand it to `Backend::ticket`.
     NeedTicket,
     Uploaded(RaceReceipt),
+    /// The server won't take this race (its client race id).
+    Refused(String),
     /// What came of an `ask`.
     Answered(Ask, Result<Answer, NoAnswer>),
 }
@@ -79,6 +81,11 @@ impl Backend {
             run(client, &inbox, &outbox);
         });
         Self(Some(Running { dir, steam_id, local, commands, events }))
+    }
+
+    /// There's a server to talk to (it may still be out of reach).
+    pub fn is_on(&self) -> bool {
+        self.0.is_some()
     }
 
     /// Queues a race. It's on disk when this returns, so closing the game
@@ -137,8 +144,9 @@ fn run(mut client: Client<http::Http>, inbox: &Receiver<Command>, outbox: &Sende
                 let _ = outbox.send(Event::Uploaded(receipt));
                 continue;
             }
-            Step::Rejected(why) => {
+            Step::Rejected { client_race_id, why } => {
                 eprintln!("typefever: the server refused a race: {why}");
+                let _ = outbox.send(Event::Refused(client_race_id));
                 continue;
             }
             Step::Answered(ask, answer) => {

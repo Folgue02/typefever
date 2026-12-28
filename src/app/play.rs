@@ -42,6 +42,7 @@ impl TypeFever {
             Entry::Mode(m) => self.start_mode(m, now),
             Entry::Squad(m) => self.squad_start(m, now),
             Entry::Custom => self.open_custom(now),
+            Entry::Daily => self.open_daily(Vec2::X, now),
             Entry::Online(crate::modes::Queue::Casual, _) if self.in_squad() => {
                 self.ui_sound(UiSound::Back, 0.9);
                 self.toast("Quick match is solo for now. Race your squad from Squad race.", now);
@@ -143,6 +144,10 @@ impl TypeFever {
         let leader_name = self.online.members().iter().find(|m| m.id == self.online.host()).map_or_else(String::new, |m| m.name.clone());
         let racers = self.online.members().iter().filter(|m| !m.busy).count();
         let squad = self.in_squad().then_some((self.online.is_host(), leader_name.as_str(), racers));
+        let closed = |e: Entry| match e {
+            Entry::Daily => self.daily_block(),
+            _ => e.locked().map(String::from),
+        };
         let mut hovered = None;
         let mut activate = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
@@ -160,13 +165,21 @@ impl TypeFever {
             let avail = ui.available_size();
             let stacked = avail.x < STACK_BELOW;
             let height = (avail.y - 16.0).clamp(420.0, 720.0);
+            // Follow the keyboard selection when it moves.
+            let key = egui::Id::unique("play_list_sel");
+            let moved = ui.data(|d| d.get_temp::<usize>(key)) != Some(selected);
+            ui.data_mut(|d| d.insert_temp(key, selected));
             let mut list = |ui: &mut egui::Ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 for (i, entry) in entries.iter().enumerate() {
                     let trailing = match entry {
                         Entry::Group(_) => Some(icon::CARET_RIGHT),
-                        _ => entry.locked().map(|_| icon::LOCK_SIMPLE),
+                        _ => closed(*entry).map(|_| icon::LOCK_SIMPLE),
                     };
                     let resp = list_row(ui, &pal, entry.glyph(), entry.label(), entry.hint(), Some(NUMBER_KEYS[i]), trailing, i == selected, blocked[i]);
+                    if i == selected && moved && !resp.hovered() {
+                        resp.scroll_to_me(None);
+                    }
                     if blocked[i] {
                         resp.on_hover_text(self.squad_block(*entry).unwrap_or_default());
                     } else {
@@ -188,20 +201,23 @@ impl TypeFever {
                         list(ui);
                     });
                     ui.add_space(16.0);
-                    start_clicked = entry_panel(ui, &pal, entries[selected], &self.history, 420.0, squad);
+                    start_clicked = entry_panel(ui, &pal, entries[selected], closed(entries[selected]), &self.history, 420.0, squad);
                 });
             } else {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(Vec2::new(380.0, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        widgets::card(&pal).inner_margin(Margin::same(14)).show_glass(ui, |ui| {
-                            ui.set_min_size(Vec2::new(ui.available_width(), height - 28.0));
-                            list(ui);
+                        widgets::card(&pal).inner_margin(Margin::same(10)).show_glass(ui, |ui| {
+                            // Scrolls when the window is too short for the list.
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(height - 20.0).show(ui, |ui| {
+                                // Room for the selection's outline and glow.
+                                egui::Frame::new().inner_margin(Margin::same(4)).show(ui, |ui| list(ui));
+                            });
                         });
                     });
                     ui.add_space(24.0);
                     let w = ui.available_width();
                     ui.allocate_ui_with_layout(Vec2::new(w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        start_clicked = entry_panel(ui, &pal, entries[selected], &self.history, height, squad);
+                        start_clicked = entry_panel(ui, &pal, entries[selected], closed(entries[selected]), &self.history, height, squad);
                     });
                 });
             }
@@ -226,9 +242,10 @@ impl TypeFever {
 
 /// Right-hand panel describing the highlighted Play entry: what it is, its
 /// rules, your stats for it, and a Start (or Open) button.
-/// `squad`: for squad races, (you lead, leader's name, racers).
-pub(super) fn entry_panel(ui: &mut egui::Ui, pal: &Palette, entry: Entry, history: &History, height: f32, squad: Option<(bool, &str, usize)>) -> bool {
+/// `closed`: why it can't be played yet. `squad`: for squad races, (you lead, leader's name, racers).
+pub(super) fn entry_panel(ui: &mut egui::Ui, pal: &Palette, entry: Entry, closed: Option<String>, history: &History, height: f32, squad: Option<(bool, &str, usize)>) -> bool {
     let mut start = false;
+    let open = closed.is_none();
     widgets::card(pal).inner_margin(Margin::same(24)).show_glass(ui, |ui| {
         ui.set_min_size(Vec2::new(ui.available_width(), height - 48.0));
 
@@ -240,7 +257,7 @@ pub(super) fn entry_panel(ui: &mut egui::Ui, pal: &Palette, entry: Entry, histor
             ui.vertical(|ui| {
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(entry.label()).size(size::TITLE).strong());
-                match entry.locked() {
+                match &closed {
                     Some(why) => ui.label(egui::RichText::new(format!("{}  {why}", icon::LOCK_SIMPLE)).size(size::SMALL).color(pal.text_dim.color())),
                     None => ui.label(egui::RichText::new(entry.hint()).size(size::SMALL).color(pal.text_dim.color())),
                 };
@@ -292,7 +309,13 @@ pub(super) fn entry_panel(ui: &mut egui::Ui, pal: &Palette, entry: Entry, histor
                     }
                 }
             }
-            Entry::Mode(mode) if mode.locked().is_none() => {
+            Entry::Daily if open => {
+                ui.add_space(18.0);
+                if action_button(ui, pal, icon::CARET_RIGHT, "Open", "enter", true).clicked() {
+                    start = true;
+                }
+            }
+            Entry::Mode(mode) if open => {
                 ui.add_space(18.0);
                 mode_stats(ui, pal, mode, history);
                 ui.add_space(14.0);

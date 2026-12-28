@@ -427,7 +427,7 @@ pub(super) fn player_row(ui: &mut egui::Ui, pal: &Palette, r: &PlayerRow) -> Row
     }
     let mut x = rect.left() + 10.0;
     if let Some(lead) = &r.lead {
-        let color = if lead.starts_with('1') { pal.accent.color() } else { pal.text_dim.color() };
+        let color = if lead == "1st" { pal.accent.color() } else { pal.text_dim.color() };
         painter.text(Pos2::new(x, rect.center().y), Align2::LEFT_CENTER, lead, FontId::proportional(size::BODY), color);
         x += 38.0;
     }

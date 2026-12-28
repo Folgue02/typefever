@@ -30,7 +30,10 @@ Code: `src/backend/` (tests: `tests/backend.rs`).
 
 `Backend::ask` takes an `Ask` (ranked join and result, rating, leaderboards,
 ghosts, replays, daily challenge) and an `Event::Answered` always follows.
-No screen uses it yet.
+The daily challenge uses it (`src/app/daily_page.rs`, state in `src/challenge.rs`):
+today's text and leaderboard are asked for when its page opens, on refresh, when
+the UTC day changes and after one of your runs on it goes up. Ranked, the other
+leaderboards and online ghosts have no screen yet.
 
 ## Which server
 

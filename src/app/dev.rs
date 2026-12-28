@@ -12,6 +12,7 @@ impl TypeFever {
         let text = self.passages[self.passage].clone();
         match screen {
             Some("stats-race") => self.stats_screen.open_details(1),
+            Some(which @ ("daily" | "daily-offline" | "daily-empty")) => self.dev_daily(which, text),
             Some("replay") => {
                 let replay = crate::replay::demo(&text, &self.username, 92.0);
                 let (samples, mistakes) = replay.analyse();
@@ -66,7 +67,7 @@ impl TypeFever {
                 self.screen = Screen::Racing;
             }
             // A race just finished, on made-up history.
-            Some(which @ ("results" | "results-best" | "results-ghost")) => {
+            Some(which @ ("results" | "results-best" | "results-ghost" | "results-daily")) => {
                 let (wpm, usual) = if which == "results" { (92.0, 95.0) } else { (108.0, 95.0) };
                 let run = crate::replay::demo(&text, &self.username, wpm);
                 let mut race = run.new_race();
@@ -85,9 +86,12 @@ impl TypeFever {
                 self.results_xp = (xp, self.history.xp());
                 self.results_replay = Some(1);
                 self.mode = mode;
-                self.race_text = text;
+                self.race_text = text.clone();
                 self.screen = Screen::Results(result);
                 self.screen_since = -XP_ANIM - 1.0;
+                if which == "results-daily" {
+                    self.dev_daily(which, text);
+                }
             }
             // Made-up race days around today, in memory only.
             Some(which @ ("home-streak" | "home-done" | "home-keep" | "home-new" | "results-goal")) => {
@@ -273,6 +277,41 @@ impl TypeFever {
             }
             _ => {}
         }
+    }
+
+    /// The daily challenge with a made-up leaderboard, or without one.
+    fn dev_daily(&mut self, which: &str, text: String) {
+        use crate::backend::asks::{Board, BoardEntry, BoardYou, Daily, NoAnswer};
+        if which != "results-daily" {
+            self.screen = Screen::Daily;
+        }
+        if which == "daily-offline" {
+            self.challenge.problem = Some(NoAnswer::Offline);
+            return;
+        }
+        let today = Daily { day: "2026-12-28".into(), mode: "classic".into(), text };
+        let names = ["Marta", "kenji_types", "Olu", "a_very_long_steam_name_that_goes_on", "Priya", "sam", "Ingrid", "Bo", "Teo", "Lucía", "Noor", "Max"];
+        let entries = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| BoardEntry {
+                place: i as u32 + 1,
+                steam_id: (i + 100).to_string(),
+                display_name: name.to_string(),
+                avatar_url: None,
+                wpm: 141.0 - 4.3 * i as f64,
+                accuracy: 0.992 - 0.004 * i as f64,
+                race_id: i.to_string(),
+            })
+            .collect();
+        self.challenge.board = Some(match which {
+            "daily-empty" => Board { entries: Vec::new(), you: None },
+            _ => Board { entries, you: Some(BoardYou { place: 57, wpm: 88.0 }) },
+        });
+        if which == "results-daily" {
+            self.challenge.racing = Some(today.clone());
+        }
+        self.challenge.today = Some(today);
     }
 
     /// Debug builds, stats test screens: made-up races with per-key counts

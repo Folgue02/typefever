@@ -40,7 +40,7 @@ impl TypeFever {
         }
         self.setup_open = open;
         let leader = self.leader_name();
-        let idle = matches!(self.screen, Screen::Home | Screen::Play | Screen::Lobby) || self.squad_page_shown();
+        let idle = matches!(self.screen, Screen::Home | Screen::Play | Screen::Daily | Screen::Lobby) || self.squad_page_shown();
         if open && idle {
             self.squad_open = false;
             self.custom_sel = 0;

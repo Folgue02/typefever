@@ -5,6 +5,7 @@ pub mod app;
 pub mod backend;
 pub mod background;
 pub mod casual;
+pub mod challenge;
 pub mod custom;
 pub mod daily;
 pub mod fonts;
