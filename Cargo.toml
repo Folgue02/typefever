@@ -13,10 +13,15 @@ egui_plot = "0.39.0"
 fontdb = "0.24.0"
 kira = { version = "0.12.6", default-features = false, features = ["cpal"] }
 rand = "0.10.5"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 steamworks = "0.13.1"
 steamworks-sys = "0.13.0"
+# Not the default features, nor platform-verifier: both bring in certificate
+# lists whose license isn't in deny.toml.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

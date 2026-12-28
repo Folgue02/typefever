@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use steamworks::{
     CallbackHandle, Client, GameLobbyJoinRequested, GameRichPresenceJoinRequested, LobbyId, LobbyKey,
     LobbyListFilter, LobbyType, PersonaStateChange, SteamId, StringFilter, StringFilterKind,
+    TicketForWebApiResponse,
     networking_types::{NetworkingIdentity, SendFlags},
 };
 
@@ -29,6 +30,8 @@ pub const MAX_MEMBERS: u32 = 8;
 const GAME_TAG: &str = "typefever";
 /// Networking channel for race messages.
 const CHANNEL: u32 = 0;
+/// Who our sign-in tickets are for; the backend checks the same name.
+const TICKET_IDENTITY: &str = "typefever-api";
 
 /// Messages between racers.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -148,6 +151,8 @@ pub enum Event {
     /// From, message, and how many seconds ago it arrived (it may wait for
     /// a frame while the window is hidden).
     Message(u64, Msg, f64),
+    /// The ticket asked for with `request_ticket`, in hex.
+    Ticket(String),
 }
 
 /// Lobby visibility: friends by invite, or anyone through quick match.
@@ -164,6 +169,8 @@ enum Pending {
     Found(Vec<LobbyId>, String),
     Join(LobbyId),
     Persona(u64),
+    /// A sign-in ticket for the backend, in hex.
+    Ticket(Result<String, String>),
 }
 
 /// Peer messages read by the background thread: (from, bytes, when).
@@ -235,6 +242,8 @@ pub struct Online {
     /// When each listed player was last heard from (or first listed).
     seen: HashMap<u64, Instant>,
     fake: bool,
+    /// The last sign-in ticket asked for, to cancel it when it's replaced.
+    ticket: Option<steamworks::AuthTicket>,
     /// Lobby data of the made-up lobby.
     fake_data: std::collections::HashMap<String, String>,
 }
@@ -270,6 +279,15 @@ impl Online {
             {
                 let push = push(&pending);
                 client.register_callback(move |c: PersonaStateChange| push(Pending::Persona(c.steam_id.raw())))
+            },
+            {
+                let push = push(&pending);
+                client.register_callback(move |c: TicketForWebApiResponse| {
+                    // The ticket comes in a fixed-size buffer; only the first `ticket_len` bytes count.
+                    let len = usize::try_from(c.ticket_len).unwrap_or(0);
+                    let hex = c.ticket.iter().take(len).map(|b| format!("{b:02x}")).collect();
+                    push(Pending::Ticket(c.result.map(|()| hex).map_err(|e| e.to_string())));
+                })
             },
         ];
         // Connect to Steam's relays now, not when the first race starts.
@@ -307,6 +325,7 @@ impl Online {
             listed: Vec::new(),
             seen: HashMap::new(),
             fake: false,
+            ticket: None,
             fake_data: Default::default(),
         }
     }
@@ -746,6 +765,17 @@ impl Online {
         std::mem::take(&mut self.avatar_changed)
     }
 
+    /// Asks Steam for a ticket that proves to the backend who you are.
+    /// It arrives later as `Event::Ticket`.
+    pub fn request_ticket(&mut self) {
+        let Some(s) = &self.steam else { return };
+        let user = s.client.user();
+        if let Some(old) = self.ticket.take() {
+            user.cancel_authentication_ticket(old);
+        }
+        self.ticket = Some(user.authentication_session_ticket_for_webapi(TICKET_IDENTITY));
+    }
+
     /// Run Steam callbacks and collect what happened. Call every frame.
     pub fn poll(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
@@ -778,7 +808,7 @@ impl Online {
                 Pending::Created(..) | Pending::Found(..) | Pending::Entered(_) => return,
                 // A new request from Steam (a friend's invite) ends the cancel.
                 Pending::Join(_) => self.cancelled = false,
-                Pending::Persona(_) => {}
+                Pending::Persona(_) | Pending::Ticket(_) => {}
             }
         }
         match p {
@@ -832,6 +862,8 @@ impl Online {
             }
             Pending::Join(l) => self.join(l.raw()),
             Pending::Persona(id) => self.avatar_changed.push(id),
+            Pending::Ticket(Ok(hex)) => events.push(Event::Ticket(hex)),
+            Pending::Ticket(Err(e)) => eprintln!("typefever: Steam gave no sign-in ticket: {e}"),
         }
     }
 

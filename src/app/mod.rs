@@ -22,6 +22,7 @@ use crate::online::{self, Event, Finish, Msg, Online, Visibility};
 use crate::profile::Profile;
 use crate::race::{Keystroke, Race, RaceResult, Sample};
 use crate::ranking::{ordinal, rank, Standing};
+use crate::backend::{self, Backend};
 use crate::recap::{Gap, Recap};
 use crate::replay::{Playhead, Replay, ReplayStore};
 use crate::settings::{CaretStyle, FontSettings, Palette, Settings};
@@ -129,7 +130,6 @@ pub struct TypeFever {
     play_dir: f32,
     /// Experience before and after the race shown on the results screen.
     results_xp: (f64, f64),
-    /// Focused button on the results screen (see `results_action`).
     /// What the last race meant, for its results.
     recap: Recap,
     /// Sounds the results still have to play, and when.
@@ -163,6 +163,8 @@ pub struct TypeFever {
 
     /// Steam: lobby, invites and race messages.
     online: Online,
+    /// Uploads finished races, when there's a server.
+    backend: Backend,
     /// The online race being run, or just finished.
     net: Option<NetRace>,
     /// Steam avatars by player id, and when each was last asked for.
@@ -298,6 +300,8 @@ impl TypeFever {
             None if std::env::var_os("TYPEFEVER_NO_STEAM").is_some() => Online::offline("Online play is turned off (TYPEFEVER_NO_STEAM)"),
             None => Online::start(),
         };
+        // Test screens never upload anything.
+        let backend = if dev_screen.is_some() { Backend::default() } else { Backend::start(online.me()) };
         let username = online.my_name().unwrap_or(username);
         let results_xp = if matches!(dev_screen.as_deref(), Some("results" | "results-goal")) {
             let xp = history.xp();
@@ -349,6 +353,7 @@ impl TypeFever {
             round_log: Vec::new(),
             toast: None,
             online,
+            backend,
             net: None,
             avatars: HashMap::new(),
             avatar_asked: HashMap::new(),

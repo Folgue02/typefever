@@ -1,6 +1,7 @@
 //! Racing and results, solo or online.
 
 use super::*;
+use crate::backend::types::{RaceKind, RaceUpload};
 
 impl TypeFever {
     pub(super) fn random_passage(&mut self) -> usize {
@@ -332,6 +333,7 @@ impl TypeFever {
                     inputs: result.inputs.clone(),
                 };
                 self.replays.save(&replay, &self.history);
+                self.upload(&replay);
                 self.results_replay = self.replays.has(timestamp).then_some(timestamp);
             }
             // Custom matches: all rounds once it's over, else the round just raced.
@@ -343,6 +345,23 @@ impl TypeFever {
             self.results_view = ResultsView { view, player: Some(self.online.me()), details: None };
             self.celebrate(recap, now);
             self.navigate(Screen::Results(result), Vec2::Y, now);
+        }
+    }
+
+    /// Queues a finished race for the server, if it's one that counts.
+    fn upload(&self, replay: &Replay) {
+        // Not typed to the end: the round's time ran out.
+        if self.race.was_cut() {
+            return;
+        }
+        let kind = match &self.net {
+            None => RaceKind::Solo,
+            Some(n) if n.round.is_some() => return,
+            Some(n) if n.set.is_some() => RaceKind::Casual,
+            Some(_) => RaceKind::Squad,
+        };
+        if let Some(race) = RaceUpload::new(kind, None, replay) {
+            self.backend.upload(race);
         }
     }
 
