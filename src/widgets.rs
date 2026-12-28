@@ -198,7 +198,7 @@ pub fn keycaps(painter: &egui::Painter, pos: Pos2, align: Align2, keys: &str, pa
         Sep(&'static str),
     }
     let font = FontId::monospace(size::CAPTION - 1.0);
-    let glyph_font = FontId::proportional(size::CAPTION + 1.0);
+    let glyph_font = crate::fonts::icon_bold(size::CAPTION + 1.0);
     let mut parts = Vec::new();
     for (n, token) in keys.split_whitespace().enumerate() {
         if n > 0 && !matches!(parts.last(), Some(Part::Sep(_))) {

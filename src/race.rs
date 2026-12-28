@@ -153,6 +153,11 @@ impl Race {
             .count()
     }
 
+    /// Too many wrong letters: nothing more goes in until some are deleted.
+    pub fn is_blocked(&self) -> bool {
+        !self.is_finished() && self.typed.len() - self.correct_len() >= MAX_WRONG_TAIL
+    }
+
     pub fn has_started(&self) -> bool {
         self.started_at.is_some()
     }

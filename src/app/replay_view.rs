@@ -148,7 +148,7 @@ impl TypeFever {
         );
         ui.add_space(20.0);
         let _ = look;
-        self.passage_card(ui, &pal, race, rt, None, 0.0);
+        self.passage_card(ui, &pal, race, rt, 0.0);
         ui.add_space(18.0);
 
         // ---- timeline

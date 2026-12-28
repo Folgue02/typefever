@@ -68,6 +68,6 @@ this file changes first.
 - Changing page: the old page slides out and fades, the new one slides in from
   the direction you went (deeper = from the right). About 0.1 s out, 0.3 s in.
 - Moving inside a page: selection fill and outline animate over ~0.12 s.
-- "Reduce motion" turns slides, shakes and fills-up into instant changes.
+- "Reduce motion" turns slides and fills-up into instant changes.
 - UI sounds: hover, move, select, back, adjust. Typing makes no sound; only a
   mistake does.

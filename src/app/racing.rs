@@ -190,6 +190,8 @@ impl TypeFever {
 
     pub(super) fn race_input(&mut self, ctx: &egui::Context, now: f64) {
         let events = ctx.input(|i| i.events.clone());
+        // Shift as it was for the key press each letter came from.
+        let mut shift = ctx.input(|i| i.modifiers.shift);
         // Online: keys wait for the countdown, and the clock starts at "go"
         // for everyone, typing or not.
         let online = self.net.as_ref().map(|n| n.go_at);
@@ -199,6 +201,9 @@ impl TypeFever {
             }
         let waiting = online.is_some_and(|go| now < go);
         for event in events {
+            if let egui::Event::Key { pressed: true, modifiers, .. } = &event {
+                shift = modifiers.shift;
+            }
             match event {
                 egui::Event::Key { key: egui::Key::Escape, pressed: true, .. }
                     if online.is_some() && self.online.is_host() && self.net.as_ref().is_some_and(|n| n.round.is_some()) =>
@@ -256,7 +261,11 @@ impl TypeFever {
                 },
                 egui::Event::Text(text) => {
                     for c in text.chars() {
-                        if self.race.type_char(c, now) == Keystroke::Wrong {
+                        self.caps.letter(c, shift);
+                        // A key that no longer goes in gets the same alarm as a
+                        // wrong one: silence would look like a broken keyboard.
+                        let dropped = self.race.is_blocked();
+                        if self.race.type_char(c, now) == Keystroke::Wrong || dropped {
                             self.last_error_at = now;
                             let s = &self.settings.sound;
                             if s.error_sound {
@@ -331,102 +340,6 @@ impl TypeFever {
             self.ui_sound(UiSound::Select, 1.12);
             self.navigate(Screen::Results(result), Vec2::Y, now);
         }
-    }
-
-    /// The text card: typed text, caret, space marker, and the ghost's caret.
-    pub(super) fn passage_card(&self, ui: &mut egui::Ui, pal: &Palette, race: &Race, now: f64, ghost_at: Option<usize>, shake: f32) {
-        let pal = pal.clone();
-        let timed = race.time_limit().is_some();
-        let look = &self.settings.race;
-        let narrow = ui.available_width() < 520.0;
-        widgets::card(&pal)
-            .fill(pal.card.alpha(0.9))
-            .inner_margin(Margin::same(if narrow { 16 } else { 28 }))
-            .show_glass(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let job = passage_job(race, &pal, self.settings.fonts.passage_size, ui.available_width());
-                let galley = ui.painter().layout_job(job);
-                // After a space at a wrap, the caret belongs at the start of the next line.
-                let cursor = galley.pos_from_cursor(next_row_cursor(race.typed_len()));
-                let ctx = ui.ctx().clone();
-
-                // Timed modes have a long text: show three lines that follow the caret.
-                let line_h = (self.settings.fonts.passage_size * 1.6).round();
-                let (view_h, scroll) = if timed {
-                    let line = (cursor.min.y / line_h).floor();
-                    let target = ((line - 1.0).max(0.0) * line_h).min((galley.size().y - 3.0 * line_h).max(0.0));
-                    (3.0 * line_h, ctx.animate_value_with_time(egui::Id::unique("passage_scroll"), target, 0.18))
-                } else {
-                    (galley.size().y, 0.0)
-                };
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(galley.size().x, view_h), Sense::hover());
-                let origin = rect.min + Vec2::new(shake, -scroll);
-                let painter = ui.painter().with_clip_rect(rect.expand2(Vec2::new(8.0, 0.0)));
-                let glide = if look.smooth_caret && !self.settings.reduce_motion { 0.07 } else { 0.0 };
-                let cx = ctx.animate_value_with_time(egui::Id::unique("caret_x"), cursor.min.x, glide);
-                let cy = ctx.animate_value_with_time(egui::Id::unique("caret_y"), cursor.min.y, glide);
-                let blink_on = race.has_started() || !look.caret_blink || (now * 2.0).fract() < 0.5;
-                // Width of the letter under the caret, for block and underline carets.
-                let next_glyph = galley.pos_from_cursor(CCursor::new(race.typed_len() + 1));
-                let glyph_w = if (next_glyph.min.y - cursor.min.y).abs() < 1.0 && next_glyph.min.x > cursor.min.x {
-                    next_glyph.min.x - cursor.min.x
-                } else {
-                    self.settings.fonts.passage_size * 0.5
-                };
-                let caret_w = ctx.animate_value_with_time(egui::Id::unique("caret_w"), glyph_w, glide);
-                // A space you still have to type is invisible, and at the end of
-                // a line it looks like the next word comes straight away. Mark it
-                // with a small "⎵" so it's clear a space is next.
-                if look.space_marker && !race.is_finished() && race.text().get(race.typed_len()) == Some(&' ') {
-                    // Mid-line the marker fills the space itself; at the end of a
-                    // line there's room, so it can be a bit wider.
-                    let next = galley.pos_from_cursor(CCursor::new(race.typed_len() + 1));
-                    // The space at a wrap stays on its row, so look at the letter after it.
-                    let after = galley.pos_from_cursor(CCursor::new(race.typed_len() + 2));
-                    let line_end = after.min.y > cursor.min.y + 1.0;
-                    let w = if line_end { self.settings.fonts.passage_size * 0.5 } else { (next.min.x - cursor.min.x - 4.0).max(4.0) };
-                    let base = origin.y + cursor.max.y - cursor.height() * 0.2;
-                    let l = origin.x + cursor.min.x + if line_end { 4.0 } else { 2.0 };
-                    let r = l + w;
-                    let tick = cursor.height() * 0.14;
-                    let stroke = Stroke::new(2.0, pal.accent.alpha(0.85));
-                    painter.line(vec![Pos2::new(l, base - tick), Pos2::new(l, base), Pos2::new(r, base), Pos2::new(r, base - tick)], stroke);
-                }
-                if blink_on && !race.is_finished() {
-                    let h = cursor.height();
-                    match look.caret_style {
-                        CaretStyle::Line => {
-                            let caret = Rect::from_min_size(origin + Vec2::new(cx - 1.0, cy + 3.0), Vec2::new(2.5, h - 6.0));
-                            painter.rect_filled(caret, 1.0, pal.accent.color());
-                        }
-                        CaretStyle::Block => {
-                            // Drawn under the text, so the letter stays readable.
-                            let caret = Rect::from_min_size(origin + Vec2::new(cx, cy + 3.0), Vec2::new(caret_w, h - 6.0));
-                            painter.rect_filled(caret, 3.0, pal.accent.alpha(0.35));
-                        }
-                        CaretStyle::Underline => {
-                            let caret = Rect::from_min_size(origin + Vec2::new(cx, cy + h * 0.82), Vec2::new(caret_w, 3.0));
-                            painter.rect_filled(caret, 1.5, pal.accent.color());
-                        }
-                    }
-                }
-                // The ghost: a faint dashed caret wherever it has got to.
-                if let Some(at) = ghost_at.filter(|&a| a < race.text().len() && race.has_started()) {
-                    let g = galley.pos_from_cursor(next_row_cursor(at));
-                    let gx = ctx.animate_value_with_time(egui::Id::unique("ghost_x"), g.min.x, glide);
-                    let gy = ctx.animate_value_with_time(egui::Id::unique("ghost_y"), g.min.y, glide);
-                    let top = origin + Vec2::new(gx - 1.0, gy + 3.0);
-                    let h = g.height() - 6.0;
-                    let dash: f32 = 5.0;
-                    let mut y = 0.0;
-                    while y < h {
-                        let seg = Rect::from_min_size(top + Vec2::new(0.0, y), Vec2::new(2.0, dash.min(h - y)));
-                        painter.rect_filled(seg, 1.0, pal.accent.alpha(0.5));
-                        y += dash * 1.8;
-                    }
-                }
-                painter.galley(origin, galley, pal.text.color());
-            });
     }
 
     pub(super) fn race_screen(&mut self, ui: &mut egui::Ui, now: f64) {
@@ -507,7 +420,6 @@ impl TypeFever {
                 );
                 ui.add_space(10.0);
             }
-            ui.add_space(10.0);
         } else if look.progress_bar {
             let mut racers = vec![Racer {
                 name: &self.username,
@@ -536,19 +448,18 @@ impl TypeFever {
                 racer_row(ui, &pal, r);
                 ui.add_space(10.0);
             }
-            ui.add_space(10.0);
         } else {
-            ui.add_space(42.0);
+            ui.add_space(12.0);
         }
 
-        let since_err = (now - self.last_error_at) as f32;
-        let shake = if since_err < 0.2 && !self.settings.reduce_motion {
-            (since_err * 90.0).sin() * 5.0 * (1.0 - since_err / 0.2)
-        } else {
-            0.0
-        };
-        let ghost_at = self.ghost.as_ref().map(|g| g.head.race.typed_len());
-        self.passage_card(ui, &pal, race, now, ghost_at, shake);
+        self.typing_notice(ui, &pal);
+        ui.add_space(4.0);
+        const FLASH: f64 = 0.3;
+        let flash = (1.0 - (now - self.last_error_at) / FLASH).clamp(0.0, 1.0) as f32;
+        if flash > 0.0 {
+            ui.ctx().request_repaint();
+        }
+        self.passage_card(ui, &pal, race, now, flash);
 
         ui.add_space(24.0);
         ui.horizontal_wrapped(|ui| {
@@ -590,7 +501,7 @@ impl TypeFever {
         } else if casual_round {
             &[("esc", "sit this round out"), ("ctrl ⌫", "delete word")]
         } else if self.in_custom_match() {
-            &[("esc esc", "leave match and squad"), ("ctrl ⌫", "delete word")]
+            &[("esc", "leave this round"), ("ctrl ⌫", "delete word")]
         } else if self.net.is_some() {
             &[("esc", "leave race"), ("ctrl ⌫", "delete word")]
         } else if race.has_started() {
@@ -690,35 +601,6 @@ impl TypeFever {
             self.results_action(i, now);
         }
     }
-}
-
-pub(super) fn passage_job(race: &Race, pal: &Palette, size: f32, wrap_width: f32) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = wrap_width;
-    let font = FontId::new(size, fonts::passage_family());
-    let correct = race.correct_len();
-    let typed = race.typed_len();
-    for (i, c) in race.text().iter().enumerate() {
-        let (color, background) = if i < correct {
-            (pal.text.color(), Color32::TRANSPARENT)
-        } else if i < typed {
-            (pal.error.color(), pal.error.alpha(0.25))
-        } else {
-            (pal.text_dim.color(), Color32::TRANSPARENT)
-        };
-        job.append(
-            &c.to_string(),
-            0.0,
-            egui::TextFormat {
-                font_id: font.clone(),
-                color,
-                background,
-                line_height: Some((size * 1.6).round()),
-                ..Default::default()
-            },
-        );
-    }
-    job
 }
 
 /// One racer above the text: you, a ghost, or another player.
