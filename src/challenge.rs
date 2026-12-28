@@ -3,7 +3,7 @@
 //! app (`app/daily_page.rs`). Unrelated to the daily goal in `daily.rs`.
 
 use crate::backend::asks::{Answer, Ask, Board, BoardYou, Daily, NoAnswer};
-use crate::backend::types::RaceReceipt;
+use crate::backend::types::{RaceKind, RaceReceipt};
 
 const DAY: u64 = 86_400;
 
@@ -99,9 +99,21 @@ impl Challenge {
     pub fn uploaded(&mut self, r: &RaceReceipt) -> bool {
         let ours = self.sent == Sent::Sending(r.client_race_id.clone());
         if ours {
-            self.sent = if r.flagged { Sent::Flagged } else { Sent::Counted };
+            self.sent = if r.flagged {
+                Sent::Flagged
+            } else if Self::was_late(r) {
+                Sent::Nothing
+            } else {
+                Sent::Counted
+            };
         }
         ours
+    }
+
+    /// A daily run stored as another kind reached the server after its day.
+    /// Only for receipts of daily runs.
+    pub fn was_late(r: &RaceReceipt) -> bool {
+        r.kind.is_some_and(|k| k != RaceKind::Daily)
     }
 
     pub fn refused(&mut self, client_race_id: &str) {

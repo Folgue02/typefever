@@ -1,7 +1,7 @@
 //! The daily challenge's state, without a server or a screen.
 
 use typefever::backend::asks::{Answer, Ask, Board, BoardEntry, BoardYou, Daily, NoAnswer};
-use typefever::backend::types::RaceReceipt;
+use typefever::backend::types::{RaceKind, RaceReceipt};
 use typefever::challenge::{Challenge, Sent, day_label, time_left};
 
 const DAY: u64 = 86_400;
@@ -15,7 +15,7 @@ fn entry(place: u32) -> BoardEntry {
 }
 
 fn receipt(client_race_id: &str, flagged: bool) -> RaceReceipt {
-    RaceReceipt { race_id: "7".into(), duplicate: false, flagged, personal_best: false, client_race_id: client_race_id.into() }
+    RaceReceipt { race_id: "7".into(), duplicate: false, flagged, personal_best: false, kind: Some(RaceKind::Daily), client_race_id: client_race_id.into() }
 }
 
 #[test]
@@ -54,6 +54,12 @@ fn only_your_latest_run_changes_what_was_sent() {
     assert_eq!(c.sent, Sent::Sending("mine".into()));
     assert!(c.uploaded(&receipt("mine", false)));
     assert_eq!(c.sent, Sent::Counted);
+
+    // Too late for its day: the server keeps it as a normal race.
+    c.sent = Sent::Sending("late".into());
+    let late = RaceReceipt { kind: Some(RaceKind::Solo), ..receipt("late", false) };
+    assert!(Challenge::was_late(&late) && c.uploaded(&late));
+    assert_eq!(c.sent, Sent::Nothing);
 
     c.sent = Sent::Sending("two".into());
     c.uploaded(&receipt("two", true));

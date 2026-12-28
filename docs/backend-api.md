@@ -33,7 +33,9 @@ Code: `src/backend/` (tests: `tests/backend.rs`).
 ghosts, replays, daily challenge) and an `Event::Answered` always follows.
 The daily challenge uses it (`src/app/daily_page.rs`, state in `src/challenge.rs`):
 today's text and leaderboard are asked for when its page opens, on refresh, when
-the UTC day changes and after one of your runs on it goes up. Ranked, the other
+the UTC day changes and after one of your runs on it goes up. A daily run
+that reaches the server after its day (00:10 UTC the next day) comes back with
+`kind` "solo", and the game says it counts as a normal race. Ranked, the other
 leaderboards and online ghosts have no screen yet.
 
 ## Your account

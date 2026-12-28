@@ -60,7 +60,7 @@ fn signed_in(token: &str) -> Result<(u16, String), String> {
 }
 
 fn stored() -> Result<(u16, String), String> {
-    Ok((201, r#"{"raceId":"7","flagged":false,"personalBest":true}"#.into()))
+    Ok((201, r#"{"raceId":"7","flagged":false,"personalBest":true,"kind":"solo"}"#.into()))
 }
 
 fn status(code: u16) -> Result<(u16, String), String> {
@@ -72,7 +72,7 @@ fn signs_in_once_then_uploads_oldest_first() {
     let (mut c, calls) = setup(2, vec![signed_in("abc"), stored(), stored()]);
     assert_eq!(c.step(100), Step::NeedTicket);
     c.set_ticket("beef".into());
-    assert!(matches!(c.step(100), Step::Uploaded(r) if r.personal_best && r.race_id == "7" && !r.client_race_id.is_empty()));
+    assert!(matches!(c.step(100), Step::Uploaded(r) if r.personal_best && r.kind == Some(RaceKind::Solo) && r.race_id == "7" && !r.client_race_id.is_empty()));
     assert!(matches!(c.step(100), Step::Uploaded(_)));
     assert_eq!(c.step(100), Step::Idle);
 
