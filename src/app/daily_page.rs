@@ -7,16 +7,8 @@ use crate::challenge::{Sent, day_label, time_left};
 use crate::widgets::GlassFrame;
 
 impl TypeFever {
-    /// Why the challenge can't be played here, if it can't.
-    pub(super) fn daily_block(&self) -> Option<String> {
-        if self.backend.is_on() {
-            return None;
-        }
-        Some(self.online.unavailable().map_or_else(|| "The daily challenge isn't open yet".into(), String::from))
-    }
-
     pub(super) fn open_daily(&mut self, dir: Vec2, now: f64) {
-        if let Some(why) = self.daily_block() {
+        if let Some(why) = self.server_block() {
             self.ui_sound(UiSound::Back, 0.9);
             self.toast(&format!("{why}."), now);
             return;
@@ -24,6 +16,7 @@ impl TypeFever {
         self.ui_sound(UiSound::Select, 1.0);
         self.daily_sel = 0;
         self.refresh_daily();
+        self.refresh_account();
         self.navigate(Screen::Daily, dir, now);
     }
 
@@ -59,6 +52,10 @@ impl TypeFever {
 
     /// An answer from the server.
     pub(super) fn server_answered(&mut self, ask: &Ask, answer: Result<Answer, NoAnswer>, now: f64) {
+        if matches!(ask, Ask::Me | Ask::ShowOnBoards(_) | Ask::Export | Ask::DeleteAccount) {
+            self.account_answered(ask, answer, now);
+            return;
+        }
         let Ask::Replay { race_id } = ask else {
             self.challenge.answered(ask, answer);
             return;
@@ -320,6 +317,10 @@ impl TypeFever {
                         ui.add_space(8.0);
                         ui.label(egui::RichText::new(format!("best {:.0} wpm", y.wpm)).size(size::LABEL).color(pal.text.color()));
                     });
+                }
+                None if self.account.show == Some(false) => {
+                    ui.label(egui::RichText::new("Hidden").size(size::HEADING).color(pal.text.color()));
+                    ui.label(egui::RichText::new("You're off the leaderboards. Change it in Settings › Privacy.").size(size::SMALL).color(pal.text_dim.color()));
                 }
                 None if c.sent == Sent::Nothing => {
                     let text = if c.board.is_some() { "Not raced yet" } else { "No leaderboard yet" };

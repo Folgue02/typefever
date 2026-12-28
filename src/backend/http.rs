@@ -5,10 +5,14 @@ use std::time::Duration;
 
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
-use super::client::{Reply, Transport};
+use super::client::{Call, Method, Reply, Transport};
 
 /// Answers are small; anything bigger isn't ours.
 const MAX_REPLY: u64 = 1024 * 1024;
+const TIME: Duration = Duration::from_secs(20);
+/// An export has every race with its keystrokes.
+const MAX_LARGE_REPLY: u64 = 512 * 1024 * 1024;
+const LARGE_TIME: Duration = Duration::from_secs(300);
 
 pub struct Http {
     agent: ureq::Agent,
@@ -32,7 +36,6 @@ impl Http {
             .https_only(!is_local(base))
             .http_status_as_error(false)
             .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(20)))
             .user_agent(format!("typefever/{}", super::types::GAME_VERSION))
             .build()
             .new_agent();
@@ -60,28 +63,31 @@ pub fn is_local(url: &str) -> bool {
 }
 
 impl Transport for Http {
-    fn send(&self, path: &str, token: Option<&str>, body: Option<&str>) -> Result<Reply, String> {
-        let url = format!("{}{path}", self.base);
+    fn send(&self, call: &Call, token: Option<&str>) -> Result<Reply, String> {
+        let url = format!("{}{}", self.base, call.path);
         let auth = token.map(|t| format!("Bearer {t}"));
-        let sent = match body {
-            Some(body) => {
-                let mut r = self.agent.post(url).header("Content-Type", "application/json");
-                if let Some(a) = &auth {
-                    r = r.header("Authorization", a);
-                }
-                r.send(body)
-            }
-            None => {
-                let mut r = self.agent.get(url);
+        let (limit, time) = if call.large { (MAX_LARGE_REPLY, LARGE_TIME) } else { (MAX_REPLY, TIME) };
+        let sent = match call.method {
+            Method::Get | Method::Delete => {
+                let r = if call.method == Method::Get { self.agent.get(url) } else { self.agent.delete(url) };
+                let mut r = r.config().timeout_global(Some(time)).build();
                 if let Some(a) = &auth {
                     r = r.header("Authorization", a);
                 }
                 r.call()
             }
+            Method::Post | Method::Patch => {
+                let r = if call.method == Method::Post { self.agent.post(url) } else { self.agent.patch(url) };
+                let mut r = r.config().timeout_global(Some(time)).build().header("Content-Type", "application/json");
+                if let Some(a) = &auth {
+                    r = r.header("Authorization", a);
+                }
+                r.send(call.body.unwrap_or_default())
+            }
         };
         let mut response = sent.map_err(|e| e.to_string())?;
         let status = response.status().as_u16();
-        let body = response.body_mut().with_config().limit(MAX_REPLY).read_to_string().map_err(|e| e.to_string())?;
+        let body = response.body_mut().with_config().limit(limit).read_to_string().map_err(|e| e.to_string())?;
         Ok(Reply { status, body })
     }
 }

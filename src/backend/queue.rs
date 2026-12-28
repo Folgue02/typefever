@@ -36,6 +36,11 @@ pub fn write(dir: &Path, item: &Queued) -> std::io::Result<()> {
     crate::store::write(&path(dir, item), serde_json::to_string(item)?.as_bytes())
 }
 
+/// Deletes a player's waiting races from the disk.
+pub fn clear(dir: &Path, steam_id: u64) {
+    Queue::load(dir.to_path_buf()).clear(steam_id);
+}
+
 pub struct Queue {
     dir: PathBuf,
     items: VecDeque<Queued>,
@@ -91,6 +96,16 @@ impl Queue {
     pub fn remove(&mut self, id: &str) {
         if let Some(item) = self.position(id).and_then(|i| self.items.remove(i)) {
             self.delete_file(&item);
+        }
+    }
+
+    /// Drops everything this player has waiting.
+    pub fn clear(&mut self, steam_id: u64) {
+        let (theirs, others) = std::mem::take(&mut self.items).into_iter().partition(|q| q.steam_id == steam_id);
+        self.items = others;
+        let theirs: VecDeque<Queued> = theirs;
+        for item in &theirs {
+            self.delete_file(item);
         }
     }
 

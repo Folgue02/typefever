@@ -18,7 +18,7 @@ pub mod queue;
 pub mod types;
 
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::time::Duration;
 
 use asks::{Answer, Ask, NoAnswer};
@@ -113,6 +113,14 @@ impl Backend {
         self.0.as_ref().is_some_and(|r| r.commands.send(Command::Ask(ask)).is_ok())
     }
 
+    /// Turns it off and deletes this player's waiting races, after their
+    /// account was deleted.
+    pub fn forget(&mut self) {
+        if let Some(r) = self.0.take() {
+            queue::clear(&r.dir, r.steam_id);
+        }
+    }
+
     /// A Steam ticket, after `Event::NeedTicket`.
     pub fn ticket(&self, ticket: String) {
         if let Some(r) = &self.0 {
@@ -138,7 +146,21 @@ fn api_url() -> Option<String> {
 /// The background thread: works until there's nothing to do, then sleeps
 /// until a command or the next retry. Ends when the game drops its handle.
 fn run(mut client: Client<http::Http>, inbox: &Receiver<Command>, outbox: &Sender<Event>) {
+    let apply = |client: &mut Client<http::Http>, command: Command| match command {
+        Command::Added(item) => client.add(item, crate::daily::now()),
+        Command::Ticket(t) => client.set_ticket(t),
+        Command::Ask(a) => client.ask(a, crate::daily::now()),
+    };
     loop {
+        // Between uploads too: a question doesn't wait for the whole queue,
+        // and turning the server off stops it at once.
+        loop {
+            match inbox.try_recv() {
+                Ok(c) => apply(&mut client, c),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return,
+            }
+        }
         let wait = match client.step(crate::daily::now()) {
             Step::Uploaded(receipt) => {
                 let _ = outbox.send(Event::Uploaded(receipt));
@@ -171,10 +193,6 @@ fn run(mut client: Client<http::Http>, inbox: &Receiver<Command>, outbox: &Sende
                 Err(_) => return,
             },
         };
-        match command {
-            Command::Added(item) => client.add(item, crate::daily::now()),
-            Command::Ticket(t) => client.set_ticket(t),
-            Command::Ask(a) => client.ask(a, crate::daily::now()),
-        }
+        apply(&mut client, command);
     }
 }

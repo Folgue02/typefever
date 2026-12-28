@@ -4,10 +4,13 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use super::client::Method;
 use super::types::text_or_number;
 use crate::modes::GameMode;
 use crate::race::Input;
 use crate::replay::Replay;
+
+const ME: &str = "/v1/players/me";
 
 /// The most friends a friends leaderboard takes.
 pub const MAX_FRIENDS: usize = 2000;
@@ -29,6 +32,15 @@ pub enum Ask {
     Ghost { mode: GameMode, near: f64 },
     Replay { race_id: String },
     Daily,
+    /// Your account on the server.
+    Me,
+    /// Whether others see you on leaderboards, and get your runs.
+    ShowOnBoards(bool),
+    /// Everything the server has about you.
+    Export,
+    /// For good. The client also drops everything it had waiting, questions
+    /// included: they'd make a new account.
+    DeleteAccount,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +52,11 @@ pub enum Answer {
     RankedBoard(RankedBoard),
     Replay(RemoteReplay),
     Daily(Daily),
+    Me(Me),
+    /// The JSON as it came.
+    Export(String),
+    /// It did what was asked; there's nothing to say.
+    Done,
 }
 
 /// Why there's no answer.
@@ -54,14 +71,14 @@ pub enum NoAnswer {
 }
 
 impl Ask {
-    /// Path, and body for a POST (None is a GET). None if an id has
+    /// How, where and with what body to ask. None if an id has
     /// characters an id can't have: match ids come from other players.
-    pub(super) fn request(&self) -> Option<(String, Option<String>)> {
-        let get = |path: String| Some((path, None));
+    pub(super) fn request(&self) -> Option<(Method, String, Option<String>)> {
+        let get = |path: String| Some((Method::Get, path, None));
         match self {
             Self::JoinMatch { match_id, mode } => {
                 let body = serde_json::json!({ "mode": mode.id() }).to_string();
-                Some((format!("/v1/ranked/matches/{}/join", id(match_id)?), Some(body)))
+                Some((Method::Post, format!("/v1/ranked/matches/{}/join", id(match_id)?), Some(body)))
             }
             Self::Match { match_id } => get(format!("/v1/ranked/matches/{}", id(match_id)?)),
             Self::Rating => get("/v1/players/me/rating".into()),
@@ -74,13 +91,20 @@ impl Ask {
                 }
                 let ids = steam_ids.iter().take(MAX_FRIENDS).map(u64::to_string).collect();
                 let body = serde_json::to_string(&Friends { steam_ids: ids }).ok()?;
-                Some((format!("/v1/leaderboards/{}/friends", mode.id()), Some(body)))
+                Some((Method::Post, format!("/v1/leaderboards/{}/friends", mode.id()), Some(body)))
             }
             Self::DailyBoard => get("/v1/daily/leaderboard".into()),
             Self::RankedBoard => get("/v1/leaderboards/ranked".into()),
             Self::Ghost { mode, near } => get(format!("/v1/ghosts?mode={}&near={near:.1}", mode.id())),
             Self::Replay { race_id } => get(format!("/v1/races/{}/replay", id(race_id)?)),
             Self::Daily => get("/v1/daily".into()),
+            Self::Me => get(ME.into()),
+            Self::ShowOnBoards(show) => {
+                let body = serde_json::json!({ "showOnLeaderboards": show }).to_string();
+                Some((Method::Patch, ME.into(), Some(body)))
+            }
+            Self::Export => get(format!("{ME}/export")),
+            Self::DeleteAccount => Some((Method::Delete, ME.into(), None)),
         }
     }
 
@@ -97,6 +121,13 @@ impl Ask {
             Self::RankedBoard => Answer::RankedBoard(json(body)?),
             Self::Ghost { .. } | Self::Replay { .. } => Answer::Replay(json(body)?),
             Self::Daily => Answer::Daily(json(body)?),
+            Self::Me => Answer::Me(json(body)?),
+            Self::Export => {
+                json::<serde_json::Map<String, serde_json::Value>>(body)?;
+                Answer::Export(body.to_string())
+            }
+            // Something else's page (a hotel's sign-in) must not read as done.
+            Self::ShowOnBoards(_) | Self::DeleteAccount => body.trim().is_empty().then_some(Answer::Done)?,
         })
     }
 }
@@ -218,6 +249,12 @@ pub struct Daily {
     pub day: String,
     pub mode: String,
     pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Me {
+    pub show_on_leaderboards: bool,
 }
 
 /// Someone's race. Like the game's own replay files, but in camelCase.

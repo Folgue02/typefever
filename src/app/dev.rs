@@ -122,6 +122,14 @@ impl TypeFever {
                 }
             }
             Some("settings-goals") => self.settings_screen.show_category("Goals"),
+            Some(which @ ("settings-privacy" | "settings-delete")) => {
+                self.settings_screen.show_category("Privacy");
+                self.account.show = Some(true);
+                self.account.demo = true;
+                if which == "settings-delete" {
+                    self.account.deleting = Some("del".into());
+                }
+            }
             Some("invite") => {
                 self.squad_open = true;
                 self.open_invites(0.0);

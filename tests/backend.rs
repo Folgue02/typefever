@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use typefever::backend::asks::{Answer, Ask, NoAnswer, RemoteReplay};
-use typefever::backend::client::{Client, Reply, Step, Transport};
+use typefever::backend::client::{Call, Client, Method, Reply, Step, Transport};
 use typefever::backend::http::is_local;
 use typefever::backend::queue::{self, MAX_WAITING, Queue, Queued};
 use typefever::backend::types::{RaceKind, RaceUpload, random_uuid, version_less};
@@ -25,8 +25,13 @@ struct Server {
 }
 
 impl Transport for Server {
-    fn send(&self, path: &str, token: Option<&str>, body: Option<&str>) -> Result<Reply, String> {
-        self.calls.borrow_mut().push((path.into(), token.map(String::from), body.unwrap_or("GET").into()));
+    fn send(&self, call: &Call, token: Option<&str>) -> Result<Reply, String> {
+        let what = match (call.method, call.body) {
+            (Method::Get, _) => "GET".to_string(),
+            (Method::Delete, _) => "DELETE".to_string(),
+            (_, body) => body.unwrap_or_default().to_string(),
+        };
+        self.calls.borrow_mut().push((call.path.into(), token.map(String::from), what));
         self.answers.borrow_mut().pop_front().expect("no more calls expected").map(|(status, body)| Reply { status, body })
     }
 }
@@ -328,4 +333,54 @@ fn small_helpers() {
     for url in ["https://localhost", "http://example.com", "http://localhost.example.com", "http://localhost:1@example.com"] {
         assert!(!is_local(url), "{url}");
     }
+}
+
+fn done() -> Result<(u16, String), String> {
+    Ok((204, String::new()))
+}
+
+#[test]
+fn account_requests_follow_the_contract() {
+    let me = Ok((200, r#"{"steamId":"9","displayName":"Ana","modes":[],"showOnLeaderboards":false}"#.to_string()));
+    let export = Ok((200, r#"{"races":[]}"#.to_string()));
+    let (mut c, calls, _) = setup("account", 0, vec![signed_in("a"), me, done(), export]);
+    c.set_ticket("1".into());
+    c.ask(Ask::Me, 0);
+    c.ask(Ask::ShowOnBoards(true), 0);
+    c.ask(Ask::Export, 0);
+    assert!(matches!(c.step(0), Step::Answered(_, Ok(Answer::Me(m))) if !m.show_on_leaderboards));
+    assert_eq!(c.step(0), Step::Answered(Ask::ShowOnBoards(true), Ok(Answer::Done)));
+    assert!(matches!(c.step(0), Step::Answered(_, Ok(Answer::Export(json))) if json == r#"{"races":[]}"#));
+    let calls = calls.borrow();
+    assert_eq!((calls[2].0.as_str(), calls[2].2.as_str()), ("/v1/players/me", r#"{"showOnLeaderboards":true}"#));
+    assert_eq!(calls[3].0, "/v1/players/me/export");
+}
+
+#[test]
+fn deleting_the_account_leaves_nothing_that_would_make_a_new_one() {
+    let (mut c, calls, dir) = setup("delete", 2, vec![signed_in("a"), done()]);
+    let other = Queued { steam_id: 42, race: race(9) };
+    queue::write(&dir, &other).unwrap();
+    c.add(other, 0);
+    c.set_ticket("1".into());
+    c.ask(Ask::DeleteAccount, 0);
+    c.ask(Ask::Me, 0);
+    assert_eq!(c.step(0), Step::Answered(Ask::DeleteAccount, Ok(Answer::Done)));
+    assert_eq!(c.step(0), Step::Idle, "nothing left to send");
+    assert_eq!(calls.borrow()[1].2, "DELETE");
+    let left = Queue::load(dir);
+    assert_eq!(left.len(), 1, "someone else's race on this computer stays");
+    assert!(left.next(42, 0).is_some());
+}
+
+#[test]
+fn a_failed_delete_keeps_the_races() {
+    let page = Ok((200, "<html>Sign in to the hotel".to_string()));
+    let (mut c, _, dir) = setup("nodelete", 1, vec![signed_in("a"), page, status(500)]);
+    c.set_ticket("1".into());
+    c.ask(Ask::DeleteAccount, 0);
+    c.ask(Ask::DeleteAccount, 0);
+    assert_eq!(c.step(0), Step::Answered(Ask::DeleteAccount, Err(NoAnswer::Offline)));
+    assert_eq!(c.step(0), Step::Answered(Ask::DeleteAccount, Err(NoAnswer::Offline)));
+    assert_eq!(Queue::load(dir).len(), 1);
 }

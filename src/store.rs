@@ -107,3 +107,21 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub fn save<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     write(path, serde_json::to_string_pretty(value)?.as_bytes())
 }
+
+/// Writes a file that wasn't there, never over another one: `name.json`, else
+/// `name (2).json` and so on. Returns where it went.
+pub fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let mut n = 1;
+    loop {
+        let path = dir.join(if n == 1 { format!("{name}.json") } else { format!("{name} ({n}).json") });
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                file.write_all(bytes)?;
+                file.sync_all()?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}

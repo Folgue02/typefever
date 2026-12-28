@@ -221,6 +221,9 @@ pub struct Settings {
     /// Races per day for the daily goal (1..=10).
     #[serde(default = "daily_goal")]
     pub daily_goal: u8,
+    /// Use typefever's server: races go up, leaderboards and the daily
+    /// challenge come down. Off: nothing is sent.
+    pub use_server: bool,
 }
 
 fn daily_goal() -> u8 {
@@ -239,6 +242,7 @@ impl Default for Settings {
             race: RaceLook::default(),
             selection_glow: true,
             daily_goal: daily_goal(),
+            use_server: true,
         }
     }
 }

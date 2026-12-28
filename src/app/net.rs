@@ -174,6 +174,8 @@ impl TypeFever {
     pub(super) fn net_poll(&mut self, ctx: &egui::Context, now: f64) {
         for event in self.backend.poll() {
             match event {
+                // It may have been turned off since.
+                backend::Event::NeedTicket if !self.backend.is_on() => {}
                 backend::Event::NeedTicket => self.server_ticket(),
                 backend::Event::Uploaded(r) => {
                     if r.flagged {
