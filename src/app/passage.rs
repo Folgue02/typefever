@@ -176,7 +176,7 @@ pub(super) fn passage_job(race: &Race, pal: &Palette, size: f32, wrap_width: f32
         } else if i < typed {
             (pal.error.color(), pal.error.alpha(0.25))
         } else {
-            (pal.text_dim.color(), Color32::TRANSPARENT)
+            (pal.untyped().color(), Color32::TRANSPARENT)
         };
         job.append(
             &c.to_string(),

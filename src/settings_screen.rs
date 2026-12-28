@@ -621,7 +621,9 @@ impl SettingsScreen {
             info(row)
         };
         let width = ui.available_width();
-        let height = size::ROW;
+        // Narrow: a slider, choice or font goes under its label, not beside it.
+        let stacked = width < 520.0 && !matches!(kind(row), Kind::Toggle | Kind::Account(_));
+        let height = if stacked { size::ROW + 36.0 } else { size::ROW };
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
         if widgets::hover_started(ui.ctx(), &resp) {
             out.sounds.push(UiSound::Hover);
@@ -641,9 +643,15 @@ impl SettingsScreen {
                 let words = (a.closed && !(a.deleted && act == AccountAct::Delete)) || a.busy == Some(act) || (act == AccountAct::ToggleShow && a.show.is_none());
                 if words { 180.0 } else { 52.0 }
             }
-            _ => (width * if width < 520.0 { 0.5 } else { 0.42 }).min(300.0),
+            _ if stacked => (width - 56.0).min(300.0),
+            _ => (width * 0.42).min(300.0),
         };
-        let value = Rect::from_min_max(Pos2::new(rect.right() - value_w - 10.0, rect.top()), Pos2::new(rect.right() - 10.0, rect.bottom()));
+        let head = Rect::from_min_size(rect.min, Vec2::new(width, size::ROW));
+        let value = if stacked {
+            Rect::from_min_max(Pos2::new(rect.left() + 46.0, rect.top() + 44.0), Pos2::new(rect.left() + 46.0 + value_w, rect.bottom()))
+        } else {
+            Rect::from_min_max(Pos2::new(rect.right() - value_w - 10.0, rect.top()), Pos2::new(rect.right() - 10.0, rect.bottom()))
+        };
 
         if editing {
             // The value being changed gets its own ring.
@@ -651,16 +659,19 @@ impl SettingsScreen {
             painter.rect_stroke(ring, 8.0, Stroke::new(1.5, pal.accent.color()), StrokeKind::Outside);
         }
         painter.text(
-            Pos2::new(rect.left() + 24.0, rect.center().y),
+            Pos2::new(rect.left() + 24.0, head.center().y),
             Align2::CENTER_CENTER,
             inf.glyph,
             FontId::proportional(size::ICON),
             if selected { pal.accent.color() } else { pal.text_dim.color() },
         );
         let label_x = rect.left() + 46.0;
-        let text_w = value.left() - label_x - 12.0;
-        let label_y = if inf.help.is_empty() { rect.center().y } else { rect.top() + 19.0 };
-        let galley = widgets::elided(&painter, inf.label, FontId::proportional(size::LABEL), pal.text.color(), text_w);
+        let text_w = if stacked { rect.right() - 10.0 } else { value.left() - 12.0 } - label_x;
+        let label_y = if inf.help.is_empty() { head.center().y } else { rect.top() + 19.0 };
+        // A label that's a little too long gets smaller before it's cut.
+        let fits = painter.layout_no_wrap(inf.label.to_string(), FontId::proportional(size::LABEL), pal.text.color()).size().x <= text_w;
+        let label_size = if fits { size::LABEL } else { size::BODY };
+        let galley = widgets::elided(&painter, inf.label, FontId::proportional(label_size), pal.text.color(), text_w);
         painter.galley(Pos2::new(label_x, label_y - galley.size().y / 2.0), galley, pal.text.color());
         if !inf.help.is_empty() {
             // One line, cut with "…" when it doesn't fit; the hover shows all of it.

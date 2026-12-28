@@ -460,7 +460,7 @@ pub fn level_ring(painter: &egui::Painter, avatar: Rect, level: u32, progress: f
 /// Rank, drawn without a tile: icon over a caption. (No ranked play yet.)
 pub fn rank_mark(painter: &egui::Painter, center: Pos2, pal: &Palette) {
     painter.text(center - Vec2::new(0.0, 7.0), Align2::CENTER_CENTER, icon::TROPHY, FontId::proportional(18.0), pal.text_dim.color());
-    painter.text(center + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, "unranked", FontId::proportional(10.0), pal.text_dim.color());
+    painter.text(center + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, "unranked", FontId::proportional(size::CAPTION), pal.text_dim.color());
 }
 
 /// Empty friend slot.

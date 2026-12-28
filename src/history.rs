@@ -58,16 +58,14 @@ impl History {
         Self { records: loaded.value(), path: Some(path), notice }
     }
 
-    /// Says once that the file was damaged, if it was.
+    /// Says once that the file was damaged, or that it couldn't be saved.
     pub fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
     }
 
     pub fn push(&mut self, record: RaceRecord) {
         self.records.push(record);
-        if let Err(e) = self.save() {
-            eprintln!("typefever: could not save history: {e}");
-        }
+        self.save_or_say();
     }
 
     /// Set the place of the race at `timestamp`, once an online race's
@@ -76,9 +74,14 @@ impl History {
         let Some(r) = self.records.iter_mut().rev().find(|r| r.timestamp == timestamp) else { return };
         if r.place != Some(place) {
             r.place = Some(place);
-            if let Err(e) = self.save() {
-                eprintln!("typefever: could not save history: {e}");
-            }
+            self.save_or_say();
+        }
+    }
+
+    fn save_or_say(&mut self) {
+        if let Err(e) = self.save() {
+            eprintln!("typefever: could not save history: {e}");
+            self.notice = Some(format!("Couldn't save your race: {e}. It's lost if you close typefever now."));
         }
     }
 

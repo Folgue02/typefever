@@ -154,9 +154,9 @@ impl TypeFever {
             self.toast("Couldn't find a folder to save to.", now);
             return;
         };
-        let path = dir.join("typefever-history.csv");
-        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, Profile::history_csv(&self.history))) {
-            Ok(()) => {
+        let csv = Profile::history_csv(&self.history);
+        match std::fs::create_dir_all(&dir).and_then(|()| crate::store::write_new(&dir, "typefever-history", "csv", csv.as_bytes())) {
+            Ok(path) => {
                 self.ui_sound(UiSound::Select, 1.0);
                 self.toast(&format!("Saved to {}", path.display()), now);
             }

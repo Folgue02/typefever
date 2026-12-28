@@ -92,7 +92,7 @@ impl TypeFever {
         let at = self.casual.next?;
         let secs = (at - now).max(0.0).ceil() as u32;
         let (set, _) = self.casual.set.as_ref()?;
-        Some(if set.is_last() { format!("next vote in {}:{:02}", secs / 60, secs % 60) } else { format!("round {} starts in {}:{:02}", set.round + 1, secs / 60, secs % 60) })
+        Some(if set.is_last() { format!("next vote in {}:{:02}", secs / 60, secs % 60) } else { format!("round {} in {}:{:02}", set.round + 1, secs / 60, secs % 60) })
     }
 
     pub(in crate::app) fn standings_results(&mut self, ui: &mut egui::Ui, now: f64) {

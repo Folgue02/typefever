@@ -65,8 +65,8 @@ fn a_new_file_never_replaces_another() {
     let dir = std::env::temp_dir().join(format!("typefever-new-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let first = typefever::store::write_new(&dir, "data", b"1").unwrap();
-    let second = typefever::store::write_new(&dir, "data", b"2").unwrap();
+    let first = typefever::store::write_new(&dir, "data", "json", b"1").unwrap();
+    let second = typefever::store::write_new(&dir, "data", "json", b"2").unwrap();
     assert_eq!(second.file_name().unwrap(), "data (2).json");
     assert_eq!(std::fs::read(first).unwrap(), b"1");
     assert_eq!(std::fs::read(second).unwrap(), b"2");

@@ -407,9 +407,9 @@ impl MenuItem {
     fn hint(self) -> &'static str {
         match self {
             Self::Squad => "Race your squad",
-            Self::Singleplayer => "Races, words, sprints, training",
+            Self::Singleplayer => "Races, words, sprints",
             Self::Multiplayer => "Casual and ranked races",
-            Self::Stats => "Speed and accuracy over time",
+            Self::Stats => "Speed and accuracy",
             Self::Settings => "Look, sound and fonts",
             Self::Quit => "See you next time",
         }

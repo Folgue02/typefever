@@ -35,7 +35,25 @@ pub struct Palette {
     pub lines: [Rgb; 3],
 }
 
+/// Quiet text: light enough to read at the smallest sizes.
+const TEXT_DIM: u32 = 0x8b91a1;
+/// What quiet text was before; now only the text still to type.
+const UNTYPED: u32 = 0x6f7585;
+
 impl Palette {
+    /// Text you haven't typed yet: big, so it can be fainter, and typed text
+    /// stands out from it.
+    pub fn untyped(&self) -> Rgb {
+        Rgb::hex(UNTYPED)
+    }
+
+    /// Saved palettes keep their colors: this brings the old quiet text up to date.
+    pub fn refresh(&mut self) {
+        if self.text_dim == Rgb::hex(UNTYPED) {
+            self.text_dim = Rgb::hex(TEXT_DIM);
+        }
+    }
+
     /// The other team's color: far from the accent, also for color-blind eyes.
     pub fn rival(&self) -> Rgb {
         let [r, g, b] = self.accent.0;
@@ -48,7 +66,7 @@ impl Palette {
             background: Rgb::hex(bg),
             card: Rgb::hex(card),
             text: Rgb::hex(0xeceef3),
-            text_dim: Rgb::hex(0x6f7585),
+            text_dim: Rgb::hex(TEXT_DIM),
             accent: Rgb::hex(accent),
             error: Rgb::hex(0xff5c6c),
             lines: lines.map(Rgb::hex),
@@ -191,7 +209,7 @@ pub struct RaceLook {
     pub caret_blink: bool,
     /// "⎵" under the caret when the next key is a space.
     pub space_marker: bool,
-    /// WPM, accuracy and time under the text while racing.
+    /// WPM, accuracy and time above the text while racing.
     pub live_stats: bool,
     /// The progress track above the text.
     pub progress_bar: bool,
@@ -273,13 +291,13 @@ impl Settings {
         let Some(p) = path() else { return (Self::default(), None) };
         let loaded = crate::store::load(&p);
         let notice = loaded.notice("settings");
-        (loaded.value(), notice)
+        let mut settings: Self = loaded.value();
+        settings.palette.refresh();
+        (settings, notice)
     }
 
-    pub fn save(&self) {
-        let Some(path) = path() else { return };
-        if let Err(e) = crate::store::save(&path, self) {
-            eprintln!("typefever: could not save settings: {e}");
-        }
+    pub fn save(&self) -> std::io::Result<()> {
+        let Some(path) = path() else { return Ok(()) };
+        crate::store::save(&path, self).inspect_err(|e| eprintln!("typefever: could not save settings: {e}"))
     }
 }

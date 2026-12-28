@@ -327,7 +327,7 @@ impl TypeFever {
             .collect();
         let line = format!("{} of {} racers · vote a mode, race it {} rounds, vote again · no rating", members.len(), online::MAX_MEMBERS, casual::ROUNDS);
         let crumbs = [(icon::HOUSE, "Home"), (Group::Multiplayer.glyph(), "Multiplayer"), (Group::Casual.glyph(), "Casual lobby")];
-        let leave = matches!(page_header(ui, &pal, &crumbs, &line, |ui| phase_stepper(ui, &pal, &steps, phase)), Some(0 | 1));
+        let crumb = page_header(ui, &pal, &crumbs, &line, |ui| phase_stepper(ui, &pal, &steps, phase));
 
         // ---- action bar: one primary that names what enter does
         let mine = members.iter().find(|m| m.id == me).and_then(|m| m.vote.clone());
@@ -349,7 +349,7 @@ impl TypeFever {
             let my_vote = mine.as_ref().filter(|(id, _)| *id == b.id).map(|(_, m)| m.clone());
             let target = GameMode::from_id(&b.options[sel]).unwrap_or(GameMode::Classic);
             match &my_vote {
-                Some(v) if *v == b.options[sel] => bar.status = format!("You voted {} · round 1 starts in {:.0} s", target.label(), (ends - now).max(0.0).ceil()),
+                Some(v) if *v == b.options[sel] => bar.status = format!("Round 1 in {:.0} s", (ends - now).max(0.0).ceil()),
                 Some(_) => primary_label = format!("Change vote to {}", target.label()),
                 None => primary_label = format!("Vote {}", target.label()),
             }
@@ -438,8 +438,10 @@ impl TypeFever {
             Some(BarHit::Back) => self.ask_leave_lobby(now),
             _ => {}
         }
-        if leave {
-            self.go_home(now);
+        match crumb {
+            Some(0) => self.go_home(now),
+            Some(1) => self.open_play(Group::Multiplayer, now),
+            _ => {}
         }
     }
 

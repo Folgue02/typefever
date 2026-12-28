@@ -98,12 +98,34 @@ pub(super) fn action_button(ui: &mut egui::Ui, pal: &Palette, glyph: &str, label
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Makes the hint in `rect` press its key when clicked, if it names just one.
+/// Returns how lit its text is, 0..1.
+fn hint_button(ui: &egui::Ui, rect: Rect, key: &str, what: &str) -> f32 {
+    let Some(press) = crate::nav::hint_key(key) else { return 0.0 };
+    let resp = ui.interact(rect.expand2(Vec2::new(4.0, 2.0)), ui.scope_id().with(("hint", key, what)), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        crate::nav::press(ui.ctx(), press);
+    }
+    hover
+}
+
+fn key_hint(ui: &mut egui::Ui, pal: &Palette, key: &str, what: &str) {
+    let cap_w = widgets::keycaps_width(ui.painter(), key, pal);
+    let g = ui.painter().layout_no_wrap(what.to_string(), FontId::proportional(size::CAPTION), Color32::PLACEHOLDER);
+    let gap = ui.spacing().item_spacing.x;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(cap_w + gap + g.size().x, widgets::CAP_H), Sense::hover());
+    let lit = hint_button(ui, rect, key, what);
+    key_badge(ui.painter(), rect.left_center(), Align2::LEFT_CENTER, key, pal);
+    let color = pal.text_dim.color().lerp_to_gamma(pal.text.color(), lit);
+    ui.painter().galley(Pos2::new(rect.left() + cap_w + gap, rect.center().y - g.size().y / 2.0), g, color);
+}
+
+/// Keys and what they do. Hints of a single key can be clicked too.
 pub(super) fn key_hints(ui: &mut egui::Ui, pal: &Palette, hints: &[(&str, &str)]) {
     let r = ui.horizontal_wrapped(|ui| {
         for (key, what) in hints {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(widgets::keycaps_width(ui.painter(), key, pal), widgets::CAP_H), Sense::hover());
-            key_badge(ui.painter(), rect.left_center(), Align2::LEFT_CENTER, key, pal);
-            ui.label(egui::RichText::new(*what).size(size::CAPTION).color(pal.text_dim.color()));
+            key_hint(ui, pal, key, what);
             ui.add_space(14.0);
         }
     });
@@ -127,12 +149,24 @@ pub(super) fn number_index(key: egui::Key) -> Option<usize> {
 pub(super) fn breadcrumbs(ui: &mut egui::Ui, pal: &Palette, crumbs: &[(&str, &str)], back_hint: &str) -> Option<usize> {
     page_header(ui, pal, crumbs, "", |ui| {
         if !back_hint.is_empty() {
-            ui.label(egui::RichText::new(back_hint).size(size::CAPTION).color(pal.text_dim.color()));
-            let w = widgets::keycaps_width(ui.painter(), "esc", pal);
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(w, widgets::CAP_H), Sense::hover());
-            key_badge(ui.painter(), rect.right_center(), Align2::RIGHT_CENTER, "esc", pal);
+            key_hint(ui, pal, "esc", back_hint);
         }
     })
+}
+
+/// The right side of a page header, and how wide it came out (kept under `id`).
+fn header_right(ui: &mut egui::Ui, id: egui::Id, right: impl FnOnce(&mut egui::Ui)) {
+    let used = ui
+        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            right(ui);
+            let used = ui.min_rect();
+            if used.width() > 0.0 {
+                widgets::text_guard(ui, used);
+            }
+            used.width()
+        })
+        .inner;
+    ui.ctx().data_mut(|d| d.insert_temp(id, used.max(0.0)));
 }
 
 /// Page header with a status line under the title and `right` (laid out
@@ -167,30 +201,32 @@ pub(super) fn page_header(
         });
         widgets::text_guard(ui, crumb_line.response.rect);
     }
+    let (glyph, title) = crumbs[last];
+    let right_id = egui::Id::unique(("header_right", title));
+    let mut right = Some(right);
     ui.horizontal(|ui| {
-        let (glyph, title) = crumbs[last];
         let title_size = if narrow { size::TITLE } else { size::PAGE_TITLE };
         let glyph_r = ui.label(egui::RichText::new(glyph).size(title_size).color(pal.accent.color())).rect;
         ui.add_space(4.0);
-        // The title gives way (elides) to what's on the right.
-        let right_w = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique(("header_right", title)))).unwrap_or(0.0);
-        let max = (ui.available_width() - right_w - 16.0).max(60.0);
+        // What's on the right moves to a line of its own when the title
+        // wouldn't fit beside it.
+        let right_w = ui.ctx().data(|d| d.get_temp::<f32>(right_id)).unwrap_or(0.0);
+        let full = ui.painter().layout_no_wrap(title.to_string(), FontId::proportional(title_size), pal.text.color()).size().x;
+        let beside = right_w == 0.0 || full + right_w + 16.0 <= ui.available_width();
+        let max = if beside { (ui.available_width() - right_w - 16.0).max(60.0) } else { ui.available_width() };
         let g = widgets::elided(ui.painter(), title, FontId::proportional(title_size), pal.text.color(), max);
         let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
         ui.painter().galley(r.min, g, pal.text.color());
         widgets::text_guard(ui, glyph_r.union(r));
-        let used = ui
-            .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                right(ui);
-                let used = ui.min_rect();
-                if used.width() > 0.0 {
-                    widgets::text_guard(ui, used);
-                }
-                used.width()
-            })
-            .inner;
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("header_right", title)), used.max(0.0)));
+        if beside && let Some(right) = right.take() {
+            header_right(ui, right_id, right);
+        }
     });
+    if let Some(right) = right.take() {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| header_right(ui, right_id, right));
+        ui.add_space(4.0);
+    }
     if !status.is_empty() {
         let g = widgets::elided(ui.painter(), status, FontId::proportional(size::SMALL), pal.text_dim.color(), ui.available_width());
         let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
@@ -317,13 +353,16 @@ fn action_bar(ui: &mut egui::Ui, pal: &Palette, bar: &Bar) -> Option<BarHit> {
             let painter = &painter;
             for (key, what) in &bar.hints {
                 let kw = widgets::keycaps_width(painter, key, pal);
-                let g = painter.layout_no_wrap(what.to_string(), FontId::proportional(size::CAPTION), pal.text_dim.color());
+                let g = painter.layout_no_wrap(what.to_string(), FontId::proportional(size::CAPTION), Color32::PLACEHOLDER);
                 if x + kw + 6.0 + g.size().x > left.right() - 8.0 {
                     break;
                 }
+                let w = kw + 6.0 + g.size().x;
+                let rect = Rect::from_min_size(Pos2::new(x, left.center().y - widgets::CAP_H / 2.0), Vec2::new(w, widgets::CAP_H));
+                let lit = hint_button(ui, rect, key, what);
                 key_badge(painter, Pos2::new(x, left.center().y), Align2::LEFT_CENTER, key, pal);
-                painter.galley(Pos2::new(x + kw + 6.0, left.center().y - g.size().y / 2.0), g, pal.text_dim.color());
-                x += kw + 6.0 + painter.layout_no_wrap(what.to_string(), FontId::proportional(size::CAPTION), pal.text_dim.color()).size().x + 16.0;
+                painter.galley(Pos2::new(x + kw + 6.0, left.center().y - g.size().y / 2.0), g, pal.text_dim.color().lerp_to_gamma(pal.text.color(), lit));
+                x += w + 16.0;
             }
             if x > start {
                 let c = left.center().y;

@@ -103,6 +103,8 @@ pub struct ReplayStore {
     dir: Option<PathBuf>,
     /// Timestamps that have a replay file.
     index: BTreeSet<u64>,
+    /// Why the last replay couldn't be saved, until it's been said.
+    notice: Option<String>,
 }
 
 impl ReplayStore {
@@ -118,7 +120,12 @@ impl ReplayStore {
                     .collect()
             })
             .unwrap_or_default();
-        Self { dir, index }
+        Self { dir, index, notice: None }
+    }
+
+    /// Says once that a replay couldn't be saved, if so.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
     }
 
     pub fn has(&self, timestamp: u64) -> bool {
@@ -151,7 +158,10 @@ impl ReplayStore {
                 self.index.insert(replay.timestamp);
                 self.prune(history);
             }
-            Err(e) => eprintln!("typefever: could not save replay: {e}"),
+            Err(e) => {
+                eprintln!("typefever: could not save replay: {e}");
+                self.notice = Some(format!("Couldn't save this race's replay: {e}."));
+            }
         }
     }
 
