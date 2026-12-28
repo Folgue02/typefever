@@ -34,6 +34,7 @@ use crate::widgets::{self, ease_in, ease_out, key_badge, paint_icon, size};
 mod banner;
 mod casual_lobby;
 mod custom_match;
+mod daily_page;
 mod dev;
 mod home;
 mod kit;
@@ -87,6 +88,8 @@ enum Screen {
     Lobby,
     /// Custom match setup: teams, mode and rounds.
     Custom,
+    /// The daily challenge and its leaderboard.
+    Daily,
 }
 
 impl Screen {
@@ -165,6 +168,12 @@ pub struct TypeFever {
     online: Online,
     /// Uploads finished races, when there's a server.
     backend: Backend,
+    /// The daily challenge, as the server told it.
+    challenge: crate::challenge::Challenge,
+    /// Selected row of its leaderboard.
+    daily_sel: usize,
+    /// The run on it you asked to watch, until its replay arrives.
+    daily_watch: Option<String>,
     /// The online race being run, or just finished.
     net: Option<NetRace>,
     /// Steam avatars by player id, and when each was last asked for.
@@ -354,6 +363,9 @@ impl TypeFever {
             toast: None,
             online,
             backend,
+            challenge: Default::default(),
+            daily_sel: 0,
+            daily_watch: None,
             net: None,
             avatars: HashMap::new(),
             avatar_asked: HashMap::new(),
@@ -654,6 +666,7 @@ impl TypeFever {
                 Screen::Lobby if self.is_casual() => self.casual_nav(n, now),
                 Screen::Lobby => self.lobby_nav(n, now),
                 Screen::Custom => self.custom_nav(n, now),
+                Screen::Daily => self.daily_nav(n, now),
                 Screen::Racing | Screen::Settings | Screen::Stats => {}
             }
         }
@@ -797,6 +810,7 @@ impl eframe::App for TypeFever {
                     Screen::Lobby if self.is_casual() => centered(ui, PAGE_WIDTH, |ui| self.casual_screen(ui, now)),
                     Screen::Lobby => centered(ui, PAGE_WIDTH, |ui| self.lobby_screen(ui, now)),
                     Screen::Custom => centered(ui, PAGE_WIDTH, |ui| self.custom_screen(ui, now)),
+                    Screen::Daily => centered(ui, PAGE_WIDTH, |ui| self.daily_screen(ui, now)),
                     Screen::Settings => centered(ui, PAGE_WIDTH, |ui| {
                         let pal = self.pal().clone();
                         ui.add_space(12.0);

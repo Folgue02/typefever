@@ -148,7 +148,7 @@ impl TypeFever {
     fn race_notice(&self, pal: &Palette, narrow: bool) -> Option<(String, Color32)> {
         if !self.race.has_started() {
             let what = if narrow { "type to begin" } else { "start typing to begin" };
-            return self.net.is_none().then(|| (format!("{}  {}  ·  {what}", self.mode.glyph(), self.mode.label()), pal.text_dim.color()));
+            return self.net.is_none().then(|| (format!("{}  {}  ·  {what}", self.race_title().0, self.race_title().1), pal.text_dim.color()));
         }
         if self.race.is_finished() {
             return None;

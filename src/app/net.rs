@@ -175,11 +175,14 @@ impl TypeFever {
         for event in self.backend.poll() {
             match event {
                 backend::Event::NeedTicket => self.server_ticket(),
-                backend::Event::Uploaded(r) if r.flagged => eprintln!("typefever: the server flagged race {}", r.race_id),
-                backend::Event::Uploaded(_) => {}
-                // Nothing asks yet: ranked, leaderboards, online ghosts and the
-                // daily challenge have no screens.
-                backend::Event::Answered(..) => {}
+                backend::Event::Uploaded(r) => {
+                    if r.flagged {
+                        eprintln!("typefever: the server flagged race {}", r.race_id);
+                    }
+                    self.daily_uploaded(&r);
+                }
+                backend::Event::Refused(id) => self.challenge.refused(&id),
+                backend::Event::Answered(ask, answer) => self.server_answered(&ask, answer, now),
             }
         }
         for event in self.online.poll() {
@@ -254,6 +257,11 @@ impl TypeFever {
         ids.push(self.online.me());
         if friends_shown {
             ids.extend(self.friends.iter().filter(|f| f.online || self.invite_open).take(40).map(|f| f.id));
+        }
+        if matches!(self.screen, Screen::Daily)
+            && let Some(board) = &self.challenge.board
+        {
+            ids.extend(board.entries.iter().filter_map(|e| e.steam_id.parse::<u64>().ok()));
         }
         for id in ids {
             if id == 0 || self.avatars.contains_key(&id) || self.avatar_asked.get(&id).is_some_and(|t| now - t < 1.0) {

@@ -17,6 +17,11 @@ impl TypeFever {
 
     /// New text for the current mode, then start.
     pub(super) fn new_passage(&mut self, now: f64) {
+        // The day has one text: start it over.
+        if self.is_daily() {
+            self.restart(now);
+            return;
+        }
         if self.mode == GameMode::Ghost {
             // Your best run so far, which may be the one you just beat.
             match self.replays.best(&self.history) {
@@ -55,10 +60,14 @@ impl TypeFever {
         }
         self.ui_sound(UiSound::Select, 1.0);
         self.mode = mode;
+        self.challenge.racing = None;
         self.new_passage(now);
     }
 
+    /// Starts a solo race on the current text.
     pub(super) fn restart(&mut self, now: f64) {
+        // An online race that's over would lend this one its old clock.
+        self.net = None;
         let limit = match &mut self.ghost {
             Some(g) => {
                 g.head = Playhead::new(&g.replay);
@@ -176,6 +185,7 @@ impl TypeFever {
                     self.toast("This race couldn't be recorded.", now);
                 }
             },
+            0 if self.is_daily() => self.open_daily(-Vec2::X, now),
             0 => {
                 self.ui_sound(UiSound::Select, 1.0);
                 self.new_passage(now);
@@ -254,6 +264,7 @@ impl TypeFever {
                     egui::Key::Tab => self.new_passage(now),
                     // First Esc resets the race, a second one goes home.
                     egui::Key::Escape if self.race.has_started() => self.restart(now),
+                    egui::Key::Escape if self.is_daily() => self.open_daily(-Vec2::X, now),
                     egui::Key::Escape => self.go_home(now),
                     egui::Key::Backspace if modifiers.ctrl || modifiers.alt => self.race.delete_word(now),
                     egui::Key::Backspace => self.race.backspace(now),
@@ -349,18 +360,22 @@ impl TypeFever {
     }
 
     /// Queues a finished race for the server, if it's one that counts.
-    fn upload(&self, replay: &Replay) {
+    fn upload(&mut self, replay: &Replay) {
         // Not typed to the end: the round's time ran out.
         if self.race.was_cut() {
             return;
         }
         let kind = match &self.net {
+            None if self.is_daily() => RaceKind::Daily,
             None => RaceKind::Solo,
             Some(n) if n.round.is_some() => return,
             Some(n) if n.set.is_some() => RaceKind::Casual,
             Some(_) => RaceKind::Squad,
         };
         if let Some(race) = RaceUpload::new(kind, None, replay) {
+            if kind == RaceKind::Daily && self.backend.is_on() {
+                self.challenge.sent = crate::challenge::Sent::Sending(race.client_race_id.clone());
+            }
             self.backend.upload(race);
         }
     }
@@ -506,6 +521,8 @@ impl TypeFever {
             &[("esc", "leave this round"), ("ctrl ⌫", "delete word")]
         } else if self.net.is_some() {
             &[("esc", "leave race"), ("ctrl ⌫", "delete word")]
+        } else if self.is_daily() {
+            if race.has_started() { &[("esc", "restart"), ("ctrl ⌫", "delete word")] } else { &[("esc", "leaderboard")] }
         } else if race.has_started() {
             &[("tab", "new text"), ("esc", "restart"), ("ctrl ⌫", "delete word")]
         } else {

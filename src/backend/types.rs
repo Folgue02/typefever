@@ -84,6 +84,9 @@ pub struct RaceReceipt {
     pub flagged: bool,
     #[serde(default)]
     pub personal_best: bool,
+    /// The id the race went up with; filled in by the client.
+    #[serde(skip)]
+    pub client_race_id: String,
 }
 
 /// `POST /v1/auth/steam`

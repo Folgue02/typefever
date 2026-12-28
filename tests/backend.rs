@@ -72,7 +72,7 @@ fn signs_in_once_then_uploads_oldest_first() {
     let (mut c, calls, dir) = setup("happy", 2, vec![signed_in("abc"), stored(), stored()]);
     assert_eq!(c.step(100), Step::NeedTicket);
     c.set_ticket("beef".into());
-    assert!(matches!(c.step(100), Step::Uploaded(r) if r.personal_best && r.race_id == "7"));
+    assert!(matches!(c.step(100), Step::Uploaded(r) if r.personal_best && r.race_id == "7" && !r.client_race_id.is_empty()));
     assert!(matches!(c.step(100), Step::Uploaded(_)));
     assert_eq!(c.step(100), Step::Idle);
 
@@ -121,7 +121,7 @@ fn no_connection_keeps_the_race_and_waits_longer_each_time() {
 fn a_bad_race_is_dropped_and_a_server_error_lets_others_through() {
     let (mut c, calls, dir) = setup("bad", 3, vec![signed_in("a"), status(422), status(500), stored(), stored()]);
     c.set_ticket("1".into());
-    assert_eq!(c.step(0), Step::Rejected("422 SOMETHING Why".into()));
+    assert!(matches!(c.step(0), Step::Rejected { why, client_race_id } if why == "422 SOMETHING Why" && !client_race_id.is_empty()));
     assert_eq!(c.step(0), Step::Wait(30));
     assert!(matches!(c.step(30), Step::Uploaded(_)));
     assert!(matches!(c.step(30), Step::Uploaded(_)));
@@ -136,7 +136,7 @@ fn a_refusal_from_our_server_drops_the_race() {
     let (mut c, _, dir) = setup("refusal", 3, vec![signed_in("a"), status(409), status(404), too_big]);
     c.set_ticket("1".into());
     for _ in 0..3 {
-        assert!(matches!(c.step(0), Step::Rejected(_)));
+        assert!(matches!(c.step(0), Step::Rejected { .. }));
     }
     assert!(Queue::load(dir).is_empty());
 }

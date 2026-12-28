@@ -71,8 +71,9 @@ impl TypeFever {
         } else {
             format!("{} · {words} words · “{start}”", format_time(result.seconds))
         };
-        let home = page_header(ui, &pal, &[(icon::HOUSE, "Home"), (self.mode.glyph(), self.mode.label())], &status, |_| {}) == Some(0);
+        let home = page_header(ui, &pal, &[(icon::HOUSE, "Home"), self.race_title()], &status, |_| {}) == Some(0);
 
+        let daily = self.is_daily();
         let mut secondary = vec![(icon::ARROW_COUNTER_CLOCKWISE, "Retry text", "r")];
         if self.results_replay.is_some() {
             secondary.push((icon::FILM_STRIP, "Watch replay", "w"));
@@ -84,13 +85,17 @@ impl TypeFever {
         let bar = Bar {
             back: Some((icon::CARET_LEFT, "Home", "esc")),
             secondary,
-            primary: Some((icon::FLAG_CHECKERED, "Next race", "enter")),
+            primary: Some(if daily { (icon::RANKING, "Leaderboard", "enter") } else { (icon::FLAG_CHECKERED, "Next race", "enter") }),
             ..Default::default()
         };
         let t = if self.settings.reduce_motion { 1.0 } else { ease_out(((since - 0.3) / (XP_ANIM - 0.3)).clamp(0.0, 1.0) as f32) };
         let (before, after) = self.results_xp;
         let recap = &self.recap;
         let reward = |ui: &mut egui::Ui| {
+            if daily {
+                self.standing_card(ui, &pal);
+                ui.add_space(12.0);
+            }
             level_side(ui, &pal, before, after, t);
             self.daily_goal_done(ui, &pal, since);
             for &b in &recap.badges {

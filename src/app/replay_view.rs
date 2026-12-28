@@ -11,6 +11,11 @@ impl TypeFever {
             self.toast("That race has no replay.", now);
             return;
         };
+        self.race_against(replay, now);
+    }
+
+    pub(super) fn race_against(&mut self, replay: Replay, now: f64) {
+        self.challenge.racing = None;
         self.mode = GameMode::Ghost;
         self.race_text = replay.text.clone();
         self.ghost = Some(GhostRun { head: Playhead::new(&replay), replay });
@@ -25,6 +30,11 @@ impl TypeFever {
             return;
         };
         self.ui_sound(UiSound::Select, 1.0);
+        self.watch(replay, number, now);
+    }
+
+    /// Watch a run, yours or someone else's.
+    pub(super) fn watch(&mut self, replay: Replay, number: Option<usize>, now: f64) {
         let (samples, mistakes) = replay.analyse();
         self.replay_view = Some(ReplayView {
             head: Playhead::new(&replay),
@@ -78,10 +88,11 @@ impl TypeFever {
             }
             Nav::Shortcut(egui::Key::Num0 | egui::Key::Home, _) => v.t = 0.0,
             Nav::Shortcut(egui::Key::G, _) => {
-                let ts = v.replay.timestamp;
+                // The run itself: someone else's isn't among your replays.
+                let replay = v.replay.clone();
                 self.replay_view = None;
                 self.ui_sound(UiSound::Select, 1.0);
-                self.start_ghost(ts, now);
+                self.race_against(replay, now);
                 return;
             }
             Nav::Back => {
@@ -116,7 +127,9 @@ impl TypeFever {
             None => "Replay".to_string(),
         };
         let from_results = matches!(v.back, Screen::Results(_));
-        let crumbs = if from_results {
+        let crumbs = if matches!(v.back, Screen::Daily) {
+            vec![(icon::HOUSE, "Home"), (icon::CALENDAR_CHECK, "Daily challenge"), (icon::PLAY, title.as_str())]
+        } else if from_results {
             vec![(icon::HOUSE, "Home"), (icon::FLAG_CHECKERED, "Results"), (icon::PLAY, title.as_str())]
         } else {
             vec![(icon::HOUSE, "Home"), (icon::CHART_LINE_UP, "Stats"), (icon::PLAY, title.as_str())]

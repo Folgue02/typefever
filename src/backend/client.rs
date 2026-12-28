@@ -28,7 +28,7 @@ pub enum Step {
     Wait(u64),
     Uploaded(RaceReceipt),
     /// The server won't take this race, ever: it's off the queue.
-    Rejected(String),
+    Rejected { client_race_id: String, why: String },
     /// What came of a question (`ask`).
     Answered(Ask, Result<Answer, NoAnswer>),
 }
@@ -170,7 +170,7 @@ impl<T: Transport> Client<T> {
             Ok(b) => b,
             Err(e) => {
                 self.queue.remove(&id);
-                return Step::Rejected(e.to_string());
+                return Step::Rejected { client_race_id: id, why: e.to_string() };
             }
         };
         let Ok(reply) = self.transport.send("/v1/races", self.token.as_deref(), Some(&body)) else {
@@ -178,8 +178,9 @@ impl<T: Transport> Client<T> {
         };
         match reply.status {
             200..300 => match serde_json::from_str::<RaceReceipt>(&reply.body) {
-                Ok(receipt) => {
+                Ok(mut receipt) => {
                     self.queue.remove(&id);
+                    receipt.client_race_id = id;
                     self.token_proven = true;
                     self.failures = 0;
                     Step::Uploaded(receipt)
@@ -196,7 +197,7 @@ impl<T: Transport> Client<T> {
             // The race itself is wrong, and always will be.
             s if refused_for_good(s, &problem(&reply).code) => {
                 self.queue.remove(&id);
-                Step::Rejected(describe(&reply))
+                Step::Rejected { client_race_id: id, why: describe(&reply) }
             }
             _ => {
                 self.queue.move_to_back(&id);
