@@ -8,10 +8,11 @@ Code: `src/backend/` (tests: `tests/backend.rs`).
 
 ## Uploading races
 
-- A background thread sends each finished race once. The game never waits, and
-  nothing is stored: a race that can't reach the server isn't added later. It
-  still counts in the local history and stats, and the game says so once.
-- Only an expired sign-in (401) keeps a race, while it signs in again.
+- A background thread sends each finished race, so the game never waits. If it
+  doesn't get through it's tried twice more, after 2 and 4 s, with the same
+  `clientRaceId`. Then it's given up: nothing is stored, and it isn't added later.
+  It still counts in the local history and stats, and the game says so once.
+- An expired sign-in (401) doesn't use up a try.
 - Only classic, words, sprint30 and sprint60. Not ghost, custom, practice or
   lessons, custom match rounds, or races cut short by a round's end.
 - Squad and casual races go up without a `matchId`; only ranked has one.

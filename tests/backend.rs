@@ -231,26 +231,60 @@ fn account_requests_follow_the_contract() {
 }
 
 #[test]
-fn a_race_that_cant_reach_the_server_is_not_tried_again() {
-    let odd = |code| Ok((code, "<html>".to_string()));
-    // No route, trouble there, or an answer that isn't our server's.
-    let (mut c, calls) = setup(7, vec![signed_in("a"), Err("no route".into()), status(500), status(408), status(429), odd(404), odd(200), stored()]);
+fn a_short_drop_doesnt_lose_the_race() {
+    let (mut c, calls) = setup(1, vec![signed_in("a"), Err("no route".into()), status(503), stored()]);
     c.set_ticket("1".into());
-    for _ in 0..6 {
-        assert!(not_sent(c.step(0)));
+    assert_eq!(c.step(100), Step::Wait(2));
+    assert_eq!(c.step(101), Step::Wait(1), "not before its time");
+    assert_eq!(c.step(102), Step::Wait(4));
+    assert!(matches!(c.step(106), Step::Uploaded(_)));
+    assert_eq!(c.step(106), Step::Idle);
+    let calls = calls.borrow();
+    assert!(calls[1].2 == calls[2].2 && calls[2].2 == calls[3].2, "the same clientRaceId each time");
+}
+
+#[test]
+fn a_race_that_cant_reach_the_server_is_given_up() {
+    let odd = |code| Ok((code, "<html>".to_string()));
+    // No route, trouble there, or answers that aren't our server's.
+    let (mut c, calls) = setup(3, vec![signed_in("a"), Err("no route".into()), status(500), status(408), status(429), odd(404), odd(200), stored()]);
+    c.set_ticket("1".into());
+    for start in [0, 100] {
+        assert_eq!(c.step(start), Step::Wait(2));
+        assert_eq!(c.step(start + 2), Step::Wait(4));
+        assert!(not_sent(c.step(start + 6)));
     }
-    assert!(matches!(c.step(0), Step::Uploaded(_)), "back up: the next race goes");
+    assert!(matches!(c.step(106), Step::Uploaded(_)), "back up: the next race goes at once");
     assert_eq!(c.step(9999), Step::Idle);
-    assert_eq!(calls.borrow().len(), 8, "one try each");
+    assert_eq!(calls.borrow().len(), 8, "three tries each");
+}
+
+#[test]
+fn a_question_doesnt_wait_for_a_retry() {
+    let daily = Ok((200, r#"{"day":"2026-12-28","mode":"classic","text":"Hi."}"#.to_string()));
+    let (mut c, _) = setup(1, vec![signed_in("a"), status(503), daily, stored()]);
+    c.set_ticket("1".into());
+    assert_eq!(c.step(100), Step::Wait(2));
+    c.ask(Ask::Daily, 100);
+    assert!(matches!(c.step(100), Step::Answered(Ask::Daily, Ok(_))));
+    // The clock was set back: still only a moment.
+    assert_eq!(c.step(10), Step::Wait(4));
+    assert!(matches!(c.step(14), Step::Uploaded(_)));
 }
 
 #[test]
 fn a_race_is_not_sent_without_signing_in() {
-    // The server is down.
-    let (mut c, _) = setup(1, vec![Err("no route".into())]);
+    let down = || Err("no route".to_string());
+    // The server is down. Each try needs a new ticket.
+    let (mut c, _) = setup(1, vec![down(), down(), down()]);
+    for (now, wait) in [(0, 2), (2, 4)] {
+        c.set_ticket("1".into());
+        assert_eq!(c.step(now), Step::Wait(wait));
+    }
+    assert_eq!(c.step(6), Step::NeedTicket);
     c.set_ticket("1".into());
-    assert!(not_sent(c.step(0)));
-    assert_eq!(c.step(0), Step::Idle);
+    assert!(not_sent(c.step(6)));
+    assert_eq!(c.step(6), Step::Idle);
     // A new token is refused: no loop.
     let (mut c, _) = setup(1, vec![signed_in("a"), status(401)]);
     c.set_ticket("1".into());
