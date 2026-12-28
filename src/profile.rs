@@ -132,17 +132,9 @@ fn mode_stats(mode: &str, records: &[&RaceRecord]) -> ModeStats {
     }
 }
 
-/// Longest run of consecutive days with at least one race.
+/// Longest run of consecutive local days with at least one race.
 pub fn longest_streak(records: &[RaceRecord]) -> usize {
-    let mut days: Vec<u64> = records.iter().map(|r| r.timestamp / 86_400).collect();
-    days.sort_unstable();
-    days.dedup();
-    let (mut best, mut run) = (0, 0);
-    for (i, d) in days.iter().enumerate() {
-        run = if i > 0 && *d == days[i - 1] + 1 { run + 1 } else { 1 };
-        best = best.max(run);
-    }
-    best
+    crate::daily::longest_streak(records, crate::daily::local_offset(crate::daily::now()))
 }
 
 impl Profile {

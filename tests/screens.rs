@@ -17,6 +17,7 @@ const ALL: &[&str] = &[
     "home", "home-friends", "play", "multiplayer", "race", "results", "stats", "compare", "stats-race", "settings",
     "squad", "squad-home", "squad-play", "custom", "custom-settings", "custom-results", "custom-details",
     "casual", "casual-solo", "casual-leave", "casual-home", "casual-results",
+    "home-streak", "home-done", "home-keep", "home-new", "results-goal", "settings-goals",
 ];
 
 /// Frames to run before the picture, at 60 per second: enough for the

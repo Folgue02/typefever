@@ -662,6 +662,7 @@ impl TypeFever {
             ui.add_space(20.0);
             let t = if self.settings.reduce_motion { 1.0 } else { ease_out(((since - 0.3) / (XP_ANIM - 0.3)) as f32) };
             level_card(ui, &pal, xp_before, xp_after, t);
+            self.daily_goal_done(ui, &pal, since);
 
             ui.add_space(20.0);
             widgets::section_label(ui, &pal, icon::CHART_LINE_UP, "speed over this race");
