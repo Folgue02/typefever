@@ -522,8 +522,8 @@ impl TypeFever {
                 let busy: Vec<&str> = rows.iter().filter(|r| r.0.busy).map(|r| r.0.name.as_str()).collect();
                 if !busy.is_empty() {
                     let who = busy.join(", ");
-                    let verb = if busy.len() == 1 { "is" } else { "are" };
-                    ui.label(egui::RichText::new(format!("{who} {verb} in a solo race and sit out until they're back in the menu.")).size(size::SMALL).color(dim));
+                    let (verb, sit) = if busy.len() == 1 { ("is", "sits") } else { ("are", "sit") };
+                    ui.label(egui::RichText::new(format!("{who} {verb} in a solo race and {sit} out until they're back in the menu.")).size(size::SMALL).color(dim));
                 }
             });
         });
@@ -784,9 +784,9 @@ fn step_grace(g: u16, up: bool) -> u16 {
     if up { (g + custom::GRACE_STEP).min(custom::GRACE_MAX) } else { g.saturating_sub(custom::GRACE_STEP).max(custom::GRACE_MIN) }
 }
 
-/// Team A in the accent color, Team B in the palette's first line color.
+/// Team A in the accent color, Team B in one that stands apart from it.
 pub(super) fn team_color(pal: &Palette, team: u8) -> Color32 {
-    if team == 0 { pal.accent.color() } else { pal.lines[0].color() }
+    if team == 0 { pal.accent.color() } else { pal.rival().color() }
 }
 
 fn dashed_rect(painter: &egui::Painter, r: Rect, color: Color32) {

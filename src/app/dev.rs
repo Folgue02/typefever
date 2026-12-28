@@ -273,7 +273,24 @@ impl TypeFever {
                     inputs: Vec::new(),
                 });
             }
-            Some("online") => {
+            Some("casual-warmup") => {
+                // You run the clock, and a round starts during your solo race.
+                self.online.fake_casual(&[None, None, None, None], &[None, None, None, None]);
+                self.race_text = text;
+                self.mode = GameMode::Classic;
+                self.race = Race::new(&self.race_text);
+                self.race.start_at(-1.0);
+                let first: Vec<char> = self.race.text()[..8].to_vec();
+                for (i, c) in first.into_iter().enumerate() {
+                    self.race.type_char(c, -1.0 + i as f64 * 0.1);
+                }
+                self.screen = Screen::Racing;
+                self.casual_start_round(GameMode::Classic, casual::SetRound { id: 1, round: 1 }, 0.0);
+            }
+            Some(which @ ("online" | "online-full")) => {
+                // Neither may stay over the race.
+                self.leave_dialog = Some("the squad");
+                self.account.deleting = Some(String::new());
                 self.begin_net_race(1, GameMode::Classic, text, None, &[1, 2, 3, 4], None, -10.0);
                 let peers = [(2, 210, 96.0), (3, 120, 71.0), (4, 160, 84.0)];
                 if let Some(net) = &mut self.net {
@@ -281,6 +298,12 @@ impl TypeFever {
                         if let Some(r) = net.racers.iter_mut().find(|r| r.id == id) {
                             (r.typed, r.wpm) = (typed, wpm);
                         }
+                    }
+                }
+                if let Some(net) = self.net.as_mut().filter(|_| which == "online-full") {
+                    for (i, name) in ["Ana", "a_very_long_steam_name_here", "Tomás", "Wren"].into_iter().enumerate() {
+                        let done = (i == 0).then(|| Finish { wpm: 131.0, accuracy: 0.98, seconds: 17.0, ..Default::default() });
+                        net.racers.push(NetRacer { id: 5 + i as u64, name: name.into(), typed: 60 * i as u32, wpm: 70.0 + 9.0 * i as f32, done, gone: i == 3 });
                     }
                 }
                 let go = self.net.as_ref().map_or(0.0, |n| n.go_at);

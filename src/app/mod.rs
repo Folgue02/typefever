@@ -44,6 +44,7 @@ mod net;
 mod online_results;
 mod passage;
 mod play;
+mod racer_rows;
 mod racing;
 mod replay_view;
 mod results;
@@ -57,7 +58,7 @@ use home::*;
 use kit::*;
 use net::*;
 use online_results::*;
-use racing::*;
+use racer_rows::*;
 use replay_view::*;
 
 const CONTENT_WIDTH: f32 = 780.0;
@@ -310,7 +311,7 @@ impl TypeFever {
         let file_notice = history.take_notice().or(settings_notice);
         // Test screens never go online; the lobby ones get a made-up lobby.
         let online = match dev_screen.as_deref() {
-            Some("lobby" | "online" | "invite" | "squad" | "squad-home" | "home-friends" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-solo" | "casual-leave" | "casual-home" | "casual-results") => {
+            Some("lobby" | "online" | "online-full" | "casual-warmup" | "invite" | "squad" | "squad-home" | "home-friends" | "squad-play" | "squad-multiplayer" | "custom" | "custom-settings" | "custom-race" | "custom-results" | "custom-details" | "casual" | "casual-solo" | "casual-leave" | "casual-home" | "casual-results") => {
                 Online::fake(&username)
             }
             Some(_) => Online::offline("Online play is off on test screens"),

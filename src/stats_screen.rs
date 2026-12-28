@@ -359,6 +359,10 @@ impl StatsScreen {
             }
             for (i, r) in rows.iter().enumerate() {
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
+                // Thousands of races: only the ones in view are drawn.
+                if !ui.is_rect_visible(rect) && !(self.row == Some(i) && reveal) {
+                    continue;
+                }
                 let hover = ui.ctx().animate_bool_with_time(egui::Id::unique(("race_row", r.number)), resp.hovered(), 0.1);
                 let sel = ui.ctx().animate_bool_with_time(egui::Id::unique(("race_row_sel", r.number)), self.row == Some(i), 0.12);
                 if self.row == Some(i) && reveal {
@@ -767,7 +771,8 @@ fn paint_tile(ui: &egui::Ui, pal: &Palette, rect: Rect, t: &Tile, comparing: boo
 fn badges(ui: &mut egui::Ui, pal: &Palette, p: &Profile) {
     widgets::card(pal).inner_margin(Margin::same(14)).show_glass(ui, |ui| {
         ui.set_width(ui.available_width());
-        card_title(ui, pal, icon::MEDAL, "Badges", "also Steam achievements");
+        let earned = p.badges.iter().filter(|b| b.earned).count();
+        card_title(ui, pal, icon::MEDAL, "Badges", &format!("{earned} of {}", p.badges.len()));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 8.0);
             for b in &p.badges {

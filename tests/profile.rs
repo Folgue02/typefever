@@ -33,3 +33,15 @@ fn custom_rounds_show_up_in_stats() {
     assert_eq!(p.stats(MATCH_MODE).map(|s| s.races), Some(2));
     assert!(points(&h.records[0]) > 0, "match rounds earn points");
 }
+
+#[test]
+fn every_race_is_listed_but_only_the_latest_are_sent() {
+    let mut h = History::default();
+    h.records = (0..120).map(|i| rec(i, 70.0, "classic")).collect();
+    let p = Profile::from_history("me", &h);
+    assert_eq!(p.recent.len(), 120);
+    assert_eq!((p.recent[0].number, p.recent[119].number), (120, 1));
+    let sent = p.for_sending();
+    assert_eq!((sent.recent.len(), sent.recent[0].number), (RECENT, 120));
+    assert_eq!(sent.overall.races, 120);
+}

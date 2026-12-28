@@ -21,6 +21,7 @@ const ALL: &[&str] = &[
     "ghost", "race-blocked", "race-caps", "race-sprint", "results-best", "results-ghost",
     "daily", "daily-offline", "daily-empty", "results-daily",
     "settings-privacy", "settings-delete", "settings-deleted", "home-notice",
+    "online", "online-full", "casual-warmup",
 ];
 
 /// Frames to run before the picture, at 60 per second: enough for the

@@ -109,6 +109,22 @@ impl TypeFever {
         self.online.members().iter().find(|m| m.id == self.online.host()).map_or_else(|| "the leader".into(), |m| m.name.clone())
     }
 
+    /// Everyone else among `ids`, at the start line.
+    pub(super) fn net_racers(&self, ids: &[u64]) -> Vec<NetRacer> {
+        let me = self.online.me();
+        self.online
+            .members()
+            .iter()
+            .filter(|m| m.id != me && ids.contains(&m.id))
+            .map(|m| NetRacer { id: m.id, name: m.name.clone(), typed: 0, wpm: 0.0, done: None, gone: false })
+            .collect()
+    }
+
+    /// The race `id`, if you're in it or running its clock.
+    fn net_race(&mut self, id: u32) -> Option<&mut NetRace> {
+        [&mut self.net, &mut self.casual.hosted].into_iter().flatten().find(|n| n.id == id)
+    }
+
     /// Everyone's race starts here, after the countdown.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn begin_net_race(&mut self, id: u32, mode: GameMode, text: String, time_limit: Option<f64>, racers: &[u64], round: Option<custom::Round>, now: f64) {
@@ -130,15 +146,13 @@ impl TypeFever {
             Some(limit) => Race::timed(&self.race_text, limit),
             None => Race::new(&self.race_text),
         };
-        let me = self.online.me();
-        let racers = self
-            .online
-            .members()
-            .iter()
-            .filter(|m| m.id != me && racers.contains(&m.id))
-            .map(|m| NetRacer { id: m.id, name: m.name.clone(), typed: 0, wpm: 0.0, done: None, gone: false })
-            .collect();
-        self.net = Some(NetRace { id, go_at: now + COUNTDOWN, racers, last_sent: f64::NEG_INFINITY, place: None, unsettled: None, finished: Vec::new(), round, set: None, quit: false });
+        self.net = Some(NetRace { round, ..NetRace::new(id, self.net_racers(racers), now) });
+        // Your keys are for typing now: nothing may stay open over the race.
+        self.casual.hosted = None;
+        self.leave_dialog = None;
+        self.account.deleting = None;
+        self.code_entry = None;
+        self.squad_open = false;
         self.ui_sound(UiSound::Select, 1.1);
         self.set_screen(Screen::Racing, Vec2::Y, now);
     }
@@ -246,7 +260,7 @@ impl TypeFever {
                 }
                 Event::Left(id, name) => {
                     self.chat_system(&format!("{name} left"), now);
-                    if let Some(net) = &mut self.net {
+                    for net in [&mut self.net, &mut self.casual.hosted].into_iter().flatten() {
                         net.racers.iter_mut().filter(|r| r.id == id).for_each(|r| r.gone = true);
                     }
                     self.toast(&format!("{name} left the lobby."), now);
@@ -443,7 +457,7 @@ impl TypeFever {
             }
             Msg::ProfileRequest => {
                 eprintln!("typefever: profile asked by {from}, answering");
-                let profile = Profile::from_history(&self.username, &self.history);
+                let profile = Profile::from_history(&self.username, &self.history).for_sending();
                 self.online.send_to(from, &Msg::Profile(Box::new(profile)), true);
             }
             Msg::Profile(profile) => {
@@ -462,17 +476,14 @@ impl TypeFever {
                 }
             }
             Msg::Quit { race } => {
-                if let Some(net) = self.net.as_mut().filter(|n| n.id == race)
+                if let Some(net) = self.net_race(race)
                     && let Some(r) = net.racers.iter_mut().find(|r| r.id == from && r.done.is_none())
                 {
                     r.gone = true;
                 }
             }
             Msg::Progress { race, typed, wpm, done } => {
-                let Some(net) = &mut self.net else { return };
-                if net.id != race {
-                    return;
-                }
+                let Some(net) = self.net_race(race) else { return };
                 if let Some(r) = net.racers.iter_mut().find(|r| r.id == from) {
                     r.typed = typed;
                     r.wpm = wpm;
@@ -569,6 +580,13 @@ pub(super) struct NetRace {
     pub(super) set: Option<casual::SetRound>,
     /// You left this (casual) round with Esc; it runs on without you.
     pub(super) quit: bool,
+}
+
+impl NetRace {
+    /// Starts after the countdown.
+    pub(super) fn new(id: u32, racers: Vec<NetRacer>, now: f64) -> Self {
+        Self { id, go_at: now + COUNTDOWN, racers, last_sent: f64::NEG_INFINITY, place: None, unsettled: None, finished: Vec::new(), round: None, set: None, quit: false }
+    }
 }
 
 pub(super) struct NetRacer {

@@ -148,7 +148,7 @@ fn info(row: Row) -> RowInfo {
         Row::SmoothCaret => i(icon::WAVE_SINE, "Smooth caret", "Glide between letters. Off: jump straight there."),
         Row::CaretBlink => i(icon::EYE_CLOSED, "Blink before start", "Blink while waiting for your first key."),
         Row::SpaceMarker => i(icon::KEY_RETURN, "Mark pending spaces", "A small mark under the caret when a space is next."),
-        Row::LiveStats => i(icon::GAUGE, "Live stats", "WPM, accuracy and time under the text."),
+        Row::LiveStats => i(icon::GAUGE, "Live stats", "WPM, accuracy and time above the text."),
         Row::ProgressBar => i(icon::FLAG_CHECKERED, "Progress track", "The track above the text."),
         Row::BgAnimated => i(icon::PLAY, "Animate", "Let the lines drift, twist and breathe."),
         Row::BgSpeed => i(icon::GAUGE, "Speed", "How fast the background moves."),
