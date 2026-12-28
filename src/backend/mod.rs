@@ -26,9 +26,11 @@ use client::{Client, Step};
 use queue::{Queue, Queued};
 use types::{RaceReceipt, RaceUpload};
 
-/// Where the server lives. None: the game uploads nothing and queues nothing.
-/// Stays None until the server is deployed and tested.
+/// Where the server lives, for release builds. None: they upload nothing and
+/// queue nothing. Stays None until the server is deployed and tested.
 const API_URL: Option<&str> = None;
+/// Debug builds use a server on this computer.
+const DEV_URL: &str = "http://localhost:8080";
 /// Ask Steam again if a ticket hasn't come after this long.
 const TICKET_WAIT: Duration = Duration::from_secs(15);
 
@@ -116,9 +118,14 @@ impl Backend {
     }
 }
 
-/// Debug builds can point at a local server with `TYPEFEVER_API_URL`.
+/// Debug builds can use another server with `TYPEFEVER_API_URL`, or none if
+/// it's empty.
 fn api_url() -> Option<String> {
-    std::env::var("TYPEFEVER_API_URL").ok().filter(|u| cfg!(debug_assertions) && !u.is_empty()).or_else(|| API_URL.map(String::from))
+    if !cfg!(debug_assertions) {
+        return API_URL.map(String::from);
+    }
+    let url = std::env::var("TYPEFEVER_API_URL").unwrap_or_else(|_| DEV_URL.into());
+    (!url.is_empty()).then_some(url)
 }
 
 /// The background thread: works until there's nothing to do, then sleeps

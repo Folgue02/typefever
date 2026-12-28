@@ -32,12 +32,13 @@ Code: `src/backend/` (tests: `tests/backend.rs`).
 ghosts, replays, daily challenge) and an `Event::Answered` always follows.
 No screen uses it yet.
 
-## Turning it on
+## Which server
 
-It is off: `API_URL` in `src/backend/mod.rs` is `None`, so nothing is queued or
-sent. Set it only when the server is deployed and tested. Debug builds can use a
-local server with `TYPEFEVER_API_URL=http://localhost:8080`; once the server's
-tests pass, make that the default for debug builds.
+- Debug builds use `http://localhost:8080`. If it isn't running, races wait on
+  disk and go up once it is. `TYPEFEVER_API_URL` picks another address; set it to
+  nothing (`TYPEFEVER_API_URL=`) to turn the server off.
+- Release builds use `API_URL` in `src/backend/mod.rs`. It is `None`, so they
+  queue and send nothing. Set it only when the server is deployed and tested.
 
 ## When texts change
 
